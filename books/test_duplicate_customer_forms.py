@@ -83,18 +83,84 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
             app_content = f.read()
         self.assertIn("function partyForm(kind, id, onDone, onCancel)", app_content)
 
+    def test_reference_split_detail_interactions(self):
+        with open(self.static_pages_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("splitDetail: { label: 'Customer'", content)
+        self.assertIn("splitDetail: { label: 'Item'", content)
+        self.assertIn("splitDetail: { label: 'Adjustment'", content)
+        self.assertIn("async function itemMasterDetail(root, id, splitMode = false)", content)
+        self.assertIn("async function stockAdjustmentMasterDetail(root, id, splitMode = false)", content)
+        self.assertIn("root.addEventListener('click', async e =>", content)
+        self.assertIn("data-customer-delete", content)
+        self.assertIn("customer-master-table", content)
+
+    def test_unified_communication_composer(self):
+        with open(self.static_pages_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("async function openSendEmailModal", content)
+        self.assertIn("Schedule Email", content)
+        self.assertIn("communication-editor-toolbar", content)
+        self.assertIn("communication-character-count", content)
+        with open(self.template_index, 'r', encoding='utf-8') as f:
+            template = f.read()
+        self.assertIn("pages.js' %}?v=2.4.10", template)
+
+    def test_customer_white_preview_and_full_table(self):
+        with open(self.static_pages_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("customer-full-table", content)
+        self.assertIn("data-customer-import", content)
+        self.assertIn("data-customer-table-view", content)
+        self.assertIn("data-customer-new-transaction", content)
+        self.assertIn("data-customer-more", content)
+        self.assertIn("Customer Information", content)
+        self.assertIn("Activity Timeline", content)
+        with open(os.path.join(self.base_dir, 'static', 'books', 'css', 'app.css'), 'r', encoding='utf-8') as f:
+            css = f.read()
+        self.assertIn("background: #ffffff;", css)
+        self.assertIn(".customer-overview-grid", css)
+
+    def test_sales_purchase_three_card_layout(self):
+        with open(self.static_forms_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        sales_start = content.index("async function salesOrderForm")
+        sales_end = content.index("async function billForm", sales_start)
+        sales_form = content[sales_start:sales_end]
+        self.assertIn("<!-- Card 1: Transaction Details -->", sales_form)
+        self.assertIn("<!-- Card 2: Branch and Additional Details -->", sales_form)
+        self.assertIn("<!-- Card 3: Custom Fields ONLY -->", sales_form)
+        self.assertLess(sales_form.index('id="so-series"'), sales_form.index('id="so-number"'))
+        self.assertLess(sales_form.index('id="so-number"'), sales_form.index('id="so-date"'))
+        self.assertLess(sales_form.index('id="so-date"'), sales_form.index('id="so-ship-date"'))
+        self.assertLess(sales_form.index('id="so-ship-date"'), sales_form.index('id="so-reference"'))
+        self.assertNotIn("transaction-two-cards-grid", sales_form)
+
+        payment_start = content.index("async function paymentMadeForm")
+        payment_end = content.index("async function", payment_start + len("async function"))
+        payment_form = content[payment_start:payment_end]
+        self.assertIn("<!-- Card 1: Transaction Details -->", payment_form)
+        self.assertIn("<!-- Card 2: Branch and Payment Details -->", payment_form)
+        self.assertIn("<!-- Card 3: Custom Fields ONLY -->", payment_form)
+        self.assertLess(payment_form.index('id="paym-series"'), payment_form.index('id="paym-number"'))
+        self.assertLess(payment_form.index('id="paym-number"'), payment_form.index('id="paym-date"'))
+        self.assertLess(payment_form.index('id="paym-date"'), payment_form.index('id="paym-reference"'))
+        self.assertNotIn("transaction-two-cards-grid", payment_form)
+
     def test_cache_busting_versions(self):
         """Template index.html and frontend index.html must have bumped versions."""
         with open(self.template_index, 'r', encoding='utf-8') as f:
             t_content = f.read()
         self.assertIn("core.js' %}?v=2.2.8", t_content)
-        self.assertIn("forms.js' %}?v=2.3.19", t_content)
-        self.assertIn("pages.js' %}?v=2.4.5", t_content)
+        self.assertIn("forms.js' %}?v=2.3.21", t_content)
+        self.assertIn("app.css' %}?v=2.3.8", t_content)
+        self.assertIn("pages.js' %}?v=2.4.10", t_content)
         self.assertIn("app.js' %}?v=2.3.6", t_content)
 
         with open(self.frontend_index, 'r', encoding='utf-8') as f:
             fe_content = f.read()
         self.assertIn("core.js?v=2.2.8", fe_content)
-        self.assertIn("forms.js?v=2.3.19", fe_content)
-        self.assertIn("pages.js?v=2.4.5", fe_content)
+        self.assertIn("forms.js?v=2.3.21", fe_content)
+        self.assertIn("app.css?v=2.3.8", fe_content)
+        self.assertIn("pages.js?v=2.4.10", fe_content)
         self.assertIn("app.js?v=2.3.6", fe_content)

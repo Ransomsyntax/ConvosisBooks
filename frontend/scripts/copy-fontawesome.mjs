@@ -49,16 +49,9 @@ if (missingClasses.length) {
 }
 
 await mkdir(resolve(targetRoot, "css"), { recursive: true });
-await cp(
-  stylesheet,
-  resolve(targetRoot, "css/all.min.css"),
-);
-await cp(
-  resolve(packageRoot, "webfonts"),
-  resolve(targetRoot, "webfonts"),
-  { recursive: true, force: true },
-);
-await cp(
-  resolve(packageRoot, "LICENSE.txt"),
-  resolve(targetRoot, "LICENSE.txt"),
-);
+await cp(stylesheet, resolve(targetRoot, "css/all.min.css"));
+await cp(resolve(packageRoot, "webfonts"), resolve(targetRoot, "webfonts"), {
+  recursive: true,
+  force: true,
+});
+await cp(resolve(packageRoot, "LICENSE.txt"), resolve(targetRoot, "LICENSE.txt"));

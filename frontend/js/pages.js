@@ -1491,6 +1491,15 @@ function listPage(root, cfg) {
         updateSelectionUI();
         return;
       }
+      if (cfg.splitDetail) {
+        cache = Object.fromEntries(p.results.map(r => [String(r.id), r]));
+        renderSplitView(p);
+        st.total = p.count;
+        $('#cnt', root).textContent = p.count + (p.count === 1 ? ' record' : ' records');
+        $('#pgr', root).innerHTML = `<span class="sub">Page ${p.page} of ${p.pages}</span><span class="act"><select class="btn" data-size aria-label="Rows per page">${opts([10, 25, 50, 100].map(n => [n, n + ' / page']), st.size)}</select><button class="btn" data-x="pv" type="button" ${p.page <= 1 ? 'disabled' : ''}>Previous</button><button class="btn" data-x="nx" type="button" ${p.page >= p.pages ? 'disabled' : ''}>Next</button></span>`;
+        updateSelectionUI();
+        return;
+      }
       const renderRowActions = (acts, rowId) => {
         if (!acts || !acts.length) return '';
         if (acts.length <= 3) {
@@ -1517,7 +1526,23 @@ function listPage(root, cfg) {
   }
   let t;
   $('#tq', root).addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value.trim(); st.page = 1; load(); }, 250); });
+  let customerT;
+  root.addEventListener('input', e => {
+    if (e.target.id !== 'customer-master-q') return;
+    clearTimeout(customerT);
+    customerT = setTimeout(() => {
+      st.q = e.target.value.trim();
+      st.page = 1;
+      load();
+    }, 250);
+  });
   root.addEventListener('change', e => {
+    if (e.target.id === 'customer-master-status') {
+      st.f.active = e.target.value;
+      st.page = 1;
+      load();
+      return;
+    }
     if (e.target.id === 'cb-all') {
       const checked = e.target.checked;
       root.querySelectorAll('.cb-row').forEach(cb => {
@@ -1855,11 +1880,12 @@ const docStatusFilters = (posted) => [{ name: 'status', label: 'Status', opts: [
 const LISTS = {
   customers: {
     api: 'customers', title: 'Customers', bc: 'Sales', newLabel: 'New customer', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('sales/customers/new', () => partyForm('customers')) : partyForm('customers'), empty: 'No customers yet.',
+    splitDetail: { label: 'Customer', name: r => r.name, amount: r => inr(r.outstanding), sub: r => r.email || r.phone || r.company || '—' },
     filters: [{ name: 'active', label: 'Status', opts: [['', 'All'], ['1', 'Active'], ['0', 'Inactive']] }],
     cols: [{ h: 'Name', s: 'name', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.name)}</button>` }, { h: 'Contact', f: r => esc(r.email || r.phone || '—') }, { h: 'State', s: 'state', f: r => esc(r.state || '—') }, { h: 'Billed', ...money(r => inr(r.billed)) }, { h: 'Receivable', ...money(r => inr(r.outstanding)) }, { h: 'Overdue', ...money(r => r.overdue > 0 ? `<span class="dn">${inr(r.overdue)}</span>` : inr(0)) }, { h: 'Status', s: 'active', f: r => r.active ? badge('Active', 'up') : badge('Inactive') }],
     actions: r => [['edit', 'Edit'], [r.active ? 'deactivate' : 'activate', r.active ? 'Deactivate' : 'Activate'], ['delete', 'Delete', 'dn']],
     onAction: async (a, r) => {
-      if (a === 'view') return partyDetail('customers', r.id);
+      if (a === 'view') return customerMasterDetail($('#pg'), r.id);
       if (a === 'edit') return partyForm('customers', r.id);
       if (a === 'delete') return deleteRecord('customers', r, 'Customer');
       if (a === 'deactivate' || a === 'activate') {
@@ -2015,6 +2041,7 @@ const LISTS = {
   },
   adjustments: {
     api: 'stock-adjustments', title: 'Stock Adjustments', bc: 'Inventory', newLabel: 'New adjustment', onNew: () => adjustForm(), ordering: '-date', empty: 'No stock adjustments yet.',
+    splitDetail: { label: 'Adjustment', name: r => r.item, amount: r => qty(r.change), sub: r => `${fd(r.date)}${r.adjusted_time ? ' · ' + r.adjusted_time : ''} · ${r.warehouse_code || r.warehouse_name || '—'}` },
     filters: [
       { name: 'warehouse', label: 'Warehouse', loadOpts: async () => [['', 'All Warehouses'], ...(await api('lookup/warehouses/').catch(() => [])).map(w => [w.code, `${w.code} - ${w.name}${w.is_sub_warehouse ? ' (Sub)' : ''}`])] }
     ],
@@ -2028,6 +2055,8 @@ const LISTS = {
       { h: 'Change', r: 1, f: r => `<span class="${num(r.change) < 0 ? 'dn' : 'up'}">${num(r.change) > 0 ? '+' : ''}${qty(r.change)}</span>` },
       { h: 'Balance after', r: 1, f: r => qty(r.balance_after) }
     ],
+    actions: () => [['view', 'View']],
+    onAction: (a, r) => a === 'view' ? stockAdjustmentDetail(r.id) : null,
   },
   movements: {
     api: 'stock-movements', title: 'Stock Movement', bc: 'Reports', newLabel: 'Move stock', onNew: () => stockMoveModal(), ordering: '-date', empty: 'No stock movements yet.',
@@ -3319,7 +3348,7 @@ function printDocument(doc, kind, mode = 'standard', isPdf = false) {
         <title>${esc(docTitle)}</title>
         <link rel="stylesheet" href="/static/books/css/glass.css">
         <link rel="stylesheet" href="/static/books/css/app.css">
-        <link rel="stylesheet" href="/static/books/vendor/fontawesome/css/all.min.css">
+        <link rel="stylesheet" href="/static/books/vendor/fontawesome/css/all.min.css?v=6.4.0">
         <style>
           @page { size: A4 portrait; margin: 12mm 10mm 15mm 10mm; }
           *, *::before, *::after { box-sizing: border-box; }
@@ -3379,47 +3408,190 @@ function printDocument(doc, kind, mode = 'standard', isPdf = false) {
   };
 }
 
-function openSendEmailModal(doc, kind, onDone) {
-  const party = doc.party_details || {};
-  const recipient = party.email || doc.customer_email || doc.email || '';
-  const partyName = doc.party || party.name || 'Valued Customer';
-  const orgName = (APP.org && APP.org.name) || 'Convosis';
-  const defaultSubj = `Invoice ${doc.number} from ${orgName}`;
-  const defaultBody = `Dear ${partyName},\n\nInvoice ${doc.number} for the amount of ${inr(doc.total)} has been issued.\n\nDue Date: ${fd(doc.due_date)}\n\nThank you for your business.\n\nWarm regards,\n${orgName}`;
+async function ensureScheduleEmailMenu(root) {
+  (root || document).querySelectorAll('.tb-pop-menu').forEach(menu => {
+    if (!menu.querySelector('[data-act="send-sms"], [data-do="send-sms"]')) return;
+    if (menu.querySelector('[data-act="schedule-email"], [data-do="schedule-email"]')) return;
+    menu.insertAdjacentHTML('beforeend', '<button type="button" class="btn" data-act="schedule-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-clock" style="color:#7c3aed;"></i> Schedule Email</button>');
+  });
+}
 
-  formModal({
-    title: `Send Invoice · ${esc(doc.number)}`,
-    submit: 'Send Email',
-    wide: false,
+function ensureCommunicationStyles() {
+  if (document.getElementById('communication-composer-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'communication-composer-styles';
+  style.textContent = `
+    .communication-composer{max-height:calc(100vh - 190px);overflow-y:auto;padding:0 4px 12px}
+    .communication-field-grid{display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px 12px;align-items:center;border:1px solid var(--bd-glass,#e2e8f0);border-radius:8px;padding:12px;margin-bottom:10px}
+    .communication-field-grid label,.communication-schedule-row label{color:var(--tx-muted,#64748b);font-size:12px}
+    .communication-field-grid .in{height:34px}
+    .communication-schedule-row{display:grid;grid-template-columns:82px 220px 82px minmax(0,180px);gap:8px 12px;align-items:center;margin-bottom:10px}
+    .communication-editor-toolbar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;border:1px solid var(--bd-glass,#e2e8f0);border-bottom:0;border-radius:8px 8px 0 0;padding:7px 8px;background:var(--surface-glass-subtle,#f8fafc)}
+    .communication-editor-toolbar button,.communication-editor-toolbar select{height:28px;border:1px solid transparent;background:transparent;border-radius:4px;color:var(--tx,#334155);padding:0 7px}
+    .communication-editor-toolbar button:hover{background:var(--surface-glass,#fff);border-color:var(--bd-glass,#cbd5e1)}
+    .communication-editor-toolbar select{border:1px solid transparent;max-width:160px}
+    .communication-editor-body{min-height:280px;max-height:46vh;overflow-y:auto;border:1px solid var(--bd-glass,#e2e8f0);border-radius:0 0 8px 8px;padding:18px;background:var(--bg-card,#fff);color:var(--tx,#1e293b);line-height:1.55}
+    .communication-editor-body:focus{outline:2px solid rgba(37,99,235,.12)}
+    .communication-attachments{margin-top:10px;border:1px solid var(--bd-glass,#e2e8f0);border-radius:8px;padding:8px 12px;display:grid;gap:8px;font-size:12px}
+    .communication-attachments label{display:flex;align-items:center;gap:8px}
+    .communication-upload input{font-size:12px}
+    .communication-attachment-list{display:flex;flex-wrap:wrap;gap:6px}
+    .communication-attachment-list span{border:1px solid var(--bd-glass,#cbd5e1);border-radius:6px;padding:4px 6px}
+    .communication-attachment-list button{border:0;background:transparent;cursor:pointer}
+    .communication-sms{display:grid;gap:8px}
+    .communication-sms label{font-size:12px;font-weight:600;color:var(--tx-muted,#64748b)}
+    .communication-character-count{text-align:right;font-size:12px;color:var(--tx-muted,#64748b)}
+    @media(max-width:700px){.communication-field-grid{grid-template-columns:70px minmax(0,1fr)}.communication-schedule-row{grid-template-columns:70px 1fr}.communication-editor-body{max-height:38vh}}
+  `;
+  document.head.appendChild(style);
+}
+
+async function openSendEmailModal(doc, kind, onDone, scheduled = false) {
+  let data;
+  try {
+    data = await api(`communications/compose/?${qs({ kind, id: doc.id })}`);
+  } catch (error) {
+    data = {
+      from_email: APP.org?.email || '',
+      recipient: { name: doc.party || 'Valued Customer', email: doc.customer_email || doc.email || '', phone: doc.customer_phone || doc.phone || '' },
+      subject: `${kind.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())} ${doc.number || doc.profile_name || ''} from ${APP.org?.name || 'Convosis'}`,
+      body: `<p>Dear ${esc(doc.party || 'Customer')},</p><p>Thank you for your business.</p>`,
+    };
+  }
+  const recipientName = data.recipient?.name || doc.party || 'Customer';
+  const recipientEmail = data.recipient?.email || '';
+  const fromEmail = data.from_email || APP.org?.email || '';
+  const m = Modal.open({
+    title: scheduled ? 'Schedule Email' : 'Email To Customer',
+    wide: true,
     body: `
-      <div style="background:var(--surface-glass-subtle);padding:10px 14px;border-radius:6px;margin-bottom:14px;font-size:13px;line-height:1.5;">
-        <div><b>To:</b> ${esc(partyName)}</div>
-        <div style="margin-top:2px;"><b>Invoice:</b> ${esc(doc.number)} &nbsp;|&nbsp; <b>Total:</b> ${inr(doc.total)} &nbsp;|&nbsp; <b>Due:</b> ${fd(doc.due_date)}</div>
-      </div>
-      <div class="fgrid">
-        ${fld({ name: 'to_email', label: 'To Email Address', type: 'email', req: 1, value: recipient, placeholder: 'customer@example.com', col: 'c2' })}
-        ${fld({ name: 'cc_email', label: 'CC (optional)', type: 'email', placeholder: 'accounting@example.com', col: 'c2' })}
-        ${fld({ name: 'subject', label: 'Subject', type: 'text', req: 1, value: defaultSubj, col: 'c2' })}
-        ${fld({ name: 'message', label: 'Message', type: 'textarea', req: 1, value: defaultBody, col: 'c2' })}
-        <div style="grid-column:span 2;font-size:12px;color:#64748b;display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <i class="fa-solid fa-paperclip"></i>
-          <span>This email includes document details. PDF attachments are not available yet.</span>
+      <div class="communication-composer">
+        <div class="communication-field-grid">
+          <label>From</label><input class="in" id="communication-from" value="${esc(fromEmail)}" readonly>
+          <label>Send To</label><input class="in" id="communication-to" value="${esc(recipientEmail)}" placeholder="customer@example.com" required>
+          <label>Cc</label><input class="in" id="communication-cc" value="" placeholder="Optional recipients">
+          <label>Bcc</label><input class="in" id="communication-bcc" value="" placeholder="Optional recipients">
+          <label>Subject</label><input class="in" id="communication-subject" value="${esc(data.subject || '')}" required>
+        </div>
+        ${scheduled ? `<div class="communication-schedule-row">
+          <label>Date &amp; Time</label><input class="in" id="communication-scheduled-at" type="datetime-local" required>
+          <label>Timezone</label><input class="in" id="communication-timezone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}" readonly>
+        </div>` : ''}
+        <div class="communication-editor-toolbar" role="toolbar" aria-label="Email formatting">
+          <button type="button" data-editor-command="bold" title="Bold"><b>B</b></button>
+          <button type="button" data-editor-command="italic" title="Italic"><i>I</i></button>
+          <button type="button" data-editor-command="underline" title="Underline"><u>U</u></button>
+          <button type="button" data-editor-command="strikeThrough" title="Strikethrough"><s>S</s></button>
+          <select id="communication-font-size" title="Font size">${[10,13,16,18,24,32,48].map(size => `<option value="${size}" ${size === 16 ? 'selected' : ''}>${size}px</option>`).join('')}</select>
+          <select id="communication-font-family" title="Font family">${['Calibri','Courier New','Georgia','Serif','Roboto','Times New Roman','Trebuchet MS','Arial','Tahoma','Verdana','Comic Sans MS'].map(font => `<option>${esc(font)}</option>`).join('')}</select>
+          <button type="button" data-editor-command="justifyLeft" title="Align left"><i class="fa-solid fa-align-left"></i></button>
+          <button type="button" data-editor-command="justifyCenter" title="Align center"><i class="fa-solid fa-align-center"></i></button>
+          <button type="button" data-editor-command="justifyRight" title="Align right"><i class="fa-solid fa-align-right"></i></button>
+          <button type="button" data-editor-command="insertUnorderedList" title="Bulleted list"><i class="fa-solid fa-list-ul"></i></button>
+          <button type="button" data-editor-command="insertOrderedList" title="Numbered list"><i class="fa-solid fa-list-ol"></i></button>
+          <button type="button" data-editor-action="image" title="Insert image"><i class="fa-regular fa-image"></i></button>
+          <button type="button" data-editor-action="link" title="Insert hyperlink"><i class="fa-solid fa-link"></i></button>
+        </div>
+        <div id="communication-body" class="communication-editor-body" contenteditable="true">${data.body || ''}</div>
+        <div class="communication-attachments">
+          <label><input type="checkbox" id="communication-statement" ${data.supports_statement ? '' : 'disabled'}> Attach Customer Statement</label>
+          <label><input type="checkbox" id="communication-document-pdf" ${data.supports_pdf ? 'checked' : ''}> Attach ${esc(kind.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()))} PDF</label>
+          <label class="communication-upload">Attachments <input type="file" id="communication-files" multiple></label>
+          <div id="communication-attachment-list" class="communication-attachment-list"></div>
         </div>
       </div>
     `,
-    onSave: async data => {
-      if (!data.to_email) throw new Error('Please enter a recipient email address.');
-      await api(`${kind}/${doc.id}/email/`, {
-        method: 'POST',
-        body: {
-          to_email: data.to_email,
-          cc: data.cc_email,
-          subject: data.subject,
-          message: data.message
-        }
-      });
-      toast(`Invoice ${doc.number} sent to ${data.to_email}`, 'ok');
+    footer: `<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" id="communication-send">${scheduled ? 'Schedule Email' : 'Send'}</button>`
+  });
+  ensureCommunicationStyles();
+  const editor = $('#communication-body', m.el);
+  m.el.addEventListener('click', async event => {
+    const command = event.target.closest('[data-editor-command]');
+    if (command) {
+      editor.focus();
+      document.execCommand(command.dataset.editorCommand, false, null);
+      return;
+    }
+    const action = event.target.closest('[data-editor-action]');
+    if (action === null) return;
+    const imageAction = action.dataset.editorAction === 'image';
+    const value = prompt(imageAction ? 'Enter image URL' : 'Enter hyperlink URL');
+    if (!value) return;
+    editor.focus();
+    document.execCommand(imageAction ? 'insertImage' : 'createLink', false, value);
+  });
+  m.el.querySelector('#communication-font-size')?.addEventListener('change', event => {
+    editor.focus();
+    document.execCommand('fontSize', false, '7');
+    const size = event.target.value;
+    editor.querySelectorAll('font[size="7"]').forEach(font => font.removeAttribute('size'), font => { font.style.fontSize = `${size}px`; });
+  });
+  m.el.querySelector('#communication-font-family')?.addEventListener('change', event => {
+    editor.focus();
+    document.execCommand('fontName', false, event.target.value);
+  });
+  let uploadedAttachmentIds = [];
+  m.el.querySelector('#communication-files')?.addEventListener('change', async event => {
+    const list = $('#communication-attachment-list', m.el);
+    list.innerHTML = '';
+    for (const file of Array.from(event.target.files || [])) {
+      const id = `upload-${uploadedAttachmentIds.length}-${Date.now()}`;
+      list.insertAdjacentHTML('beforeend', `<span data-upload-id="${esc(id)}"><i class="fa-solid fa-paperclip"></i> ${esc(file.name)} <button type="button" data-remove-upload="${esc(id)}">×</button></span>`);
+      uploadedAttachmentIds.push({ id, file });
+    }
+  });
+  m.el.querySelector('#communication-attachment-list')?.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-upload]');
+    if (!remove) return;
+    uploadedAttachmentIds = uploadedAttachmentIds.filter(item => item.id !== remove.dataset.removeUpload);
+    remove.closest('span')?.remove();
+  });
+  m.el.querySelector('#communication-send')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const to = $('#communication-to', m.el).value.trim();
+    const cc = $('#communication-cc', m.el).value.trim();
+    const bcc = $('#communication-bcc', m.el).value.trim();
+    const subject = $('#communication-subject', m.el).value.trim();
+    const bodyHtml = editor.innerHTML.trim();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const recipients = [to, ...cc.split(/[,;]+/), ...bcc.split(/[,;]+/)].map(value => value.trim()).filter(Boolean);
+    if (!to || recipients.some(value => !emailPattern.test(value))) {
+      toast('Enter valid To, Cc and Bcc email addresses.', 'err');
+      return;
+    }
+    if (!subject || !bodyHtml) {
+      toast('Subject and email body are required.', 'err');
+      return;
+    }
+    button.disabled = true;
+    try {
+      const payload = {
+        kind, id: doc.id, channel: 'email',
+        to, cc, bcc, subject, body: bodyHtml,
+        attach_document_pdf: !!$('#communication-document-pdf', m.el)?.checked,
+        attach_customer_statement: !!$('#communication-statement', m.el)?.checked,
+        attachment_ids: [],
+        idempotency_key: `email-${kind}-${doc.id}-${Date.now()}`,
+      };
+      if (scheduled) {
+        const scheduledAt = $('#communication-scheduled-at', m.el).value;
+        if (!scheduledAt) throw new Error('Select a scheduled date and time.');
+        payload.scheduled_at = new Date(scheduledAt).toISOString();
+        payload.timezone = $('#communication-timezone', m.el).value;
+        payload.attachments = [];
+        await api('communications/schedule/', { method: 'POST', body: payload });
+        toast('Email scheduled successfully.', 'ok');
+      } else {
+        await api('communications/send/', { method: 'POST', body: payload });
+        toast(`Email sent to ${recipientName}.`, 'ok');
+      }
+      m.close();
       if (onDone) onDone();
+    } catch (error) {
+      toast(error.message || 'Could not process the email.', 'err');
+    } finally {
+      button.disabled = false;
     }
   });
 }
@@ -3430,28 +3602,48 @@ function openSendSmsModal(doc, kind, onDone) {
   const partyName = doc.party || party.name || 'Customer';
   const orgName = (APP.org && APP.org.name) || 'Convosis';
   const defaultMsg = `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
-
-  formModal({
-    title: `Send SMS · ${esc(doc.number)}`,
-    submit: 'Send SMS',
+  const m = Modal.open({
+    title: `Send SMS · ${esc(doc.number || '')}`,
     wide: false,
     body: `
-      <div class="fgrid">
-        ${fld({ name: 'phone', label: 'Mobile Phone Number', type: 'text', req: 1, value: phone, placeholder: '+91 9876543210', col: 'c2' })}
-        ${fld({ name: 'message', label: 'SMS Content', type: 'textarea', req: 1, value: defaultMsg, col: 'c2' })}
+      <div class="communication-sms">
+        <label for="communication-sms-phone">Mobile Phone Number</label>
+        <input class="in" id="communication-sms-phone" value="${esc(phone)}" placeholder="+91 9876543210" required>
+        <label for="communication-sms-message">Message</label>
+        <textarea class="in" id="communication-sms-message" rows="7" maxlength="1600" required>${esc(defaultMsg)}</textarea>
+        <div class="communication-character-count"><span id="communication-sms-count">${defaultMsg.length}</span> characters</div>
       </div>
     `,
-    onSave: async data => {
-      if (!data.phone) throw new Error('Please enter a mobile phone number.');
-      await api(`${kind}/${doc.id}/sms/`, {
+    footer: '<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" id="communication-sms-send">Send SMS</button>'
+  });
+  ensureCommunicationStyles();
+  const textarea = $('#communication-sms-message', m.el);
+  textarea.addEventListener('input', () => {
+    $('#communication-sms-count', m.el).textContent = textarea.value.length;
+  });
+  $('#communication-sms-send', m.el).addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const phoneValue = $('#communication-sms-phone', m.el).value.trim();
+    const messageValue = textarea.value.trim();
+    if (!phoneValue || !messageValue) {
+      toast('Phone number and message are required.', 'err');
+      return;
+    }
+    button.disabled = true;
+    try {
+      await api('communications/send/', {
         method: 'POST',
-        body: {
-          phone: data.phone,
-          message: data.message
-        }
+        body: { kind, id: doc.id, channel: 'sms', phone: phoneValue, recipient: phoneValue, message: messageValue,
+          idempotency_key: `sms-${kind}-${doc.id}-${Date.now()}` }
       });
-      toast(`SMS notification sent to ${data.phone}`, 'ok');
+      toast(`SMS sent to ${phoneValue}.`, 'ok');
+      m.close();
       if (onDone) onDone();
+    } catch (error) {
+      toast(error.message || 'SMS delivery failed.', 'err');
+    } finally {
+      button.disabled = false;
     }
   });
 }
@@ -4037,6 +4229,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
                   ${(d.raw_status === 'draft' || d.status === 'Draft') ? `<button type="button" class="btn" data-act="mark-sent" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-check" style="color:#059669;"></i> Mark as Sent</button>` : ''}
                   <button type="button" class="btn" data-act="send-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-envelope" style="color:#2563eb;"></i> Send Email</button>
                   <button type="button" class="btn" data-act="send-sms" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-comment-sms" style="color:#10b981;"></i> Send SMS</button>
+                  <button type="button" class="btn" data-act="schedule-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-clock" style="color:#7c3aed;"></i> Schedule Email</button>
                 </div>
               </div>
               <button class="btn" type="button" data-act="share" title="Share invoice link"><i class="fa-solid fa-share-nodes" style="font-size:11px;margin-right:4px;"></i> Share</button>
@@ -4365,6 +4558,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
     const popBtn = e.target.closest('[data-pop-toggle]');
     if (popBtn) {
       e.stopPropagation();
+      ensureScheduleEmailMenu(root);
       const menuId = popBtn.dataset.popToggle;
       const popMenu = root.querySelector('#' + menuId);
       const isOpen = popMenu && popMenu.style.display === 'block';
@@ -4555,6 +4749,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
       }
       if (act === 'send-email') return openSendEmailModal(d, kind, () => loadDetail(d.id));
       if (act === 'send-sms') return openSendSmsModal(d, kind, () => loadDetail(d.id));
+      if (act === 'schedule-email') return openSendEmailModal(d, kind, () => loadDetail(d.id), true);
       if (act === 'share') return openShareLinkModal(d, kind);
       if (act === 'send-reminder') {
         try {
@@ -4876,6 +5071,7 @@ async function docDetail(kind, id) {
               ${(d.raw_status === 'draft' || d.status === 'Draft') ? `<button type="button" class="btn" data-do="mark-sent" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-check" style="color:#059669;"></i> Mark as Sent</button>` : ''}
               <button type="button" class="btn" data-do="send-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-envelope" style="color:#2563eb;"></i> Send Email</button>
               <button type="button" class="btn" data-do="send-sms" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-comment-sms" style="color:#10b981;"></i> Send SMS</button>
+              <button type="button" class="btn" data-do="schedule-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-clock" style="color:#7c3aed;"></i> Schedule Email</button>
             </div>
           </div>
           <button class="btn" type="button" data-do="share" title="Share invoice link"><i class="fa-solid fa-share-nodes" style="font-size:11px;margin-right:4px;"></i> Share</button>
@@ -4960,6 +5156,7 @@ async function docDetail(kind, id) {
     const popBtn = e.target.closest('[data-pop-toggle]');
     if (popBtn) {
       e.stopPropagation();
+      ensureScheduleEmailMenu(m.el);
       const menuId = popBtn.dataset.popToggle;
       const popMenu = m.el.querySelector('#' + menuId);
       const isOpen = popMenu && popMenu.style.display === 'block';
@@ -5015,6 +5212,7 @@ async function docDetail(kind, id) {
         $('#modal-sheet-viewport', m.el).innerHTML = renderDocSheet(d, kind);
       });
       if (act === 'send-sms') return openSendSmsModal(d, kind);
+      if (act === 'schedule-email') return openSendEmailModal(d, kind, null, true);
       if (act === 'share') return openShareLinkModal(d, kind);
       if (act === 'send-reminder') {
         const res = await api(`invoices/${d.id}/remind/`, { method: 'POST', body: {} });
@@ -5996,6 +6194,838 @@ async function partyDetail(kind, id) {
 }
 window._partyDetailImpl = partyDetail;
 window.partyDetail = partyDetail;
+
+async function customerMasterDetail(root, id, splitMode = false) {
+  const token = `${id}:${Date.now()}`;
+  root.dataset.customerDetailToken = token;
+  const isCurrent = () => root.dataset.customerDetailToken === token;
+  root.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+
+  let customer;
+  try {
+    customer = await api(`customers/${id}/`);
+  } catch (error) {
+    if (isCurrent()) root.innerHTML = errBox(error.message, true);
+    return;
+  }
+  if (!isCurrent()) return;
+
+  const tabs = [
+    ['overview', 'Overview'],
+    ['transactions', 'Transactions'],
+    ['mails', 'Mails'],
+    ['comments', 'Comments'],
+    ['statement', 'Statement'],
+  ];
+  const transactionSections = [
+    { key: 'invoices', label: 'Invoices', api: 'invoices', open: 'document' },
+    { key: 'quotes', label: 'Quotes', api: 'quotes', open: 'document' },
+    { key: 'sales-orders', label: 'Sales Orders', api: 'sales-orders', open: 'document' },
+    { key: 'recurring-invoices', label: 'Recurring Invoices', api: 'recurring-invoices', open: 'document' },
+    { key: 'retainer-invoices', label: 'Retainer Invoices', api: 'retainer-invoices', open: 'document' },
+    { key: 'credit-notes', label: 'Credit Notes', api: 'credit-notes' },
+    { key: 'delivery-challans', label: 'Delivery Challans', api: 'delivery-challans' },
+    { key: 'payments-received', label: 'Payments Received', api: 'payments-received', open: 'payment' },
+    { key: 'projects', label: 'Projects', api: 'projects' },
+    { key: 'expenses', label: 'Billable Expenses', api: 'expenses' },
+  ];
+  const transactionState = {};
+  let activeTab = 'overview';
+  let statementData = null;
+  let statementRange = null;
+  const today = (APP && APP.today) || new Date().toISOString().slice(0, 10);
+  const todayDate = new Date(`${today}T00:00:00`);
+  const fiscalYear = todayDate.getMonth() >= 3 ? todayDate.getFullYear() : todayDate.getFullYear() - 1;
+  const defaultStart = `${fiscalYear}-04-01`;
+
+  root.innerHTML = `<section class="customer-detail-page">
+    <div class="customer-detail-sticky">
+      <div class="customer-detail-toolbar">
+        <div>
+          <button type="button" class="btn" data-customer-back>&larr; Customers</button>
+          <h1>${esc(customer.name)}</h1>
+          <div class="sub">${esc(customer.company || customer.email || customer.phone || 'Customer details')}</div>
+        </div>
+        <div class="act">
+          <button type="button" class="btn" data-customer-edit>Edit</button>
+          ${splitMode ? '<button type="button" class="btn" data-customer-view-details>View Details</button>' : ''}
+          ${splitMode ? `
+            <div class="customer-preview-dropdown-wrap">
+              <button type="button" class="btn p" data-customer-new-transaction>New Transaction ▾</button>
+              <div class="customer-preview-menu" id="customer-new-transaction-menu">
+                <button type="button" data-customer-create="invoice">Invoice</button>
+                <button type="button" data-customer-create="payment">Customer Payment</button>
+                <button type="button" data-customer-create="quote">Quote</button>
+                <button type="button" data-customer-create="sales-order">Sales Order</button>
+                <button type="button" data-customer-create="delivery-challan">Delivery Challan</button>
+                <button type="button" data-customer-create="recurring-invoice">Recurring Invoice</button>
+                <button type="button" data-customer-create="credit-note">Credit Note</button>
+                <button type="button" data-customer-create="expense">Expense</button>
+                <button type="button" data-customer-create="project">Project</button>
+              </div>
+            </div>
+          ` : ''}
+          <button type="button" class="btn p" data-customer-payment>Record payment</button>
+          ${splitMode ? `
+            <div class="customer-preview-dropdown-wrap">
+              <button type="button" class="btn" data-customer-more>More ▾</button>
+              <div class="customer-preview-menu" id="customer-more-menu">
+                ${typeof customerPortalModal === 'function' ? '<button type="button" data-customer-more-action="portal">Configure Customer Portal</button>' : ''}
+                <button type="button" data-customer-more-action="inactive">${customer.active ? 'Mark as Inactive' : 'Mark as Active'}</button>
+                <button type="button" data-customer-more-action="clone">Clone</button>
+                <button type="button" data-customer-more-action="delete">Delete</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+      <nav class="customer-detail-tabs" aria-label="Customer details">
+        ${tabs.map(([key, label]) => `<button type="button" class="${key === activeTab ? 'on' : ''}" data-customer-tab="${key}">${label}</button>`).join('')}
+      </nav>
+    </div>
+    <div class="customer-detail-content" id="customer-detail-content"></div>
+  </section>`;
+
+  const content = $('#customer-detail-content', root);
+  const renderOverview = async () => {
+    content.innerHTML = `<div class="customer-detail-metrics">${spinner}</div>`;
+    let invoices = [];
+    let activities = [];
+    try {
+      const [invoiceResponse, activityResponse] = await Promise.all([
+        api(`invoices/?${qs({ customer: id, page_size: 100, ordering: '-date' })}`),
+        api(`customers/${id}/activity/`),
+      ]);
+      invoices = invoiceResponse.results || [];
+      activities = activityResponse.results || [];
+    } catch (error) {
+      invoices = [];
+      activities = [];
+    }
+    if (!isCurrent() || activeTab !== 'overview') return;
+    const contactPersons = Array.isArray(customer.contact_persons_data) ? customer.contact_persons_data : [];
+    const monthLabels = [];
+    const monthTotals = {};
+    for (let i = 5; i >= 0; i--) {
+      const date = new Date(`${today}T00:00:00`);
+      date.setMonth(date.getMonth() - i);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      monthLabels.push([key, date.toLocaleString('en-IN', { month: 'short', year: 'numeric' })]);
+      monthTotals[key] = 0;
+    }
+    invoices.forEach(invoice => {
+      const date = String(invoice.date || '');
+      const key = date.slice(0, 7);
+      if (Object.prototype.hasOwnProperty.call(monthTotals, key)) monthTotals[key] += num(invoice.total);
+    });
+    const maxIncome = Math.max(1, ...Object.values(monthTotals));
+    const totalIncome = Object.values(monthTotals).reduce((sum, value) => sum + value, 0);
+    content.innerHTML = `
+      <div class="customer-detail-metrics">${kvBox([
+        ['Billed', inr(customer.billed)],
+        ['Receivable', `<span class="${num(customer.outstanding) > 0 ? 'dn' : ''}">${inr(customer.outstanding)}</span>`],
+        ['Overdue', `<span class="${num(customer.overdue) > 0 ? 'dn' : ''}">${inr(customer.overdue)}</span>`],
+      ])}</div>
+      <div class="customer-overview-grid">
+        <div class="customer-overview-left">
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Customer Information</h2>
+            ${kvBox([
+              ['Customer Name', esc(customer.name || '—')],
+              ['Email', esc(customer.email || '—')],
+              ['Phone', esc(customer.phone || '—')],
+              ['Customer Type', esc(customer.customer_type === 'individual' ? 'Individual' : 'Business')],
+              ['Company Name', esc(customer.company || '—')],
+              ['Default Currency', esc(customer.currency || 'INR')],
+              ['GST Treatment', esc(customer.gst_treatment || '—')],
+              ['Place of Supply', esc(customer.place_of_supply || customer.state || '—')],
+              ['Tax Preference', esc(customer.tax_preference || 'Taxable')],
+              ['Portal Status', customer.portal_enabled ? 'Enabled' : 'Disabled'],
+              ['Customer Language', esc(customer.customer_language || 'English')],
+              ['Payment Terms', `${esc(customer.payment_terms == null ? 'Due on Receipt' : customer.payment_terms + ' days')}`],
+              ['Notes', esc(customer.notes || customer.remarks || '—')],
+            ])}
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Address</h2>
+            ${kvBox([
+              ['Billing Address', esc(customer.billing_address || 'No Billing Address')],
+              ['Billing City', esc(customer.billing_city || '—')],
+              ['Billing State', esc(customer.billing_state || customer.state || '—')],
+              ['Billing Pincode', esc(customer.billing_pincode || '—')],
+              ['Shipping Address', esc(customer.shipping_address || 'No Shipping Address')],
+              ['Shipping City', esc(customer.shipping_city || '—')],
+              ['Shipping State', esc(customer.shipping_state || '—')],
+              ['Shipping Pincode', esc(customer.shipping_pincode || '—')],
+            ])}
+            <button type="button" class="btn" data-customer-edit style="margin-top:10px;">Edit Address</button>
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Contact Persons <button type="button" class="btn p" data-customer-edit style="float:right;">${contactPersons.length ? 'Manage' : '+ Add'}</button></h2>
+            ${contactPersons.length ? `<div class="customer-detail-fields">${kvBox(contactPersons.map((person, index) =>
+              [`Contact ${index + 1}`, esc([person.salutation, person.first_name, person.last_name].filter(Boolean).join(' ') + (person.email ? ' · ' + person.email : '') + (person.phone ? ' · ' + person.phone : ''))]
+            ))}</div>` : '<div class="empty">No contact persons found.</div>'}
+          </div></div>
+        </div>
+        <div class="customer-overview-right">
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Receivables</h2>
+            ${kvBox([
+              ['Payment Due Period', esc(customer.payment_terms == null ? 'Due on Receipt' : customer.payment_terms + ' days')],
+              ['Currency', esc(customer.currency || 'INR')],
+              ['Outstanding Receivables', inr(customer.outstanding)],
+              ['Unused Credits', inr(customer.unused_credits || 0)],
+            ])}
+            <button type="button" class="btn" data-customer-payment style="margin-top:10px;">Enter Opening Balance</button>
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Income <span class="sub" style="float:right;">Last 6 Months · Accrual</span></h2>
+            <div class="customer-income-chart" aria-label="Customer income chart">
+              ${monthLabels.map(([key, label]) => `<div class="customer-income-column">
+                <div class="customer-income-bar" style="height:${Math.max(4, (monthTotals[key] / maxIncome) * 120)}px" title="${esc(label)}: ${inr(monthTotals[key])}"></div>
+                <span>${esc(label.replace(' 20', ' ’').replace('2025','25').replace('2026','26'))}</span>
+              </div>`).join('')}
+            </div>
+            <b>Total Income (Last 6 Months) - ${inr(totalIncome)}</b>
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Activity Timeline</h2>
+            ${activities.length ? `<div class="customer-activity-timeline">${activities.slice(0, 20).map(activity => `
+              <article class="customer-activity-row">
+                <div class="customer-activity-time">${esc(fd(activity.timestamp))}<br><span class="sub">${esc(String(activity.timestamp).slice(11,16))}</span></div>
+                <div class="customer-activity-content"><b>${esc(activity.title || activity.action)}</b><div class="sub">${esc(activity.username || 'System')}</div></div>
+              </article>`).join('')}</div>` : '<div class="empty">No customer activity has been recorded.</div>'}
+          </div></div>
+        </div>
+      </div>`;
+  };
+
+  const renderTransactionSection = section => {
+    const state = transactionState[section.key] || { rows: [], page: 0, pages: 1, loading: false };
+    const target = content.querySelector(`[data-customer-section-content="${section.key}"]`);
+    if (!target) return;
+    if (state.loading && !state.rows.length) {
+      target.innerHTML = spinner;
+      return;
+    }
+    if (!state.rows.length && state.error) {
+      target.innerHTML = `${errBox(state.error, true)}<div class="customer-detail-more"><button type="button" class="btn" data-customer-section-retry="${section.key}">Retry</button></div>`;
+      return;
+    }
+    if (!state.rows.length) {
+      target.innerHTML = `<div class="empty">No ${esc(section.label.toLowerCase())} found for this customer.</div>`;
+      return;
+    }
+    const canOpen = section.open === 'document' || section.open === 'payment';
+    target.innerHTML = `<div class="tw"><table>
+      <thead><tr><th>Number / Name</th><th>Date</th><th>Status</th><th class="r">Amount</th></tr></thead>
+      <tbody>${state.rows.map(row => {
+        const label = row.number || row.profile_name || row.name || `#${row.id}`;
+        const date = row.date || row.start_date || row.next_date || row.created_at || '';
+        const status = row.status || row.profile_status || '—';
+        const amount = row.total != null ? row.total : row.amount != null ? row.amount : row.balance;
+        const labelCell = canOpen
+          ? `<button type="button" class="lk" data-customer-transaction-open="${section.open}" data-kind="${section.key}" data-id="${row.id}">${esc(label)}</button>`
+          : esc(label);
+        return `<tr><td>${labelCell}</td><td>${date ? fd(date) : '—'}</td><td>${status === '—' ? '—' : badge(status)}</td><td class="r">${amount == null ? '—' : inr(amount)}</td></tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    ${state.page < state.pages ? `<div class="customer-detail-more"><button type="button" class="btn" data-customer-transaction-more="${section.key}">Load more</button></div>` : ''}`;
+  };
+
+  const loadTransactionSection = async (section, page, append) => {
+    const state = transactionState[section.key] || { rows: [], page: 0, pages: 1, loading: false };
+    state.loading = true;
+    state.error = '';
+    transactionState[section.key] = state;
+    renderTransactionSection(section);
+    try {
+      const response = await api(`${section.api}/?` + qs({
+        customer: id, page, page_size: 25, ordering: '-date',
+      }));
+      if (!isCurrent()) return;
+      state.rows = append ? state.rows.concat(response.results || []) : (response.results || []);
+      state.page = response.page || page;
+      state.pages = response.pages || (response.pagination && response.pagination.pages) || 1;
+      state.loading = false;
+      renderTransactionSection(section);
+    } catch (error) {
+      if (!isCurrent()) return;
+      state.loading = false;
+      state.error = error.message || 'Could not load transactions.';
+      renderTransactionSection(section);
+    }
+  };
+
+  const renderTransactions = () => {
+    content.innerHTML = `<div class="customer-transaction-sections">
+      ${transactionSections.map(section => `<details class="customer-transaction-section" data-customer-section="${section.key}">
+        <summary><span>${esc(section.label)}</span><span class="sub">Open to load</span></summary>
+        <div class="customer-transaction-section-content" data-customer-section-content="${section.key}"><div class="sub">Transactions load when opened.</div></div>
+      </details>`).join('')}
+    </div>`;
+    content.querySelectorAll('details[data-customer-section]').forEach(details => {
+      details.addEventListener('toggle', () => {
+        if (!details.open) return;
+        const section = transactionSections.find(item => item.key === details.dataset.customerSection);
+        const state = transactionState[details.dataset.customerSection];
+        if (section && (!state || (!state.rows.length && !state.error))) {
+          loadTransactionSection(section, 1, false);
+        }
+      });
+    });
+  };
+
+  const loadMails = async () => {
+    content.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+    try {
+      const response = await api(`customers/${id}/mails/`);
+      if (!isCurrent() || activeTab !== 'mails') return;
+      const rows = response.results || [];
+      content.innerHTML = `<div class="card customer-detail-card"><div class="cb">
+        <h2>Email history</h2>
+        ${rows.length ? `<div class="customer-mail-list">${rows.map(mail => `<article class="customer-mail-row">
+          <div><b>${esc(mail.subject || mail.summary || mail.document_type)}</b><div class="sub">${esc(mail.summary || mail.document_type)}</div></div>
+          <div class="sub">${esc(mail.recipient || 'Recipient unavailable')} &middot; ${fd(mail.timestamp)}</div>
+          <div>${badge(mail.delivery_status || 'unknown')}</div>
+        </article>`).join('')}</div>` : '<div class="empty">No email history is recorded for this customer.</div>'}
+      </div></div>`;
+    } catch (error) {
+      if (isCurrent() && activeTab === 'mails') {
+        content.innerHTML = `<div class="card"><div class="cb">${errBox(error.message, true)}<button type="button" class="btn" data-customer-retry="mails">Retry</button></div></div>`;
+      }
+    }
+  };
+
+  const loadComments = async () => {
+    content.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+    try {
+      const response = await api(`customers/${id}/comments/`);
+      if (!isCurrent() || activeTab !== 'comments') return;
+      renderComments(response.results || []);
+    } catch (error) {
+      if (isCurrent() && activeTab === 'comments') {
+        content.innerHTML = `<div class="card"><div class="cb">${errBox(error.message, true)}<button type="button" class="btn" data-customer-retry="comments">Retry</button></div></div>`;
+      }
+    }
+  };
+
+  const renderComments = comments => {
+    content.innerHTML = `<div class="card customer-detail-card"><div class="cb">
+      <h2>Comments</h2>
+      <form class="customer-comment-form" data-customer-comment-form>
+        <textarea class="in" name="content" maxlength="5000" rows="3" required placeholder="Add a comment"></textarea>
+        <button type="submit" class="btn p">Add comment</button>
+      </form>
+      <div class="customer-comment-list">${comments.length ? comments.map(comment => `<article class="customer-comment-row">
+        <div class="sub">${esc(comment.author || 'User')} &middot; ${fd(comment.created_at)}</div>
+        <div>${esc(comment.content).replace(/\r?\n/g, '<br>')}</div>
+        <div class="customer-comment-actions">
+          <button type="button" class="btn" data-customer-comment-edit="${comment.id}" data-content="${esc(comment.content)}">Edit</button>
+          <button type="button" class="btn dn" data-customer-comment-delete="${comment.id}">Delete</button>
+        </div>
+      </article>`).join('') : '<div class="empty">No comments yet.</div>'}</div>
+    </div></div>`;
+  };
+
+  const renderStatement = () => {
+    content.innerHTML = `<div class="card customer-detail-card"><div class="cb">
+      <h2>Customer Statement</h2>
+      <div class="customer-statement-controls">
+        <label>From <input class="in" id="customer-statement-start" type="date" value="${statementRange ? esc(statementRange.start) : defaultStart}"></label>
+        <label>To <input class="in" id="customer-statement-end" type="date" value="${statementRange ? esc(statementRange.end) : today}"></label>
+        <button type="button" class="btn p" data-customer-statement-load>Preview</button>
+        <button type="button" class="btn" data-customer-statement-print ${statementData ? '' : 'disabled'}>Print</button>
+        <button type="button" class="btn" data-customer-statement-pdf ${statementData ? '' : 'disabled'}>Download PDF</button>
+      </div>
+      <div class="customer-statement-actions">
+        <input class="in" type="email" data-customer-statement-email value="${esc(customer.email || '')}" placeholder="Email recipient">
+        <button type="button" class="btn" data-customer-statement-send ${statementData ? '' : 'disabled'}>Email statement</button>
+      </div>
+      <div id="customer-statement-result">${statementData ? '' : `<div class="sub">Choose a date range and preview the statement.</div>`}</div>
+    </div></div>`;
+    if (statementData) renderStatementData();
+  };
+
+  const renderStatementData = () => {
+    const target = $('#customer-statement-result', content);
+    if (!target || !statementData) return;
+    target.innerHTML = `<div class="customer-statement-metrics">${kvBox([
+      ['Opening balance', inr(statementData.opening_balance)],
+      ['Closing balance', inr(statementData.closing_balance)],
+      ['Outstanding invoices', inr(statementData.outstanding_total)],
+    ])}</div>
+    <div class="tw customer-statement-print"><table>
+      <thead><tr><th>Date</th><th>Type</th><th>Number</th><th>Reference</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr></thead>
+      <tbody>${(statementData.results || []).map(row => `<tr>
+        <td>${fd(row.date)}</td><td>${esc(row.type)}</td><td>${esc(row.number)}</td><td>${esc(row.reference || '—')}</td>
+        <td class="r">${inr(row.debit)}</td><td class="r">${inr(row.credit)}</td><td class="r">${inr(row.balance)}</td>
+      </tr>`).join('') || '<tr><td colspan="7" class="empty">No transactions in this period.</td></tr>'}</tbody>
+    </table></div>`;
+  };
+
+  const loadStatement = async () => {
+    const start = $('#customer-statement-start', content).value;
+    const end = $('#customer-statement-end', content).value;
+    statementRange = { start, end };
+    statementData = null;
+    const result = $('#customer-statement-result', content);
+    if (result) result.innerHTML = spinner;
+    try {
+      const response = await api(`reports/customer-statement/?` + qs({ customer: id, start, end }));
+      if (!isCurrent() || activeTab !== 'statement') return;
+      statementData = response;
+      renderStatement();
+    } catch (error) {
+      if (isCurrent() && activeTab === 'statement') {
+        const target = $('#customer-statement-result', content);
+        if (target) target.innerHTML = `${errBox(error.message, true)}<div class="customer-detail-more"><button type="button" class="btn" data-customer-retry="statement">Retry</button></div>`;
+      }
+    }
+  };
+
+  const setTab = tab => {
+    activeTab = tab;
+    root.querySelectorAll('[data-customer-tab]').forEach(button => {
+      button.classList.toggle('on', button.dataset.customerTab === tab);
+    });
+    if (tab === 'overview') renderOverview();
+    else if (tab === 'transactions') renderTransactions();
+    else if (tab === 'mails') loadMails();
+    else if (tab === 'comments') loadComments();
+    else if (tab === 'statement') {
+      renderStatement();
+      if (!statementData) loadStatement();
+    }
+  };
+
+  root.addEventListener('click', async event => {
+    if (!isCurrent()) return;
+    const tab = event.target.closest('[data-customer-tab]');
+    if (tab) return setTab(tab.dataset.customerTab);
+    const newTransaction = event.target.closest('[data-customer-new-transaction]');
+    if (newTransaction) {
+      const menu = $('#customer-new-transaction-menu', root);
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    const moreButton = event.target.closest('[data-customer-more]');
+    if (moreButton) {
+      const menu = $('#customer-more-menu', root);
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    const create = event.target.closest('[data-customer-create]');
+    if (create) {
+      const menu = $('#customer-new-transaction-menu', root);
+      if (menu) menu.classList.remove('open');
+      const kind = create.dataset.customerCreate;
+      if (kind === 'invoice') invoiceForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'payment') paymentForm('payments-received', { party: id });
+      else if (kind === 'quote') quoteForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'sales-order') salesOrderForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'delivery-challan') docMasterDetail($('#pg'), 'delivery-challans', 'new', false, { customerId: id });
+      else if (kind === 'recurring-invoice') recurringInvoiceForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'credit-note') docMasterDetail($('#pg'), 'credit-notes', 'new', false, { customerId: id });
+      else if (kind === 'expense') expenseForm(null);
+      else if (kind === 'project') projectModal(null, null, id);
+      return;
+    }
+    const moreAction = event.target.closest('[data-customer-more-action]');
+    if (moreAction) {
+      const action = moreAction.dataset.customerMoreAction;
+      const menu = $('#customer-more-menu', root);
+      if (menu) menu.classList.remove('open');
+      if (action === 'portal') return customerPortalModal(id);
+      if (action === 'inactive') {
+        try {
+          await api(`customers/${id}/${customer.active ? 'deactivate' : 'activate'}/`, { method: 'POST', body: {} });
+          toast(customer.active ? 'Customer marked inactive.' : 'Customer marked active.', 'ok');
+          customer.active = !customer.active;
+          setTab(activeTab);
+        } catch (error) { toast(error.message || 'Could not update customer status.', 'err'); }
+        return;
+      }
+      if (action === 'clone') {
+        try {
+          const copy = { ...customer };
+          delete copy.id;
+          delete copy.billed;
+          delete copy.outstanding;
+          delete copy.overdue;
+          copy.name = `${customer.name} (Copy)`;
+          await api('customers/', { method: 'POST', body: copy });
+          toast('Customer cloned.', 'ok');
+          if (typeof route === 'function') route();
+        } catch (error) { toast(error.message || 'Could not clone customer.', 'err'); }
+        return;
+      }
+      if (action === 'delete') {
+        if (!(await confirmBox({ title: `Delete ${customer.name}?`, message: 'This cannot be undone.', okText: 'Delete', danger: true }))) return;
+        try {
+          await api(`customers/${id}/`, { method: 'DELETE' });
+          toast('Customer deleted.', 'ok');
+          location.hash = '#/sales/customers';
+          if (typeof route === 'function') route();
+        } catch (error) { toast(error.message || 'Could not delete customer.', 'err'); }
+        return;
+      }
+    }
+    if (event.target.closest('[data-customer-back]')) {
+      if (splitMode) {
+        const splitView = root.closest('.split-view-container');
+        if (splitView) {
+          splitView.classList.remove('has-selection');
+          root.innerHTML = '<div class="empty" style="margin:auto;">Select a customer to view details.</div>';
+          splitView.querySelectorAll('[data-split-detail]').forEach(row => row.classList.remove('active'));
+        }
+        return;
+      }
+      location.hash = '#/sales/customers';
+      return;
+    }
+    if (event.target.closest('[data-customer-edit]')) {
+      partyForm('customers', id, splitMode ? () => {
+        location.hash = '#/sales/customers';
+        if (typeof route === 'function') route();
+      } : null);
+      return;
+    }
+    if (event.target.closest('[data-customer-view-details]')) {
+      partyDetail('customers', id).catch(error => toast(error.message, 'err'));
+      return;
+    }
+    if (event.target.closest('[data-customer-payment]')) {
+      paymentForm('payments-received', { party: id });
+      return;
+    }
+    const editComment = event.target.closest('[data-customer-comment-edit]');
+    if (editComment) {
+      const current = editComment.dataset.content || '';
+      const updated = prompt('Edit comment', current);
+      if (updated != null && updated.trim()) {
+        try {
+          await api(`customers/${id}/comments/`, { method: 'PATCH', body: { comment_id: Number(editComment.dataset.customerCommentEdit), content: updated.trim() } });
+          toast('Comment updated.', 'ok');
+          loadComments();
+        } catch (error) { toast(error.message || 'Could not update comment.', 'err'); }
+      }
+      return;
+    }
+    const deleteComment = event.target.closest('[data-customer-comment-delete]');
+    if (deleteComment) {
+      if (await confirmBox({ title: 'Delete comment?', message: 'This comment will be removed.', okText: 'Delete', danger: true })) {
+        try {
+          await api(`customers/${id}/comments/`, { method: 'DELETE', body: { comment_id: Number(deleteComment.dataset.customerCommentDelete) } });
+          toast('Comment deleted.', 'ok');
+          loadComments();
+        } catch (error) { toast(error.message || 'Could not delete comment.', 'err'); }
+      }
+      return;
+    }
+    if (event.target.closest('[data-customer-delete]')) {
+      if (!(await confirmBox({
+        title: `Delete ${customer.name}?`,
+        message: 'This cannot be undone.',
+        okText: 'Delete',
+        danger: true,
+      }))) return;
+      try {
+        await api(`customers/${id}/`, { method: 'DELETE' });
+        toast('Customer deleted.', 'ok');
+        location.hash = '#/sales/customers';
+        if (typeof route === 'function') route();
+      } catch (error) {
+        toast(error.message || 'Could not delete customer.', 'err');
+      }
+      return;
+    }
+    const more = event.target.closest('[data-customer-transaction-more]');
+    if (more) {
+      const section = transactionSections.find(item => item.key === more.dataset.customerTransactionMore);
+      const state = section && transactionState[section.key];
+      if (section && state && !state.loading) loadTransactionSection(section, state.page + 1, true);
+      return;
+    }
+    const sectionRetry = event.target.closest('[data-customer-section-retry]');
+    if (sectionRetry) {
+      const section = transactionSections.find(item => item.key === sectionRetry.dataset.customerSectionRetry);
+      if (section) loadTransactionSection(section, 1, false);
+      return;
+    }
+    const tabRetry = event.target.closest('[data-customer-retry]');
+    if (tabRetry) {
+      if (tabRetry.dataset.customerRetry === 'mails') loadMails();
+      else if (tabRetry.dataset.customerRetry === 'comments') loadComments();
+      else if (tabRetry.dataset.customerRetry === 'statement') loadStatement();
+      return;
+    }
+    const transaction = event.target.closest('[data-customer-transaction-open]');
+    if (transaction) {
+      if (transaction.dataset.customerTransactionOpen === 'payment') {
+        paymentDetail(transaction.dataset.kind, transaction.dataset.id).catch(error => toast(error.message, 'err'));
+      } else {
+        docMasterDetail($('#pg'), transaction.dataset.kind, transaction.dataset.id);
+      }
+      return;
+    }
+    if (event.target.closest('[data-customer-statement-load]')) {
+      loadStatement();
+      return;
+    }
+    if (event.target.closest('[data-customer-statement-pdf]') && statementRange) {
+      window.open(`/api/reports/customer-statement/?${qs({
+        customer: id, start: statementRange.start, end: statementRange.end, export: 'pdf',
+      })}`, '_blank');
+      return;
+    }
+    if (event.target.closest('[data-customer-statement-print]') && statementData) {
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        toast('Allow pop-ups to print the statement.', 'err');
+        return;
+      }
+      const rows = (statementData.results || []).map(row => `<tr><td>${esc(fd(row.date))}</td><td>${esc(row.type)}</td><td>${esc(row.number)}</td><td>${esc(row.reference || '—')}</td><td>${esc(inr(row.debit))}</td><td>${esc(inr(row.credit))}</td><td>${esc(inr(row.balance))}</td></tr>`).join('');
+      printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Statement - ${esc(customer.name)}</title><style>body{font:14px Arial,sans-serif;color:#111;padding:24px}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #ccc;padding:7px;text-align:left}th{text-align:left;background:#f3f4f6}.right{text-align:right}</style></head><body><h1>Customer Statement - ${esc(customer.name)}</h1><p>${esc(statementRange.start)} to ${esc(statementRange.end)}</p><p>Opening balance: ${esc(inr(statementData.opening_balance))} &middot; Closing balance: ${esc(inr(statementData.closing_balance))}</p><table><thead><tr><th>Date</th><th>Type</th><th>Number</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.print();
+      return;
+    }
+    if (event.target.closest('[data-customer-statement-send]') && statementRange) {
+      const email = $('[data-customer-statement-email]', content).value.trim();
+      try {
+        const response = await api(`reports/customer-statement/email/?${qs(statementRange)}`, {
+          method: 'POST',
+          body: { customer: id, email },
+        });
+        if (isCurrent()) toast(`Statement sent to ${response.recipient}.`, 'ok');
+      } catch (error) {
+        if (isCurrent()) toast(error.message, 'err');
+      }
+    }
+  });
+
+  root.addEventListener('submit', async event => {
+    if (!isCurrent()) return;
+    const form = event.target.closest('[data-customer-comment-form]');
+    if (!form) return;
+    event.preventDefault();
+    const textarea = form.elements.content;
+    try {
+      await api(`customers/${id}/comments/`, {
+        method: 'POST',
+        body: { content: textarea.value },
+      });
+      if (!isCurrent()) return;
+      toast('Comment added.', 'ok');
+      loadComments();
+    } catch (error) {
+      if (isCurrent()) toast(error.message, 'err');
+    }
+  });
+
+  setTab(activeTab);
+  PAGE.reload = () => customerMasterDetail(root, id);
+}
+
+async function itemMasterDetail(root, id, splitMode = false) {
+  const token = `item:${id}:${Date.now()}`;
+  root.dataset.itemDetailToken = token;
+  root.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+  let item;
+  try {
+    item = await api(`items/${id}/`);
+  } catch (error) {
+    if (root.dataset.itemDetailToken === token) root.innerHTML = errBox(error.message, true);
+    return;
+  }
+  if (root.dataset.itemDetailToken !== token) return;
+  let activeTab = 'overview';
+  root.innerHTML = `<section class="customer-detail-page">
+    <div class="customer-detail-sticky">
+      <div class="customer-detail-toolbar">
+        <div>
+          ${splitMode ? '<button type="button" class="btn" data-item-back>&larr; Items</button>' : ''}
+          <h1>${esc(item.name)}</h1>
+          <div class="sub">${esc(item.sku || item.hsn_sac || item.unit || 'Item details')}</div>
+        </div>
+        <div class="act">
+          <button type="button" class="btn" data-item-edit>Edit</button>
+          ${item.track_inventory ? '<button type="button" class="btn p" data-item-adjust>Adjust stock</button>' : ''}
+        </div>
+      </div>
+      <nav class="customer-detail-tabs" aria-label="Item details">
+        <button type="button" class="on" data-item-tab="overview">Overview</button>
+        <button type="button" data-item-tab="transactions">Transactions</button>
+        <button type="button" data-item-tab="history">History</button>
+      </nav>
+    </div>
+    <div class="customer-detail-content" id="item-detail-content"></div>
+  </section>`;
+  const content = $('#item-detail-content', root);
+  const renderOverview = () => {
+    content.innerHTML = `<div class="customer-detail-metrics">${kvBox([
+      ['Selling price', inr(item.selling_price)],
+      ['Purchase price', inr(item.purchase_price)],
+      ['Stock on hand', item.stock == null ? '—' : `${qty(item.stock)} ${esc(item.unit || '')}`],
+    ])}</div>
+    <div class="card customer-detail-card"><div class="cb">
+      <h2>Item Information</h2>
+      ${kvBox([
+        ['Item type', esc(item.item_type === 'service' ? 'Service' : 'Goods')],
+        ['SKU', esc(item.sku || '—')],
+        ['Category', esc(item.category || '—')],
+        ['Unit', esc(item.unit || '—')],
+        ['HSN / SAC', esc(item.hsn_sac || '—')],
+        ['GST / Tax', `${num(item.gst_rate)}%`],
+        ['Reorder level', item.reorder_level == null ? '—' : qty(item.reorder_level)],
+        ['Description', esc(item.description || '—')],
+        ['Status', item.active ? badge('Active', 'up') : badge('Inactive')],
+      ])}
+    </div></div>
+    ${item.image_data ? `<div class="card customer-detail-card"><div class="cb"><h2>Item Image</h2><img src="${esc(item.image_data)}" alt="${esc(item.name)}" style="max-width:220px;max-height:220px;border-radius:8px;border:1px solid var(--bd-glass);"></div></div>` : ''}`;
+  };
+  const loadTransactions = async () => {
+    content.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+    try {
+      const response = await api(`stock-movements/?item_id=${id}&page_size=25`);
+      if (!root.isConnected || activeTab !== 'transactions') return;
+      const rows = response.results || [];
+      content.innerHTML = `<div class="card customer-detail-card"><div class="cb"><h2>Transactions</h2>
+        ${rows.length ? `<div class="tw"><table><thead><tr><th>Document</th><th>Date</th><th>Type</th><th class="r">Quantity</th></tr></thead><tbody>${rows.map(row => `<tr><td>${esc(row.number || row.name || '—')}</td><td>${fd(row.date)}</td><td>${esc(row.type || '—')}</td><td class="r">${qty(row.quantity)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No transactions found for this item.</div>'}
+      </div></div>`;
+    } catch (error) {
+      if (activeTab === 'transactions') content.innerHTML = `<div class="card"><div class="cb">${errBox(error.message, true)}</div></div>`;
+    }
+  };
+  const setTab = tab => {
+    activeTab = tab;
+    root.querySelectorAll('[data-item-tab]').forEach(button => button.classList.toggle('on', button.dataset.itemTab === tab));
+    if (tab === 'overview') renderOverview();
+    else if (tab === 'transactions') loadTransactions();
+    else content.innerHTML = `<div class="card customer-detail-card"><div class="cb"><h2>History</h2><div class="sub">Stock movements and item changes are available from the Inventory and Reports modules.</div></div></div>`;
+  };
+  root.addEventListener('click', event => {
+    const tab = event.target.closest('[data-item-tab]');
+    if (tab) setTab(tab.dataset.itemTab);
+    if (event.target.closest('[data-item-back]')) {
+      const splitView = root.closest('.split-view-container');
+      if (splitView) {
+        splitView.classList.remove('has-selection');
+        root.innerHTML = '<div class="empty" style="margin:auto;">Select an item to view details.</div>';
+        splitView.querySelectorAll('[data-split-detail]').forEach(row => row.classList.remove('active'));
+      }
+    }
+    if (event.target.closest('[data-item-edit]')) itemForm(id);
+    if (event.target.closest('[data-item-adjust]')) adjustForm(id);
+  });
+  setTab('overview');
+  PAGE.reload = () => itemMasterDetail(root, id, splitMode);
+}
+
+async function stockAdjustmentMasterDetail(root, id, splitMode = false) {
+  const token = `adjustment:${id}:${Date.now()}`;
+  root.dataset.adjustmentDetailToken = token;
+  root.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+  let movement;
+  try {
+    movement = await api(`stock-adjustments/${id}/`);
+  } catch (error) {
+    if (root.dataset.adjustmentDetailToken === token) root.innerHTML = errBox(error.message, true);
+    return;
+  }
+  if (root.dataset.adjustmentDetailToken !== token) return;
+  const previousBalance = num(movement.balance_after) - num(movement.change);
+  root.innerHTML = `<section class="customer-detail-page">
+    <div class="customer-detail-sticky">
+      <div class="customer-detail-toolbar">
+        <div>
+          ${splitMode ? '<button type="button" class="btn" data-adjustment-back>&larr; Adjustments</button>' : ''}
+          <h1>Adjustment Details</h1>
+          <div class="sub">${esc(movement.reference || movement.reason || `Adjustment ${id}`)}</div>
+        </div>
+        <div class="act">
+          <button type="button" class="btn" data-adjustment-print><i class="fa-solid fa-print"></i> Print</button>
+          <button type="button" class="btn p" data-adjustment-new>New adjustment</button>
+        </div>
+      </div>
+    </div>
+    <div class="customer-detail-content">
+      <div class="card customer-detail-card"><div class="cb">
+        <h2>Inventory Adjustment</h2>
+        ${kvBox([
+          ['Date', fd(movement.date)],
+          ['Time', esc(movement.adjusted_time || '—')],
+          ['Item', esc(movement.item || '—')],
+          ['SKU', esc(movement.sku || '—')],
+          ['Warehouse', esc(movement.warehouse_name || movement.warehouse_code || '—')],
+          ['Reference', esc(movement.reference || '—')],
+          ['Reason', esc(movement.reason || '—')],
+          ['Quantity before', qty(previousBalance)],
+          ['Quantity change', `${num(movement.change) > 0 ? '+' : ''}${qty(movement.change)}`],
+          ['Quantity after', qty(movement.balance_after)],
+          ['Notes', esc(movement.notes || '—')],
+        ])}
+      </div></div>
+      <div class="card customer-detail-card"><div class="cb">
+        <h2>Journal</h2>
+        <div class="sub">This detail reflects the recorded stock movement. No journal entry is created by the existing stock-adjustment workflow.</div>
+      </div></div>
+    </div>
+  </section>`;
+  root.addEventListener('click', event => {
+    if (event.target.closest('[data-adjustment-back]')) {
+      const splitView = root.closest('.split-view-container');
+      if (splitView) {
+        splitView.classList.remove('has-selection');
+        root.innerHTML = '<div class="empty" style="margin:auto;">Select an adjustment to view details.</div>';
+        splitView.querySelectorAll('[data-split-detail]').forEach(row => row.classList.remove('active'));
+      }
+    }
+    if (event.target.closest('[data-adjustment-print]')) window.print();
+    if (event.target.closest('[data-adjustment-new]')) adjustForm();
+  });
+  PAGE.reload = () => stockAdjustmentMasterDetail(root, id, splitMode);
+}
+
+async function stockAdjustmentDetail(id) {
+  try {
+    const movement = await api(`stock-adjustments/${id}/`);
+    const previousBalance = num(movement.balance_after) - num(movement.change);
+    const modal = Modal.open({
+      title: `Stock Adjustment${movement.reference ? ` - ${esc(movement.reference)}` : ''}`,
+      wide: true,
+      body: `<div class="customer-adjustment-summary">
+        ${kvBox([
+          ['Date', fd(movement.date)],
+          ['Time', esc(movement.adjusted_time || '—')],
+          ['Item', esc(movement.item || '—')],
+          ['SKU', esc(movement.sku || '—')],
+          ['Warehouse', esc(movement.warehouse_name || movement.warehouse_code || '—')],
+          ['Reference', esc(movement.reference || '—')],
+          ['Reason', esc(movement.reason || '—')],
+          ['Quantity before', qty(previousBalance)],
+          ['Quantity change', `<span class="${num(movement.change) < 0 ? 'dn' : 'up'}">${num(movement.change) > 0 ? '+' : ''}${qty(movement.change)}</span>`],
+          ['Quantity after', qty(movement.balance_after)],
+          ['Notes', esc(movement.notes || '—')],
+        ])}
+      </div>
+      <div class="note" style="margin-top:12px;">This detail reflects the recorded stock movement. No journal entry is created by the existing stock-adjustment workflow.</div>`,
+      footer: `<button type="button" class="btn" data-adjustment-opening>Opening Stock Preview</button><button type="button" class="btn" data-adjustment-stock>Stock in Hand Preview</button><button type="button" class="btn p" data-close>Close</button>`,
+    });
+    modal.el.addEventListener('click', event => {
+      if (event.target.closest('[data-adjustment-opening]')) {
+        previewOpeningStockModal(movement.item_id, movement.warehouse_code);
+      }
+      if (event.target.closest('[data-adjustment-stock]')) {
+        previewStockInHandModal(movement.item_id, movement.warehouse_code);
+      }
+    });
+  } catch (error) {
+    toast(error.message || 'Could not load stock adjustment details.', 'err');
+  }
+}
 
 function gettingStarted(root) {
   const c = APP.counts;

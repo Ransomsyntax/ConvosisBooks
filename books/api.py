@@ -10,6 +10,8 @@ import json
 import logging
 import re
 import uuid
+from smtplib import SMTPException
+from html import escape
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -48,10 +50,10 @@ from .models import (
     StockTransfer, StockTransferLine,
     BankRule, BankStatementBatch, BankTransaction, BankDeposit, BankTransfer, BankReconciliation,
     Bill, BillAllocation, BillLine,
-    Branch, BusinessLocation, CreditNote, CreditNoteLine, CurrencySetting, CustomField, Customer, CustomerPortalAccess, DeliveryChallan,
+    Branch, BusinessLocation, CreditNote, CreditNoteLine, CurrencySetting, CustomField, Customer, CustomerComment, CustomerPortalAccess, DeliveryChallan,
     DeliveryChallanLine, DocumentFolder, DocumentNumberAllocation, DocumentNumberSeries, EInvoiceRecord, EWayBill, Expense, FinancialAnomaly,
     GSTRReturn, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem, LockDate,
-    ManagedDocument, MODES, Organization, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
+    ManagedDocument, MODES, Organization, CommunicationEvent, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
     PriceList, Project, ProjectMilestone, ProjectStaff, ProjectTask, ProjectTaskAssignment,
     PurchaseOrder, PurchaseOrderLine, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
     RetainerInvoice, RetainerInvoiceAllocation, RetainerInvoiceLine, RetainerPayment, Role, SalesOrder,
@@ -61,6 +63,7 @@ from .models import (
     MileageExpenseClaim, BalanceNetting, BillOfEntry
 )
 from .services import bill_qs, invoice_qs, next_number, paid_expr, retainer_qs
+from .job_queue import enqueue_job
 
 Z = Decimal('0.00')
 MODE_KEYS = [m[0] for m in MODES]
@@ -1982,6 +1985,7 @@ def parse_lines(raw, org=None):
             out.append({'item': item, 'warehouse': warehouse, 'warehouse_code': wh_code,
                         'description': desc, 'hsn_sac': hsn, 'quantity': qty, 'rate': rate,
                         'discount_percent': disc, 'discount_amount': discount_amount,
+                        'discount_type': disc_type or ('amount' if discount_amount > 0 else 'percentage'),
                         'gst_rate': gst, 'position': i,
                         'tds_applicable': tds_applicable, 'tds_rate': tds_rate,
                         'tds_section': tds_section, 'tds_amount': tds_amount})
@@ -2192,7 +2196,6 @@ def _clean_module_custom_fields(c, user_org, user, module_name, previous_values=
                     c.err(f'cf__{field.name}', f'Select a valid value for {field.label}.')
                     continue
             custom_fields[field.name] = value[:1000]
-
     for k, v in values.items():
         if isinstance(k, str) and k.strip() and k not in defined_names and k not in custom_fields:
             if isinstance(v, (str, int, float, bool)):
@@ -2619,7 +2622,7 @@ class DocResource(Resource):
                   'lines': [{'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
                              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
                              'discount_amount': l.discount_amount,
-                             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+                             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
                              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
                              'source_delivery_challan_line_id': getattr(l, 'source_delivery_challan_line_id', None),
                              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
@@ -2649,6 +2652,10 @@ class DocResource(Resource):
             'custom_fields_data': getattr(o, 'custom_fields_data', None) or {},
             'custom_fields_labels': labels,
             'custom_fields_pdf_labels': pdf_labels,
+            'branch': getattr(o, 'branch', '') or '',
+            'location': getattr(o, 'location', 'HO Kottayam') or 'HO Kottayam',
+            'business_location_id': getattr(o, 'business_location_id', None),
+            'business_location_name': getattr(o.business_location, 'name', '') if getattr(o, 'business_location', None) else '',
         }
 
     def extra_clean(self, c, user_org=None, user=None):
@@ -2821,6 +2828,8 @@ class DocResource(Resource):
             customer_type = explicit_customer_type if explicit_customer_type in ('b2b', 'b2c') else ''
         loc = str(head.get('location') or getattr(party, 'billing_city', '') or getattr(party, 'city', '') or getattr(party, 'state', '') or '').strip()
         business_location_id = getattr(head.get('business_location'), 'pk', None)
+        if series_id:
+            num = None
         if num:
             series_obj = services._select_document_number_series(
                 pfx, user_org, date=head.get('date'), customer_type=customer_type,
@@ -3547,6 +3556,14 @@ class QuoteResource(DocResource):
                         c.err(f'cf__{field.name}', f'Select a valid value for {field.label}.')
                         continue
                 custom_fields[field.name] = value[:1000]
+        series_id = c.integer('numbering_series_id', lo=1) or c.integer('series_id', lo=1)
+        business_location_id = c.integer('business_location_id', lo=1)
+        if series_id and business_location_id and user_org:
+            selected_series = DocumentNumberSeries.objects.filter(
+                organization=user_org, pk=series_id, document_type='quotes'
+            ).first()
+            if selected_series and not selected_series.business_location_id:
+                c.err('numbering_series_id', 'The selected transaction series must be assigned to the selected branch.')
         return {
             'reference_number': c.text('reference_number', max_len=100) or '',
             'custom_fields_data': custom_fields,
@@ -3604,6 +3621,10 @@ class QuoteResource(DocResource):
             'converted_to_sales_order_id': o.converted_to_sales_order_id,
             'converted_to_sales_order_number': o.converted_to_sales_order.number if o.converted_to_sales_order else '',
             'converted_at': o.converted_at,
+            'branch': getattr(o, 'branch', '') or '',
+            'location': getattr(o, 'location', 'HO Kottayam') or 'HO Kottayam',
+            'business_location_id': getattr(o, 'business_location_id', None),
+            'business_location_name': o.business_location.name if getattr(o, 'business_location', None) else '',
         }
 
     @transaction.atomic
@@ -4102,7 +4123,7 @@ class PaymentResource(Resource):
             selected_series.series_group.name.casefold() if selected_series.series_group_id else '',
         }:
             raise ApiError(400, 'Select a valid transaction series.')
-        if pay_num:
+        if pay_num and not series_id:
             if user_org and self.Model.objects.filter(number=pay_num, organization=user_org).exists():
                 raise ApiError(400, f'{self.Model.__name__} number "{pay_num}" already exists in your organization.')
             services.sync_series_counter_from_manual_number(
@@ -4247,7 +4268,7 @@ class PaymentResource(Resource):
                 branch=obj.business_location.name if obj.business_location_id else '',
                 series=series_name, series_id=series_id,
                 business_location_id=obj.business_location_id,
-                party=getattr(obj, self.party_attr, None), user=user,
+                user=user,
             )
             if not selected_series:
                 raise ApiError(400, 'Select an active transaction series for this payment type.')
@@ -7188,7 +7209,7 @@ class SalesOrderResource(Resource):
                     'rate': l.rate,
                     'discount_percent': l.discount_percent,
                     'discount_amount': l.discount_amount,
-                    'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+                    'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
                     'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
                     'gst_rate': l.gst_rate,
                     'taxable': l.taxable,
@@ -7872,7 +7893,7 @@ class PurchaseOrderResource(Resource):
             {'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
              'discount_amount': l.discount_amount,
-             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
              'tds_applicable': getattr(l, 'tds_applicable', False),
@@ -8073,6 +8094,7 @@ class PurchaseOrderResource(Resource):
         prev_cf = obj.custom_fields_data or {}
         data.setdefault('custom_fields_data', prev_cf)
         obj.custom_fields_data = _clean_module_custom_fields(c, user_org, user, 'purchase_orders', previous_values=prev_cf)
+        head = {'adjustment': data.get('adjustment')}
         lines = parse_lines(data.get('lines', []))
         intra = is_intra_state(obj.place_of_supply, Organization.get().state)
         comp, tot = compute(lines, intra, is_tax_inclusive=(obj.tax_pricing_type == 'tax_inclusive'))
@@ -8564,7 +8586,7 @@ class CreditNoteResource(Resource):
             {'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
              'discount_amount': l.discount_amount,
-             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
              'tds_applicable': getattr(l, 'tds_applicable', False),
@@ -8750,6 +8772,7 @@ class CreditNoteResource(Resource):
         if 'tds_section' in data:
             obj.tds_section = str(data.get('tds_section') or '').strip()
         c.done()
+        head = {'adjustment': data.get('adjustment')}
         lines = parse_lines(data.get('lines', []))
         intra = is_intra_state(obj.place_of_supply, Organization.get().state)
         comp, tot = compute(lines, intra, is_tax_inclusive=(obj.tax_pricing_type == 'tax_inclusive'),
@@ -9049,7 +9072,7 @@ class VendorCreditResource(Resource):
             {'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
              'discount_amount': l.discount_amount,
-             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
              'tds_applicable': getattr(l, 'tds_applicable', False),
@@ -9262,6 +9285,9 @@ class VendorCreditResource(Resource):
             obj.tds_tax_rate = Decimal(str(data.get('tds_tax_rate') or 0))
         if 'tds_section' in data:
             obj.tds_section = str(data.get('tds_section') or '').strip()
+        head = {
+            'adjustment': data.get('adjustment'),
+        }
         lines = parse_lines(data.get('lines', []))
         intra = is_intra_state(obj.place_of_supply, Organization.get().state)
         comp, tot = compute(lines, intra, is_tax_inclusive=(obj.tax_pricing_type == 'tax_inclusive'),
@@ -12784,14 +12810,29 @@ def lookup(request, name):
                 Q(assigned_users=request.user) | Q(parent__assigned_users=request.user)
             ).distinct()
         locations = location_qs.order_by('name')
-        data = [{
-            'id': item.pk,
-            'name': item.name,
-            'prefix': item.prefix,
-            'gstin': item.gstin,
-            'state': item.state,
-            'is_default': item.is_default,
-        } for item in locations]
+        document_type = request.GET.get('document_type')
+        clean_document_type = services._number_series_doc_type(document_type) if document_type else None
+        data = []
+        for item in locations:
+            series_qs = item.transaction_series.all()
+            if clean_document_type:
+                series_qs = series_qs.filter(document_type=clean_document_type)
+            series_ids = list(series_qs.values_list('pk', flat=True))
+            default_series_id = item.default_transaction_series_id
+            if clean_document_type and default_series_id:
+                default_series = item.transaction_series.filter(pk=default_series_id, document_type=clean_document_type).first()
+                if not default_series:
+                    default_series_id = None
+            data.append({
+                'id': item.pk,
+                'name': item.name,
+                'prefix': item.prefix,
+                'gstin': item.gstin,
+                'state': item.state,
+                'is_default': item.is_default,
+                'transaction_series_ids': series_ids,
+                'default_transaction_series_id': default_series_id,
+            })
     elif name == 'price-lists':
         data = [{'id': o.pk, 'name': o.name, 'percentage': o.percentage}
                 for o in org_filter(PriceList.objects.filter(active=True)).order_by('name')]
@@ -12812,12 +12853,32 @@ def lookup(request, name):
                 data.append({'id': f"u_{u.pk}", 'name': uname, 'email': u.email, 'phone': getattr(u.profile, 'phone', '') if hasattr(u, 'profile') else ''})
     elif name == 'transaction-series':
         services.ensure_default_transaction_series(user_org)
-        from .models import TransactionSeries
+        from .models import TransactionSeries, DocumentNumberSeries
         series_qs = TransactionSeries.objects.filter(organization=user_org, is_active=True).order_by('-is_default', 'name') if user_org else TransactionSeries.objects.filter(is_active=True).order_by('-is_default', 'name')
-        data = [
-            {'id': s.pk, 'name': s.name, 'branch': s.branch, 'location': s.location, 'is_default': s.is_default}
-            for s in series_qs
-        ]
+        document_type = request.GET.get('document_type')
+        if document_type:
+            clean_document_type = services._number_series_doc_type(document_type)
+            matching_series = DocumentNumberSeries.objects.filter(
+                organization=user_org,
+                document_type=clean_document_type,
+                active=True,
+            ).select_related('series_group').order_by('-is_default', 'name')
+            data = [
+                {
+                    'id': s.pk,
+                    'name': s.name,
+                    'branch': s.branch,
+                    'location': s.location,
+                    'is_default': s.is_default,
+                    'series_group_id': s.series_group_id,
+                }
+                for s in matching_series
+            ]
+        else:
+            data = [
+                {'id': s.pk, 'name': s.name, 'branch': s.branch, 'location': s.location, 'is_default': s.is_default}
+                for s in series_qs
+            ]
     elif name == 'employees':
         from django.contrib.auth import get_user_model
         User = get_user_model()
@@ -13126,8 +13187,6 @@ def _document_sequence_view(request, document_type, default_prefix, organization
         counter = services._series_counter_for_date(series, org, module_or_pfx=document_type)
         counter = type(counter).objects.select_for_update().get(pk=counter.pk)
         next_number = requested_next if requested_next is not None else counter.next_number
-        if next_number < counter.next_number:
-            raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
 
         series.prefix = prefix
         series.next_number = next_number
@@ -13153,6 +13212,40 @@ def activity_view(request):
         limit = 30
     org = get_user_org(request.user, request)
     return j(services.recent_activity(limit, org=org))
+
+@api_view
+def customer_activity_view(request, pk):
+    org = get_user_org(request.user, request)
+    customer = Customer.objects.filter(pk=pk, organization=org).first()
+    if not customer:
+        raise ApiError(404, 'Customer not found.')
+    limit = 100
+    rows = []
+    for log in AuditLog.objects.filter(
+        organization=org,
+    ).filter(
+        Q(entity_type='Customer', entity_id=str(pk)) |
+        Q(entity_type='Invoice', details__recipient__isnull=False)
+    ).select_related('user').order_by('-timestamp')[:limit]:
+        rows.append({
+            'id': log.pk,
+            'title': log.summary,
+            'detail': log.details or {},
+            'action': log.action,
+            'username': log.username or (log.user.get_full_name() if log.user else 'System'),
+            'timestamp': log.timestamp.isoformat(),
+        })
+    for invoice in Invoice.objects.filter(organization=org, customer=customer).order_by('-created_at')[:limit]:
+        rows.append({
+            'id': f'invoice-{invoice.pk}',
+            'title': f'Invoice {invoice.number} added',
+            'detail': {'amount': str(invoice.total)},
+            'action': 'create',
+            'username': 'System',
+            'timestamp': invoice.created_at.isoformat(),
+        })
+    rows.sort(key=lambda row: row['timestamp'], reverse=True)
+    return j({'results': rows[:limit]})
 
 @api_view
 def search_view(request):
@@ -13186,6 +13279,333 @@ def search_view(request):
         out.append({'type': 'document', 'id': o.pk, 'label': o.title, 'sub': f'Document · {o.category}'})
     return j(out)
 
+COMMUNICATION_MODELS = {
+    'invoices': Invoice, 'quotes': Quote, 'sales-orders': SalesOrder,
+    'purchase-orders': PurchaseOrder, 'bills': Bill, 'credit-notes': CreditNote,
+    'delivery-challans': DeliveryChallan, 'payments-received': PaymentReceived,
+    'payments-made': PaymentMade, 'expenses': Expense, 'recurring-invoices': RecurringInvoice,
+    'retainer-invoices': RetainerInvoice, 'vendor-credits': VendorCredit,
+}
+
+def _communication_document(request, kind, resource_id):
+    model = COMMUNICATION_MODELS.get(str(kind))
+    if not model:
+        raise ApiError(400, 'Communication is not supported for this document type.')
+    org = get_user_org(request.user)
+    return model.objects.filter(pk=resource_id, organization=org).first()
+
+def _communication_party(doc):
+    party = getattr(doc, 'customer', None) or getattr(doc, 'vendor', None)
+    if party:
+        return party
+    party_details = getattr(doc, 'party_details', None) or {}
+    return party_details if isinstance(party_details, dict) else {}
+
+def _split_recipients(value):
+    if isinstance(value, list):
+        values = value
+    else:
+        values = re.split(r'[,;\n]', str(value or ''))
+    return [str(item).strip() for item in values if str(item).strip()]
+
+def _validate_communication_recipients(recipients):
+    for recipient in recipients:
+        try:
+            validate_email(recipient)
+        except ValidationError:
+            raise ApiError(400, f'Invalid recipient email address: {recipient}')
+
+def _generic_document_pdf(doc, kind, org):
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    except ImportError:
+        raise ApiError(501, 'PDF export is not installed in the server environment.')
+    output = io.BytesIO()
+    document = SimpleDocTemplate(output, pagesize=A4, title=f'{kind}-{getattr(doc, "number", doc.pk)}')
+    styles = getSampleStyleSheet()
+    elements = [
+        Paragraph(str(org.name or org.display_name or 'Convosis Books'), styles['Title']),
+        Spacer(1, 12),
+        Paragraph(f'{kind.replace("-", " ").title()} · {getattr(doc, "number", doc.pk)}', styles['Heading2']),
+    ]
+    rows = [
+        ('Number', str(getattr(doc, 'number', doc.pk))),
+        ('Date', str(getattr(doc, 'date', '—'))),
+        ('Party', str(getattr(getattr(doc, 'customer', None) or getattr(doc, 'vendor', None), 'name', '—'))),
+        ('Amount', str(getattr(doc, 'total', getattr(doc, 'amount', '—')))),
+        ('Status', str(getattr(doc, 'status', '—'))),
+    ]
+    table = Table([[a, b] for a, b in rows], colWidths=[120, 360])
+    table.setStyle(TableStyle([
+        ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#94a3b8')),
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#e2e8f0')),
+        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('PADDING', (0, 0), (-1, -1), 7),
+    ]))
+    elements.append(table)
+    document.build(elements)
+    return output.getvalue()
+
+@api_view
+def communication_compose_view(request):
+    kind = str(request.GET.get('kind') or '')
+    resource_id = request.GET.get('id')
+    try:
+        resource_id = int(resource_id)
+    except (TypeError, ValueError):
+        raise ApiError(400, 'A valid document id is required.')
+    doc = _communication_document(request, kind, resource_id)
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    org = get_user_org(request.user)
+    party = _communication_party(doc)
+    party_email = getattr(party, 'email', '') or (party.get('email', '') if isinstance(party, dict) else '')
+    party_phone = getattr(party, 'phone', '') or (party.get('phone', '') if isinstance(party, dict) else '')
+    party_name = getattr(party, 'name', '') or (party.get('name', '') if isinstance(party, dict) else 'Valued Customer')
+    org_name = org.name or org.display_name or 'Convosis'
+    document_name = kind.replace('-', ' ').title()
+    number = getattr(doc, 'number', getattr(doc, 'profile_name', str(doc.pk)))
+    subject = f'{document_name} - {number} from {org_name}'
+    amount = getattr(doc, 'total', getattr(doc, 'amount', None))
+    body = f'''<div style="font-family:Arial,sans-serif;color:#334155">
+<p>Dear {escape(party_name)},</p>
+<p>Please find <b>{escape(document_name)} {escape(str(number))}</b> for {escape(str(amount) if amount is not None else 'the applicable amount')}.</p>
+<p>Thank you for your business.</p>
+<p>Regards,<br>{escape(org_name)}</p>
+</div>'''
+    return j({
+        'kind': kind,
+        'id': doc.pk,
+        'from_email': (org.email_settings or {}).get('from_email') or settings.DEFAULT_FROM_EMAIL or org.email,
+        'organization': {'name': org_name, 'logo': org.logo_data or '', 'email': org.email, 'phone': org.phone},
+        'recipient': {'name': party_name, 'email': party_email, 'phone': party_phone},
+        'subject': subject,
+        'body': body,
+        'document': {'number': str(number), 'date': str(getattr(doc, 'date', '') or ''), 'due_date': str(getattr(doc, 'due_date', '') or ''), 'amount': str(amount or '')},
+        'supports_pdf': kind in COMMUNICATION_MODELS,
+        'supports_statement': kind in ('invoices', 'payments-received', 'credit-notes'),
+    })
+
+@api_view
+def communication_send_view(request):
+    data = body(request)
+    comment_id = data.get('comment_id')
+    if request.method in ('PATCH', 'DELETE'):
+        if not comment_id:
+            raise ApiError(400, 'Comment id is required.')
+        comment = CustomerComment.objects.filter(pk=comment_id, organization=user_org, customer=customer).first()
+        if not comment:
+            raise ApiError(404, 'Comment not found.')
+        if request.method == 'DELETE':
+            comment.delete()
+            services.log_audit(request.user, 'delete', 'CustomerComment', comment_id, f'Deleted comment for customer {customer.name}', org=user_org, module='sales', submodule='customers')
+            return j({'status': 'deleted'})
+        content = str(data.get('content') or '').strip()
+        if not content:
+            raise ApiError(400, 'Comment content is required.')
+        if len(content) > 5000:
+            raise ApiError(400, 'Comment content must be 5000 characters or fewer.')
+        comment.content = content
+        comment.save(update_fields=['content'])
+        services.log_audit(request.user, 'update', 'CustomerComment', comment.pk, f'Updated comment for customer {customer.name}', org=user_org, module='sales', submodule='customers')
+        return j({'status': 'updated', 'id': comment.pk})
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    kind = str(data.get('kind') or '')
+    try:
+        resource_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        raise ApiError(400, 'A valid document id is required.')
+    doc = _communication_document(request, kind, resource_id)
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    org = get_user_org(request.user)
+    channel = str(data.get('channel') or 'email')
+    idempotency = str(data.get('idempotency_key') or '').strip()
+    if idempotency:
+        existing = CommunicationEvent.objects.filter(organization=org, idempotency_key=idempotency).first()
+        if existing:
+            return j({'status': existing.status, 'id': existing.pk, 'message': 'This communication was already submitted.', 'duplicate': True})
+    event = CommunicationEvent.objects.create(
+        organization=org, created_by=request.user, channel=channel,
+        status='pending', resource_type=kind, resource_id=resource_id,
+        recipients=data.get('recipients') or {}, subject=str(data.get('subject') or '')[:240],
+        body=str(data.get('body') or '')[:100000], attachments=data.get('attachments') or [],
+        idempotency_key=idempotency,
+    )
+    try:
+        if channel == 'sms':
+            recipient = str(data.get('phone') or data.get('recipient') or '').strip()
+            if not recipient:
+                raise ApiError(400, 'A recipient phone number is required.')
+            sms_config = org.sms_settings or {}
+            if not sms_config.get('enabled') or not sms_config.get('provider'):
+                event.status = 'failed'
+                event.error_message = 'SMS delivery is unavailable because no SMS gateway is configured.'
+                event.save(update_fields=['status', 'error_message', 'updated_at'])
+                log_audit(request.user, 'send_sms', doc.__class__.__name__, doc.pk, f'SMS delivery failed for {doc.number}', org=org, status='failure')
+                raise ApiError(503, event.error_message)
+            raise ApiError(501, 'The configured SMS provider adapter is not installed.')
+
+        recipients = _split_recipients(data.get('to') or data.get('to_email'))
+        if not recipients:
+            raise ApiError(400, 'At least one recipient email address is required.')
+        cc = _split_recipients(data.get('cc'))
+        bcc = _split_recipients(data.get('bcc'))
+        _validate_communication_recipients(recipients + cc + bcc)
+        if not settings.PASSWORD_RESET_EMAIL_CONFIGURED:
+            raise ApiError(503, 'Email delivery is unavailable because SMTP is not configured.')
+        subject = str(data.get('subject') or '').strip()
+        if not subject or '\r' in subject or '\n' in subject:
+            raise ApiError(400, 'A valid single-line subject is required.')
+        html_body = str(data.get('body') or '').strip()
+        email = EmailMessage(
+            subject=subject[:240], body=html_body or subject,
+            from_email=(org.email_settings or {}).get('from_email') or settings.DEFAULT_FROM_EMAIL,
+            to=recipients, cc=cc, bcc=bcc,
+        )
+        if html_body:
+            email.attach_alternative(html_body, 'text/html')
+
+        if kind == 'retainer-invoices':
+            email.attach(f'{getattr(doc, "number", doc.pk)}.pdf', services.generate_retainer_invoice_pdf(doc), 'application/pdf')
+        elif data.get('attach_document_pdf'):
+            pdf_bytes = _generic_document_pdf(doc, kind, org)
+            email.attach(f'{getattr(doc, "number", doc.pk)}.pdf', pdf_bytes, 'application/pdf')
+
+        if data.get('attach_customer_statement') and getattr(doc, 'customer', None):
+            today = timezone.localdate()
+            start = today.replace(month=4, day=1) if today.month >= 4 else today.replace(year=today.year - 1, month=4, day=1)
+            statement = services.customer_statement_report(doc.customer.pk, start, today, org=org)
+            text = '\n'.join([
+                f'Customer statement - {statement["customer"]["name"]}',
+                f'Period: {start} to {today}',
+                f'Closing balance: {statement["closing_balance"]}',
+                f'Outstanding invoices: {statement["outstanding_total"]}',
+            ])
+            email.attach(f'customer_statement_{doc.customer.pk}.txt', text, 'text/plain')
+
+        for attachment_id in data.get('attachment_ids') or []:
+            attachment = Attachment.objects.filter(pk=attachment_id, organization=org).first()
+            if not attachment:
+                raise ApiError(404, 'One of the selected attachments was not found.')
+            if attachment.file:
+                try:
+                    attachment.file.open('rb')
+                    attachment_bytes = attachment.file.read()
+                finally:
+                    attachment.file.close()
+            else:
+                raw = str(attachment.file_data or '')
+                if raw.startswith('data:'):
+                    raw = raw.split(',', 1)[1] if ',' in raw else ''
+                attachment_bytes = base64.b64decode(raw) if raw else b''
+            if attachment_bytes:
+                email.attach(attachment.filename, attachment_bytes, attachment.mime_type or 'application/octet-stream')
+
+        sent = email.send(fail_silently=False)
+        if sent != 1:
+            raise ApiError(503, 'Email delivery did not complete.')
+        event.status = 'delivered'
+        event.sent_at = timezone.now()
+        event.recipients = {'to': recipients, 'cc': cc, 'bcc': bcc}
+        event.save(update_fields=['status', 'sent_at', 'recipients', 'updated_at'])
+        log_audit(request.user, 'send_email', doc.__class__.__name__, doc.pk,
+                  f'Sent email for {getattr(doc, "number", doc.pk)} to {", ".join(recipients)}.',
+                  org=org, details={'recipient': recipients, 'cc': cc, 'bcc': bcc, 'subject': subject, 'delivery_status': 'delivered'})
+        return j({'status': 'ok', 'id': event.pk, 'recipient': recipients, 'message': 'Email sent successfully.'})
+    except ApiError:
+        if event.status != 'failed':
+            event.status = 'failed'
+            event.error_message = 'Communication delivery failed.'
+            event.save(update_fields=['status', 'error_message', 'updated_at'])
+        raise
+    except (OSError, SMTPException):
+        event.status = 'failed'
+        event.error_message = 'Email delivery failed.'
+        event.save(update_fields=['status', 'error_message', 'updated_at'])
+        raise ApiError(503, 'Email delivery failed. Verify SMTP configuration and try again.')
+
+@api_view
+def communication_schedule_view(request):
+    if request.method not in ('POST', 'PATCH', 'DELETE', 'GET'):
+        raise ApiError(405, 'Method not allowed.')
+    org = get_user_org(request.user)
+    if request.method == 'GET':
+        rows = CommunicationEvent.objects.filter(organization=org, channel='scheduled_email').order_by('-created_at')
+        return j({'results': [{
+            'id': row.pk, 'resource_type': row.resource_type, 'resource_id': row.resource_id,
+            'subject': row.subject, 'scheduled_at': row.scheduled_at.isoformat() if row.scheduled_at else None,
+            'status': row.status, 'timezone': row.timezone_name,
+        } for row in rows]})
+    data = body(request)
+    if request.method == 'DELETE':
+        scheduled_id = data.get('id')
+        row = CommunicationEvent.objects.filter(organization=org, pk=scheduled_id, channel='scheduled_email').first()
+        if not row:
+            raise ApiError(404, 'Scheduled email not found.')
+        row.status = 'cancelled'
+        row.save(update_fields=['status', 'updated_at'])
+        return j({'status': 'ok', 'id': row.pk})
+    kind = str(data.get('kind') or '')
+    try:
+        resource_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        raise ApiError(400, 'A valid document id is required.')
+    doc = _communication_document(request, kind, resource_id)
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    recipients = _split_recipients(data.get('to') or data.get('to_email'))
+    cc = _split_recipients(data.get('cc'))
+    bcc = _split_recipients(data.get('bcc'))
+    _validate_communication_recipients(recipients + cc + bcc)
+    if not recipients:
+        raise ApiError(400, 'At least one recipient email address is required.')
+    scheduled_at = data.get('scheduled_at')
+    if not scheduled_at:
+        raise ApiError(400, 'Scheduled date and time are required.')
+    try:
+        parsed = datetime.datetime.fromisoformat(str(scheduled_at).replace('Z', '+00:00'))
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed)
+    except (TypeError, ValueError):
+        raise ApiError(400, 'Invalid scheduled date and time.')
+    if parsed <= timezone.now():
+        raise ApiError(400, 'Scheduled time must be in the future.')
+    idempotency = str(data.get('idempotency_key') or '').strip()
+    row, created = CommunicationEvent.objects.get_or_create(
+        organization=org,
+        idempotency_key=idempotency,
+        defaults={
+            'created_by': request.user, 'channel': 'scheduled_email', 'status': 'pending',
+            'resource_type': kind, 'resource_id': resource_id,
+            'recipients': {'to': recipients, 'cc': cc, 'bcc': bcc},
+            'subject': str(data.get('subject') or '')[:240], 'body': str(data.get('body') or '')[:100000],
+            'attachments': data.get('attachments') or [], 'scheduled_at': parsed,
+            'timezone_name': str(data.get('timezone') or timezone.get_current_timezone_name()),
+        },
+    ) if idempotency else (CommunicationEvent.objects.create(
+        organization=org, created_by=request.user, channel='scheduled_email', status='pending',
+        resource_type=kind, resource_id=resource_id,
+        recipients={'to': recipients, 'cc': cc, 'bcc': bcc},
+        subject=str(data.get('subject') or '')[:240], body=str(data.get('body') or '')[:100000],
+        attachments=data.get('attachments') or [], scheduled_at=parsed,
+        timezone_name=str(data.get('timezone') or timezone.get_current_timezone_name()),
+    ), True)
+    if not created:
+        return j({'status': 'ok', 'id': row.pk, 'duplicate': True})
+    enqueue_job(org, 'communication_scheduled_email', {
+        'communication_id': row.pk,
+        'kind': kind,
+        'resource_id': resource_id,
+    }, idempotency_key=f'scheduled-email-{row.pk}', resource_type=kind, resource_id=resource_id,
+       delay_seconds=max(0, int((parsed - timezone.now()).total_seconds())))
+    return j({'status': 'ok', 'id': row.pk, 'scheduled_at': parsed.isoformat()})
+
 def health_view(request):
     import time
     t0 = time.time()
@@ -13204,6 +13624,86 @@ def health_view(request):
             'infrastructure': 'Optimized container cluster with active keep-alive and zero cold-start delay'
         }
     })
+
+@api_view
+def customer_detail_comments_view(request, pk):
+    user_org = get_user_org(request.user)
+    customer = Customer.objects.filter(pk=pk, organization=user_org).first()
+    if not customer:
+        raise ApiError(404, 'Customer not found.')
+
+    if request.method == 'GET':
+        comments = CustomerComment.objects.filter(
+            organization=user_org,
+            customer=customer,
+        ).select_related('author').order_by('-created_at', '-id')[:500]
+        return j({'results': [{
+            'id': comment.id,
+            'content': comment.content,
+            'author': ((comment.author.get_full_name() or comment.author.username) if comment.author else 'User'),
+            'created_at': comment.created_at.isoformat(),
+        } for comment in comments]})
+
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    data = body(request)
+    content = str(data.get('content') or '').strip()
+    if not content:
+        raise ApiError(400, 'Comment content is required.')
+    if len(content) > 5000:
+        raise ApiError(400, 'Comment content must be 5000 characters or fewer.')
+    comment = CustomerComment.objects.create(
+        organization=user_org,
+        customer=customer,
+        author=request.user,
+        content=content,
+    )
+    services.log_audit(
+        request.user, 'create', 'CustomerComment', comment.pk,
+        f'Added comment to customer {customer.name}',
+        org=user_org,
+        module='sales',
+        submodule='customers',
+    )
+    return j({'status': 'created', 'id': comment.id}, 201)
+
+@api_view
+def customer_detail_mails_view(request, pk):
+    user_org = get_user_org(request.user)
+    customer = Customer.objects.filter(pk=pk, organization=user_org).first()
+    if not customer:
+        raise ApiError(404, 'Customer not found.')
+    if request.method != 'GET':
+        raise ApiError(405, 'Method not allowed.')
+
+    valid_recipients = {str(customer.email or '').strip().lower()}
+    valid_recipients.update(
+        str(contact.get('email') or '').strip().lower()
+        for contact in (customer.contact_persons_data or [])
+        if isinstance(contact, dict) and contact.get('email')
+    )
+    valid_recipients.discard('')
+
+    rows = []
+    logs = AuditLog.objects.filter(
+        organization=user_org,
+        action='send_email',
+    ).select_related('user').order_by('-timestamp')[:1000]
+    for log in logs:
+        details = log.details if isinstance(log.details, dict) else {}
+        recipient = str(details.get('recipient') or '').strip().lower()
+        if recipient not in valid_recipients:
+            continue
+        rows.append({
+            'id': log.id,
+            'subject': str(details.get('subject') or log.summary or 'Email'),
+            'summary': log.summary,
+            'recipient': details.get('recipient') or recipient,
+            'delivery_status': details.get('delivery_status') or log.status,
+            'timestamp': log.timestamp.isoformat(),
+            'document_type': log.entity_type,
+        })
+    return j({'results': rows})
 
 @api_view
 def customer_statement_email_view(request):
@@ -16793,8 +17293,6 @@ def settings_number_series_view(request):
         Organization.objects.select_for_update().get(pk=org.pk)
         series_item = DocumentNumberSeries.objects.select_for_update().get(pk=series_item.pk, organization=org)
         counter = services._series_counter_for_date(series_item, org, module_or_pfx=mod_key)
-        if next_seq < counter.next_number:
-            raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
         series_item.prefix = prefix
         series_item.next_number = next_seq
         if pad_val is not None:
@@ -16919,8 +17417,6 @@ def settings_transaction_series_preview_view(request, series_id=None):
         raise ApiError(400, 'Padding must be between 1 and 12.')
 
     seq = int(raw_next)
-    if counter and seq < counter.next_number:
-        raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
     preview_series.padding = padding
     formatted = services._format_series_number(
         preview_series,
@@ -16986,8 +17482,7 @@ def settings_transaction_series_view(request, series_id=None):
     """Centralized Transaction Number Series Management."""
     check_permission(request, allowed_roles=[UserProfile.ADMIN])
     org = get_user_org(request.user) or Organization.get()
-    services.ensure_default_transaction_series(org)
-    from .models import DocumentNumberPreference, TransactionSeries, DocumentNumberSeries
+    from .models import DocumentNumberPreference, TransactionSeries, DocumentNumberSeries, DocumentNumberSeriesCounter
     supported_type_keys = {item['key'] for item in services.SUPPORTED_TRANSACTION_TYPES}
 
     if request.method == 'GET':
@@ -17063,29 +17558,80 @@ def settings_transaction_series_view(request, series_id=None):
                 doc_key = t['key']
                 s_item = series_item_map.get(doc_key) or legacy_item_map.get(doc_key)
                 if not s_item:
-                    s_item = DocumentNumberSeries.objects.create(
-                        organization=org,
-                        series_group=current_series,
-                        name=current_series.name,
-                        document_type=doc_key,
-                        prefix=t['default_prefix'],
-                        starting_number=1,
-                        next_number=t['default_next'],
-                        padding=t['padding'],
-                        active=current_series.is_active,
-                        is_default=current_series.is_default,
-                        branch=current_series.branch,
-                        location=current_series.location,
-                        business_location=current_series.business_location,
-                    )
+                    continue
                 series_item_map[doc_key] = s_item
 
-            previews = services.preview_document_numbers_for_series(
-                series_item_map, org, preference_map=preference_map
-            )
+            counter_rows = list(DocumentNumberSeriesCounter.objects.filter(
+                series_id__in=[item.pk for item in series_item_map.values()]
+            ))
+            counters_by_series = {}
+            for counter_row in counter_rows:
+                counters_by_series.setdefault(counter_row.series_id, []).append(counter_row)
+            counter_rows = list(DocumentNumberSeriesCounter.objects.filter(
+                series_id__in=[item.pk for item in series_item_map.values()]
+            ))
+            counters_by_series = {}
+            for counter_row in counter_rows:
+                counters_by_series.setdefault(counter_row.series_id, []).append(counter_row)
+            previews = {}
+            for doc_key, s_item in series_item_map.items():
+                preference = preference_map.get(doc_key)
+                if preference and not preference.auto_generate:
+                    previews[doc_key] = {
+                        'formatted': '',
+                        'next_sequence': s_item.next_number,
+                        'financial_year': services.get_financial_year(org=org),
+                        'high_water_mark': s_item.next_number,
+                    }
+                    continue
+                sequence = max([s_item.next_number] + [row.next_number for row in counters_by_series.get(s_item.pk, [])])
+                raw_preview = s_item.format_pattern or s_item.prefix or ''
+                financial_year = services.get_financial_year(org=org)
+                formatted = str(raw_preview)
+                formatted = re.sub(r'\$\s*\{\s*FY\s*\}', financial_year, formatted, flags=re.IGNORECASE)
+                formatted = re.sub(r'%\s*FY\s*%', financial_year, formatted, flags=re.IGNORECASE)
+                formatted = re.sub(r'\{FY\}', financial_year, formatted, flags=re.IGNORECASE)
+                if '{SEQUENCE}' not in formatted and '%SEQUENCE%' not in formatted:
+                    formatted = formatted.rstrip('/') + '/' + str(sequence).zfill(s_item.padding)
+                else:
+                    formatted = re.sub(r'\{SEQUENCE\}|%\s*SEQUENCE\s*%', str(sequence).zfill(s_item.padding), formatted, flags=re.IGNORECASE)
+                previews[doc_key] = {
+                    'formatted': formatted,
+                    'next_sequence': sequence,
+                    'financial_year': financial_year,
+                    'high_water_mark': sequence,
+                }
             for t in services.SUPPORTED_TRANSACTION_TYPES:
                 doc_key = t['key']
-                s_item = series_item_map[doc_key]
+                s_item = series_item_map.get(doc_key)
+                if not s_item:
+                    items.append({
+                        'document_type': doc_key,
+                        'module': t['pfx'],
+                        'label': t['label'],
+                        'prefix': services.default_document_number_prefix(org, t['pfx']),
+                        'b2b_prefix': 'D',
+                        'b2c_prefix': 'C',
+                        'format_pattern': '',
+                        'next_number': t['default_next'],
+                        'padding': t['padding'],
+                        'formatted': '',
+                        'sample_preview': '',
+                        'financial_year': services.get_financial_year(org=org),
+                        'org_code': org.get_code(),
+                        'branch': current_series.branch,
+                        'location': current_series.location,
+                        'separator': '/',
+                        'current_year': timezone.localdate().year,
+                        'default_prefix': services.default_document_number_prefix(org, t['pfx']),
+                        'default_b2b_prefix': 'D',
+                        'default_b2c_prefix': 'C',
+                        'default_format_pattern': '',
+                        'default_padding': t['padding'],
+                        'default_next': t['default_next'],
+                        'default_separator': '/',
+                    })
+                    continue
                 prev = previews.get(doc_key, {})
                 current_next = max(
                     int(t['default_next']),
@@ -17387,7 +17933,7 @@ def settings_transaction_series_view(request, series_id=None):
                     if not raw_next.isdigit() or int(raw_next) < 1:
                         raise ApiError(400, 'Next number must be a positive whole number.')
                     requested_next = int(raw_next)
-                    counter_customer_type = str(item_data.get('customer_type') or 'b2b').strip().lower()
+                    counter_customer_type = str(item_data.get('customer_type') or '').strip().lower()
                     if counter_customer_type not in ('', 'b2b', 'b2c'):
                         raise ApiError(400, 'Preview customer type must be B2B, B2C, or blank.')
                     counter = services._series_counter_for_date(
@@ -17396,10 +17942,9 @@ def settings_transaction_series_view(request, series_id=None):
                         business_location_id=grp.business_location_id,
                     )
                     counter = type(counter).objects.select_for_update().get(pk=counter.pk)
-                    if requested_next < counter.next_number:
-                        raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
                     counter.next_number = requested_next
                     counter.save(update_fields=['next_number', 'updated_at'])
+                    type(counter).objects.filter(series=s_item).update(next_number=requested_next)
                     s_item.next_number = requested_next
                     if 'padding' not in item_data and len(raw_next) > 1:
                         s_item.padding = len(raw_next)

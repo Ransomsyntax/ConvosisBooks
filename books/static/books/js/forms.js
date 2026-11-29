@@ -7933,32 +7933,24 @@ async function paymentMadeForm(pre = {}) {
         <div class="transaction-party-addresses" id="paym-vendor-addresses" aria-live="polite"></div>
       </div>
 
-      <div class="transaction-two-cards-grid">
-      <div class="transaction-card">
-        <div class="transaction-card-field">
-          <label class="transaction-card-label required" for="paym-series">Transaction Series*</label>
-          <select class="in" id="paym-series" name="transaction_series" required style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
-            ${transactionSeriesOptionsHtml(paymAvailableSeries, paySeriesOption?.id)}
-          </select>
-        </div>
-        <div class="transaction-card-field">
-          <label class="transaction-card-label required" for="paym-number">Payment#*</label>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <input class="in" id="paym-number" name="number" value="${esc(payNum)}" required readonly aria-readonly="true" style="flex:1;min-width:0;padding:0 12px;background:#f8fafc;">
-            <button type="button" class="btn ic" id="btn-paym-num-pref" title="Configure Payment Preferences" style="width:38px;height:38px;border:1px solid #e2e8f0;border-radius:8px;padding:0;display:flex;align-items:center;justify-content:center;color:#0284c7;background:#fff;cursor:pointer;flex-shrink:0;box-sizing:border-box;">
-              <i class="fa-solid fa-gear" style="font-size:13px;"></i>
-            </button>
-          </div>
-        </div>
-      </div>
-      <div class="transaction-card">
-        ${businessLocationSelectHtml(paymLocations, paymBusinessLocationId, 'paym-business-location')}
-      </div>
-      </div>
-
       <div class="transaction-three-cards-grid">
-        <!-- Card 1: Transaction Information -->
+        <!-- Card 1: Transaction Details -->
         <div class="transaction-card">
+          <div class="transaction-card-field">
+            <label class="transaction-card-label required" for="paym-series">Transaction Series*</label>
+            <select class="in" id="paym-series" name="transaction_series" required style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
+              ${transactionSeriesOptionsHtml(paymAvailableSeries, paySeriesOption?.id)}
+            </select>
+          </div>
+          <div class="transaction-card-field">
+            <label class="transaction-card-label required" for="paym-number">Payment#*</label>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <input class="in" id="paym-number" name="number" value="${esc(payNum)}" required readonly aria-readonly="true" style="flex:1;min-width:0;padding:0 12px;background:#f8fafc;">
+              <button type="button" class="btn ic" id="btn-paym-num-pref" title="Configure Payment Preferences" style="width:38px;height:38px;border:1px solid #e2e8f0;border-radius:8px;padding:0;display:flex;align-items:center;justify-content:center;color:#0284c7;background:#fff;cursor:pointer;flex-shrink:0;box-sizing:border-box;">
+                <i class="fa-solid fa-gear" style="font-size:13px;"></i>
+              </button>
+            </div>
+          </div>
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-date">Payment Date*</label>
             <input class="in" type="date" id="paym-date" name="date" value="${dataObj.date || APP.today}" required style="width:100%;box-sizing:border-box;padding:0 12px;">
@@ -7970,8 +7962,9 @@ async function paymentMadeForm(pre = {}) {
           </div>
         </div>
 
-        <!-- Card 2: Account Details -->
+        <!-- Card 2: Branch and Payment Details -->
         <div class="transaction-card">
+          ${businessLocationSelectHtml(paymLocations, paymBusinessLocationId, 'paym-business-location')}
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-bank-account">Paid from Bank Account</label>
             <select class="in" id="paym-bank-account" name="bank_account_id" required>
@@ -8005,14 +7998,15 @@ async function paymentMadeForm(pre = {}) {
           </div>
         </div>
 
-        <!-- Card 3: Custom Fields & Notes -->
+        <!-- Card 3: Custom Fields ONLY -->
         <div class="transaction-card">
-          <div class="transaction-card-field">
-            <label class="transaction-card-label" for="paym-notes">Notes</label>
-            <textarea class="in" id="paym-notes" name="notes" rows="2" placeholder="Internal notes…" style="width:100%;box-sizing:border-box;">${esc(dataObj.notes || '')}</textarea>
-          </div>
           ${renderCustomFieldsCardContent(paymCustomFields, dataObj, 'Payments Made', 'paym')}
         </div>
+      </div>
+
+      <div class="transaction-card-field" style="margin:0 0 20px;">
+        <label class="transaction-card-label" for="paym-notes">Notes</label>
+        <textarea class="in" id="paym-notes" name="notes" rows="2" placeholder="Internal notes…" style="width:100%;box-sizing:border-box;">${esc(dataObj.notes || '')}</textarea>
       </div>
 
       <h3 style="margin:20px 0 8px;font-size:14px;font-weight:700;color:var(--tx,#1e293b);">Apply to Bills</h3>
@@ -12248,7 +12242,7 @@ function initItemTableStockTracker(tbody, items, whList, onCalc) {
   };
 }
 
-async function recurringInvoiceForm(id, targetEl, onDone) {
+async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
   if (typeof targetEl === 'function') {
     onDone = targetEl;
@@ -12277,7 +12271,7 @@ async function recurringInvoiceForm(id, targetEl, onDone) {
     : (customFieldResponse && Array.isArray(customFieldResponse.results) ? customFieldResponse.results : []);
   const recLocations = Array.isArray(businessLocations) ? businessLocations : [];
   const recBusinessLocationId = defaultBusinessLocationId(recLocations, rec?.business_location_id, !rec);
-  const rCustomer = rec ? (rec.customer_id || rec.customer) : '';
+  const rCustomer = rec ? (rec.customer_id || rec.customer) : (extraOpts.customerId || '');
   const rProfileName = rec ? (rec.profile_name || rec.name || '') : '';
   const rOrderNum = rec ? (rec.order_number || '') : '';
   const rRepeatEvery = rec ? (rec.repeat_every != null ? rec.repeat_every : 1) : 1;
@@ -14033,7 +14027,7 @@ function openItemBulkActionsModal(tbody, onDone) {
 }
 window.openItemBulkActionsModal = openItemBulkActionsModal;
 
-async function quoteForm(id, targetEl, onDone) {
+async function quoteForm(id, targetEl, onDone, extraOpts = {}) {
   if (typeof targetEl === 'function') {
     onDone = targetEl;
     targetEl = null;
@@ -14070,7 +14064,7 @@ async function quoteForm(id, targetEl, onDone) {
   );
   const qSeries = qSeriesOption?.name || '';
   const qNumber = rec ? rec.number : ((nextNum && !nextNum.requires_customer_type) ? (nextNum.next_number || '') : '');
-  const qCustomer = rec ? (rec.party_id || rec.customer_id) : '';
+  const qCustomer = rec ? (rec.party_id || rec.customer_id) : (extraOpts.customerId || '');
   const qLocation = qBusinessLocation?.name || (rec ? (rec.location || 'HO Kottayam') : 'HO Kottayam');
   const qBranch = rec ? (rec.branch || '') : '';
   const qPos = rec ? (rec.place_of_supply || (APP.org && APP.org.state) || 'Kerala') : ((APP.org && APP.org.state) || 'Kerala');
@@ -15517,7 +15511,7 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
   const soBranch = rec ? (rec.branch || '') : (srcQuote ? (srcQuote.branch || '') : '');
   const soSeries = soSeriesOption?.name || '';
   const soNumber = rec ? rec.number : ((nextNum && !nextNum.requires_customer_type) ? (nextNum.next_number || '') : '');
-  const soCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : '');
+  const soCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : (extraOpts.customerId || ''));
   const soDate = rec ? rec.date : (window.APP && window.APP.today ? window.APP.today : new Date().toISOString().slice(0, 10));
   const soShipDate = rec ? (rec.expected_shipment_date || '') : (srcQuote ? (srcQuote.expiry_date || '') : '');
   const soRefNum = rec ? (rec.reference_number || rec.order_number || '') : (srcQuote ? (srcQuote.reference_number || srcQuote.number) : '');
@@ -15611,7 +15605,14 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
           <div class="transaction-party-addresses" id="so-customer-addresses" aria-live="polite"></div>
         </div>
 
-        <div class="transaction-two-cards-grid">
+        <div class="transaction-three-cards-grid">
+          <!-- Hidden Inputs for Auto-populated Customer Type and Location from Customer Master -->
+          <input type="hidden" id="so-customer-type" name="customer_type" value="${soCustType}">
+          <input type="hidden" id="so-location" name="location" value="${esc(soLocation)}">
+          <input type="hidden" id="so-pos" name="place_of_supply" value="${esc(soPos)}">
+          <span id="so-customer-gstin" style="display:none;">${(rec && rec.party_details && rec.party_details.gstin) || (parties.find(p => String(p.id) === String(soCustomer))?.gstin) || ''}</span>
+
+          <!-- Card 1: Transaction Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
               <label class="transaction-card-label required" for="so-series">Transaction Series*</label>
@@ -15628,42 +15629,23 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </button>
               </div>
             </div>
-          </div>
-          <div class="transaction-card">
-            ${businessLocationSelectHtml(soLocations, soBusinessLocationId, 'so-business-location')}
-          </div>
-        </div>
-
-        <div class="transaction-three-cards-grid">
-          <!-- Hidden Inputs for Auto-populated Customer Type and Location from Customer Master -->
-          <input type="hidden" id="so-customer-type" name="customer_type" value="${soCustType}">
-          <input type="hidden" id="so-location" name="location" value="${esc(soLocation)}">
-          <input type="hidden" id="so-pos" name="place_of_supply" value="${esc(soPos)}">
-          <span id="so-customer-gstin" style="display:none;">${(rec && rec.party_details && rec.party_details.gstin) || (parties.find(p => String(p.id) === String(soCustomer))?.gstin) || ''}</span>
-
-          <!-- Card 1: Transaction Information -->
-          <div class="transaction-card">
             <div class="transaction-card-field">
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-                <div>
-                  <label class="transaction-card-label required" for="so-date">Order Date*</label>
-                  <input class="in" type="date" id="so-date" name="date" value="${soDate}" required style="width:100%;box-sizing:border-box;padding:0 8px;">
-                </div>
-                <div>
-                  <label class="transaction-card-label" for="so-ship-date">Shipment Date</label>
-                  <input class="in" type="date" id="so-ship-date" name="expected_shipment_date" value="${soShipDate}" style="width:100%;box-sizing:border-box;padding:0 8px;">
-                </div>
-              </div>
+              <label class="transaction-card-label required" for="so-date">Order Date*</label>
+              <input class="in" type="date" id="so-date" name="date" value="${soDate}" required style="width:100%;box-sizing:border-box;padding:0 8px;">
             </div>
-
+            <div class="transaction-card-field">
+              <label class="transaction-card-label" for="so-ship-date">Shipment Date</label>
+              <input class="in" type="date" id="so-ship-date" name="expected_shipment_date" value="${soShipDate}" style="width:100%;box-sizing:border-box;padding:0 8px;">
+            </div>
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="so-reference">Reference Number</label>
               <input class="in" id="so-reference" name="reference_number" value="${esc(soRefNum)}" placeholder="e.g. REF-2026-001 / PO-8921" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
           </div>
 
-          <!-- Card 2: Additional Information -->
+          <!-- Card 2: Branch and Additional Details -->
           <div class="transaction-card">
+            ${businessLocationSelectHtml(soLocations, soBusinessLocationId, 'so-business-location')}
             <div class="transaction-card-field">
               <label class="transaction-card-label">Source of Supply</label>
               <div id="so-source-of-supply" style="font-size:11.5px;color:#64748b;">
@@ -15689,7 +15671,7 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
             </div>
           </div>
 
-          <!-- Card 3: Custom Fields -->
+          <!-- Card 3: Custom Fields ONLY -->
           <div class="transaction-card">
             ${renderCustomFieldsCardContent(soCustomFields, rec, 'Sales Orders', 'so')}
           </div>
@@ -16380,10 +16362,10 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
         </div>
 
         <div class="transaction-three-cards-grid">
-          <!-- Card 1: Transaction Information -->
+          <!-- Card 1: Transaction Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
-              <label class="transaction-card-label" for="bill-series">Bill Series</label>
+              <label class="transaction-card-label required" for="bill-series">Transaction Series*</label>
               <select class="in" id="bill-series" name="transaction_series" style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
                 ${activeSeries.map(s => `<option value="${esc(s.name)}" data-id="${s.id}" data-branch="${esc(s.branch || '')}" data-location="${esc(s.location || '')}" ${(billSeries === s.name) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
@@ -16398,7 +16380,15 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
                 </button>
               </div>
             </div>
+          </div>
 
+          <!-- Card 2: Branch Details -->
+          <div class="transaction-card">
+            ${businessLocationSelectHtml(billLocations, billBusinessLocationId, 'bill-business-location')}
+          </div>
+
+          <!-- Card 3: Other Details -->
+          <div class="transaction-card">
             <div class="transaction-card-field">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <div>
@@ -16427,11 +16417,6 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
                 <option value="Net 60" ${billTerms === 'Net 60' ? 'selected' : ''}>Net 60</option>
               </select>
             </div>
-          </div>
-
-          <!-- Card 2: Additional Information -->
-          <div class="transaction-card">
-            ${businessLocationSelectHtml(billLocations, billBusinessLocationId, 'bill-business-location')}
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="bill-accounts-payable">Accounts Payable</label>
               <select class="in" id="bill-accounts-payable" name="accounts_payable" style="width:100%;box-sizing:border-box;padding:0 10px;">
@@ -16466,10 +16451,6 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
 
             <input type="hidden" id="bill-location" name="location" value="${esc(billLocation)}">
             <input type="hidden" id="bill-pos" name="place_of_supply" value="${esc(billPos)}">
-          </div>
-
-          <!-- Card 3: Custom Fields -->
-          <div class="transaction-card">
             ${renderCustomFieldsCardContent(billCustomFields, rec, 'Bills', 'bill')}
           </div>
         </div>
@@ -17130,10 +17111,10 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
         </div>
 
         <div class="transaction-three-cards-grid">
-          <!-- Card 1: Transaction Information -->
+          <!-- Card 1: Transaction Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
-              <label class="transaction-card-label" for="po-series">Purchase Order Series</label>
+              <label class="transaction-card-label required" for="po-series">Transaction Series*</label>
               <select class="in" id="po-series" name="transaction_series" style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
                 ${activeSeries.map(s => `<option value="${esc(s.name)}" data-id="${s.id}" data-branch="${esc(s.branch || '')}" data-location="${esc(s.location || '')}" ${(poSeries === s.name) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
@@ -17148,7 +17129,15 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </button>
               </div>
             </div>
+          </div>
 
+          <!-- Card 2: Branch Details -->
+          <div class="transaction-card">
+            ${businessLocationSelectHtml(poLocations, poBusinessLocationId, 'po-business-location')}
+          </div>
+
+          <!-- Card 3: Other Details -->
+          <div class="transaction-card">
             <div class="transaction-card-field">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <div>
@@ -17161,17 +17150,10 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </div>
               </div>
             </div>
-
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="po-reference">Reference#</label>
               <input class="in" id="po-reference" name="order_number" value="${esc(poOrderNum)}" placeholder="e.g. REF-PO-01" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
-          </div>
-
-          <!-- Card 2: Additional Information -->
-          <div class="transaction-card">
-            ${businessLocationSelectHtml(poLocations, poBusinessLocationId, 'po-business-location')}
-
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="po-customer-type">Supplier Type</label>
               <select class="in" id="po-customer-type" name="customer_type" style="width:100%;box-sizing:border-box;padding:0 10px;">
@@ -17197,10 +17179,6 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
             </div>
 
             <input type="hidden" id="po-pos" name="place_of_supply" value="${esc(poPos)}">
-          </div>
-
-          <!-- Card 3: Custom Fields -->
-          <div class="transaction-card">
             ${renderCustomFieldsCardContent(poCustomFields, rec, 'Purchase Orders', 'po')}
           </div>
         </div>
@@ -17775,7 +17753,7 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
   const invBusinessLocation = invBusinessLocations.find(item => String(item.id) === invBusinessLocationId);
   const invLocation = invBusinessLocation?.name || rec?.location || srcQuote?.location || srcSO?.location || 'HO Kottayam';
   const invNum = rec ? rec.number : ((nextNum && !nextNum.requires_customer_type) ? (nextNum.next_number || '') : '');
-  const invCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : (srcSO ? srcSO.customer_id : ''));
+  const invCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : (srcSO ? srcSO.customer_id : (extraOpts.customerId || '')));
   const invDate = rec ? rec.date : (window.APP && window.APP.today ? window.APP.today : new Date().toISOString().slice(0, 10));
   const invDueDate = rec ? (rec.due_date || '') : invDate;
   const invTerms = rec ? (rec.terms || 'Due on Receipt') : (srcQuote ? (srcQuote.terms || 'Due on Receipt') : (srcSO ? (srcSO.terms || 'Due on Receipt') : 'Due on Receipt'));

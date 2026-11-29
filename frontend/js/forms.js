@@ -14318,18 +14318,22 @@ ${renderStockQuantityCell(l, items, whList)}
             display: grid;
             grid-template-columns: minmax(320px, 42%) minmax(0, 1fr);
             align-items: start;
-            gap: 16px;
-            margin-bottom: 14px;
+            gap: 20px;
+            margin-bottom: 24px;
           }
           .quote-customer-row .customer-select-outer {
-            width: 100%;
-            min-width: 0;
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            margin-bottom: 0 !important;
+            box-sizing: border-box !important;
           }
           .quote-customer-addresses {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             align-items: start;
-            gap: 12px;
+            gap: 16px;
+            min-width: 0;
           }
           .quote-customer-address {
             min-width: 0;
@@ -14385,7 +14389,7 @@ ${renderStockQuantityCell(l, items, whList)}
             }
             .quote-customer-row .customer-select-outer {
               width: 100% !important;
-              min-width: 0;
+              min-width: 0 !important;
               max-width: 100% !important;
             }
             .quote-customer-addresses {

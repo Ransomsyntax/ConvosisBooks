@@ -1142,6 +1142,9 @@ function listPage(root, cfg) {
   const st = { q: '', page: 1, size: 10, ordering: cfg.ordering || '', f: {} };
   let cache = {};
   const selectedIds = new Set();
+  let splitSelectedId = null;
+  let customerTableView = true;
+  let itemTableView = true;
 
   function updateSelectionUI() {
     const rowCheckboxes = root.querySelectorAll('.cb-row');
@@ -1149,6 +1152,13 @@ function listPage(root, cfg) {
     const bulkBar = $('#bulk-bar', root);
     const bulkCnt = $('#bulk-cnt', root);
     const curCount = selectedIds.size;
+
+    if (cfg.api === 'items') {
+      root.querySelectorAll('.items-full-table .cb-row').forEach(checkbox => {
+        const row = checkbox.closest('tr');
+        if (row) row.classList.toggle('selected', checkbox.checked);
+      });
+    }
 
     if (bulkBar) {
       if (cfg.noDelete || cfg.api === 'stock-transfers') {
@@ -1187,6 +1197,20 @@ function listPage(root, cfg) {
   const hideBulkDel = Boolean(cfg.noDelete || cfg.api === 'stock-transfers');
   root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
 <div class="card" style="margin-top:14px"><div class="tb" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;"><input class="in" type="search" id="tq" placeholder="Search ${esc(cfg.title.toLowerCase())}" aria-label="Search" style="max-width:300px">${(cfg.filters || []).map(f => `<select class="btn" data-f="${f.name}" aria-label="${esc(f.label)}">${opts(f.opts || [], '')}</select>`).join('')}<span class="sub" id="cnt"></span>${hideBulkDel ? '' : `<div id="bulk-bar" style="display:none;margin-left:auto;align-items:center;gap:8px;"><span class="sub" style="font-weight:600;color:var(--text-primary,#111827);"><span id="bulk-cnt">0</span> selected</span><button class="btn dn" type="button" id="btn-bulk-delete" style="display:inline-flex;align-items:center;gap:6px;background:#fee2e2;color:#dc2626;border-color:#fca5a5;font-weight:600;cursor:pointer;"><i class="fa-solid fa-trash-can"></i> Delete</button></div>`}</div><div class="tw" id="lt">${spinner}</div><div class="pager" id="pgr"></div></div>`;
+  if (cfg.api === 'items') {
+    const toolbar = root.querySelector('.hd > .act');
+    const newButton = toolbar && toolbar.querySelector('[data-x="new"]');
+    if (toolbar && newButton) {
+      const tableButton = document.createElement('button');
+      tableButton.type = 'button';
+      tableButton.className = 'btn';
+      tableButton.dataset.x = 'items-view-mode';
+      tableButton.title = 'Switch to Table View';
+      tableButton.setAttribute('aria-label', 'Switch to Table View');
+      tableButton.innerHTML = '<i class="fa-solid fa-table-list" aria-hidden="true"></i> Table View';
+      toolbar.insertBefore(tableButton, newButton);
+    }
+  }
   if (cfg.filters) {
     for (const f of cfg.filters) {
       if (f.loadOpts) {
@@ -1201,6 +1225,184 @@ function listPage(root, cfg) {
     }
   }
   const params = () => ({ ...(cfg.params || {}), ...st.f, q: st.q, ordering: st.ordering });
+  function setItemTableView(enabled) {
+    itemTableView = enabled;
+    const button = root.querySelector('[data-x="items-view-mode"]');
+    if (!button) return;
+    const label = enabled ? 'Preview View' : 'Table View';
+    const icon = enabled ? 'fa-table-columns' : 'fa-table-list';
+    button.innerHTML = `<i class="fa-solid ${icon}" aria-hidden="true"></i> ${label}`;
+    button.title = `Switch to ${label}`;
+    button.setAttribute('aria-label', `Switch to ${label}`);
+  }
+  if (cfg.api === 'items') setItemTableView(itemTableView);
+  function renderSplitDetail(id) {
+    const detailBox = $('#detail-col-box', root);
+    if (!detailBox) return;
+    if (!id) {
+      splitSelectedId = null;
+      detailBox.innerHTML = `<div class="empty" style="margin:auto;">Select a ${esc(cfg.splitDetail.label.toLowerCase())} to view details.</div>`;
+      return;
+    }
+    splitSelectedId = String(id);
+    root.querySelectorAll('[data-split-detail]').forEach(row => {
+      row.classList.toggle('active', String(row.dataset.splitDetail) === splitSelectedId);
+    });
+    const splitView = root.querySelector('.split-view-container');
+    if (splitView) splitView.classList.toggle('has-selection', true);
+    if (cfg.api === 'customers') return customerMasterDetail(detailBox, id, true);
+    if (cfg.api === 'items') return itemMasterDetail(detailBox, id, true);
+    if (cfg.api === 'stock-adjustments') return stockAdjustmentMasterDetail(detailBox, id, true);
+  }
+  function renderSplitView(p) {
+    const spec = cfg.splitDetail;
+    const rows = p.results || [];
+    if (!rows.some(row => String(row.id) === String(splitSelectedId))) {
+      splitSelectedId = cfg.api === 'customers' && window.innerWidth <= 900
+        ? null
+        : (rows.length ? String(rows[0].id) : null);
+    }
+    if (cfg.api === 'customers') {
+      root.classList.add('customer-split-page');
+      if (customerTableView) {
+        $('#lt', root).innerHTML = `
+          <div class="customer-full-table">
+            <div class="customer-master-hd customer-table-toolbar">
+              <h2>Customers</h2>
+              <div class="customer-preview-toolbar-actions">
+                <button type="button" class="btn" data-customer-import><i class="fa-solid fa-file-import"></i> Import</button>
+                <div class="customer-preview-dropdown-wrap">
+                  <button type="button" class="btn" data-customer-export-toggle><i class="fa-solid fa-file-export"></i> Export ▾</button>
+                  <div class="customer-preview-menu" id="customer-export-menu">
+                    <button type="button" data-customer-export="csv"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
+                    <button type="button" data-customer-export="json"><i class="fa-solid fa-code"></i> Export JSON</button>
+                  </div>
+                </div>
+                <button type="button" class="btn" data-customer-preview-view><i class="fa-solid fa-table-columns"></i> Preview View</button>
+                <button type="button" class="btn p" data-customer-new-split><i class="fa-solid fa-plus"></i> New Customer</button>
+              </div>
+            </div>
+            <div class="customer-master-tools">
+              <input class="in" type="search" id="customer-master-q" value="${esc(st.q)}" placeholder="Search customers" aria-label="Search customers">
+              <select class="btn" id="customer-master-status" aria-label="Customer status">
+                ${opts([['', 'All'], ['1', 'Active'], ['0', 'Inactive']], st.f.active || '')}
+              </select>
+            </div>
+            <div class="tw customer-full-table-body">
+              <table>
+                <thead><tr>
+                  <th><input type="checkbox" aria-label="Select all"></th>
+                  <th>Customer Name</th><th>Company Name</th><th>Email</th><th>Phone</th>
+                  <th>Customer Type</th><th>GST Treatment</th><th class="r">Receivables</th><th>Status</th>
+                </tr></thead>
+                <tbody>${rows.length ? rows.map(row => `<tr data-split-detail="${row.id}" style="cursor:pointer;">
+                  <td><input type="checkbox" class="cb-row" data-id="${row.id}" onclick="event.stopPropagation()"></td>
+                  <td><b>${esc(row.name)}</b></td><td>${esc(row.company || '—')}</td><td>${esc(row.email || '—')}</td><td>${esc(row.phone || '—')}</td>
+                  <td>${esc(row.customer_type === 'individual' ? 'Individual' : 'Business')}</td><td>${esc(row.gst_treatment || '—')}</td>
+                  <td class="r">${inr(row.outstanding)}</td><td>${row.active ? badge('Active','up') : badge('Inactive')}</td>
+                </tr>`).join('') : `<tr><td colspan="9"><div class="empty">${esc(st.q ? 'No matching customers.' : 'No customers yet.')}</div></td></tr>`}</tbody>
+              </table>
+            </div>
+            <div class="pager"><span class="sub">Page ${p.page} of ${p.pages}</span><span class="act">
+              <button class="btn" type="button" data-customer-table-pv ${p.page <= 1 ? 'disabled' : ''}>Previous</button>
+              <button class="btn" type="button" data-customer-table-nx ${p.page >= p.pages ? 'disabled' : ''}>Next</button>
+            </span></div>
+          </div>`;
+        return;
+      }
+      $('#lt', root).innerHTML = `<div class="split-view-container ${splitSelectedId ? 'has-selection' : ''}">
+        <div class="master-col customer-master-col">
+          <div class="master-col-hd customer-master-hd">
+            <h2>Customers</h2>
+            <div class="customer-preview-toolbar-actions">
+              <button type="button" class="btn" data-customer-import title="Import customers"><i class="fa-solid fa-file-import"></i></button>
+              <button type="button" class="btn" data-customer-table-view title="Table View"><i class="fa-solid fa-table-list"></i></button>
+              <button type="button" class="btn p" data-customer-new-split>+ New Customer</button>
+            </div>
+          </div>
+          <div class="customer-master-tools">
+            <input class="in" type="search" id="customer-master-q" value="${esc(st.q)}" placeholder="Search customers" aria-label="Search customers">
+            <select class="btn" id="customer-master-status" aria-label="Customer status">
+              ${opts([['', 'All'], ['1', 'Active'], ['0', 'Inactive']], st.f.active || '')}
+            </select>
+          </div>
+          <div class="master-list-scroll" id="master-list-box">
+            ${rows.length ? `<table class="customer-master-table"><thead><tr><th>Customer</th><th>Receivable</th><th>Status</th></tr></thead><tbody>
+              ${rows.map(row => `<tr class="${String(row.id) === String(splitSelectedId) ? 'active' : ''}" data-split-detail="${row.id}">
+                <td><button type="button" class="customer-master-name">${esc(row.name)}</button><span class="customer-master-contact">${esc(row.company || row.email || row.phone || '—')}</span></td>
+                <td class="customer-master-amount">${inr(row.outstanding)}</td>
+                <td>${row.active ? badge('Active', 'up') : badge('Inactive')}</td>
+              </tr>`).join('')}
+            </tbody></table>` : `<div class="empty" style="margin:24px 10px;">${esc(st.q || Object.values(st.f).some(Boolean) ? 'No matching customers.' : 'No customers yet.')}</div>`}
+          </div>
+        </div>
+        <div class="detail-col" id="detail-col-box">
+          ${splitSelectedId ? '' : '<div class="empty" style="margin:auto;">Select a customer to view its preview.</div>'}
+        </div>
+      </div>`;
+      if (splitSelectedId) renderSplitDetail(splitSelectedId);
+      return;
+    }
+    if (cfg.api === 'items' && itemTableView) {
+      const sortMark = key => st.ordering === key ? ' ▲' : st.ordering === `-${key}` ? ' ▼' : '';
+      $('#lt', root).innerHTML = `
+        <div class="items-full-table">
+          <div class="items-table-toolbar">
+            <h2>Items &amp; Services</h2>
+            <span class="sub">${p.count || 0} ${p.count === 1 ? 'item' : 'items'}</span>
+          </div>
+          <div class="items-table-scroll">
+            <table>
+              <thead><tr>
+                <th class="items-select-col"><input type="checkbox" id="cb-all" aria-label="Select all items"></th>
+                <th data-s="name" tabindex="0">Item Name${sortMark('name')}</th><th>Item Type</th>
+                <th data-s="sku" tabindex="0">SKU${sortMark('sku')}</th><th>HSN/SAC</th><th>Unit</th>
+                <th class="r" data-s="selling_price" tabindex="0">Selling Price${sortMark('selling_price')}</th>
+                <th class="r">Purchase Price</th><th class="r">Tax Rate</th>
+                <th class="r" data-s="stock" tabindex="0">Stock on Hand${sortMark('stock')}</th><th>Status</th><th>Actions</th>
+              </tr></thead>
+              <tbody>${rows.length ? rows.map(row => `
+                <tr>
+                  <td class="items-select-col"><input type="checkbox" class="cb-row" data-id="${row.id}" aria-label="Select ${esc(row.name)}" ${selectedIds.has(String(row.id)) ? 'checked' : ''}></td>
+                  <td>
+                    <div class="items-table-name">
+                      ${row.image_data
+                        ? `<img src="${esc(row.image_data)}" alt="" loading="lazy">`
+                        : `<span class="items-table-image-placeholder" aria-hidden="true"><i class="fa-solid fa-box"></i></span>`}
+                      <button type="button" class="lk" data-item-table-detail="${row.id}">${esc(row.name)}</button>
+                    </div>
+                  </td>
+                  <td>${esc(row.type === 'service' ? 'Service' : 'Goods')}</td>
+                  <td>${esc(row.sku || '—')}</td><td>${esc(row.hsn_sac || '—')}</td><td>${esc(row.unit || '—')}</td>
+                  <td class="r">${inr(row.selling_price)}</td><td class="r">${inr(row.purchase_price)}</td>
+                  <td class="r">${num(row.gst_rate)}%</td>
+                  <td class="r">${row.stock == null ? '—' : `${qty(row.stock)} ${esc(row.unit || '')}`}</td>
+                  <td>${badge(row.status || (row.active ? 'Active' : 'Inactive'))}</td>
+                  <td class="items-table-actions">${(cfg.actions ? cfg.actions(row) : []).map(([action, label, style]) =>
+                    `<button type="button" class="items-table-action ${style || ''}" data-act="${action}" data-id="${row.id}">${esc(label)}</button>`
+                  ).join('')}</td>
+                </tr>`).join('') : `<tr><td colspan="12"><div class="empty">${esc(st.q || Object.values(st.f).some(Boolean) ? 'No matching items.' : cfg.empty || 'No items yet.')}</div></td></tr>`}</tbody>
+            </table>
+          </div>
+        </div>`;
+      return;
+    }
+    $('#lt', root).innerHTML = `<div class="split-view-container has-selection">
+      <div class="master-col">
+        <div class="master-col-hd"><h2>${esc(cfg.title)}</h2><span class="sub">${p.count || 0} records</span></div>
+        <div class="master-list-scroll" id="master-list-box">
+          ${rows.length ? rows.map(row => `<button type="button" class="doc-row-card ${String(row.id) === String(splitSelectedId) ? 'active' : ''}" data-split-detail="${row.id}" style="width:100%;border:0;border-bottom:1px solid var(--bd-glass-subtle);text-align:left;background:transparent;color:inherit;">
+            <div class="doc-row-info">
+              <div class="doc-row-top"><span class="doc-row-party">${esc(spec.name(row))}</span><span class="doc-row-amt">${esc(spec.amount(row))}</span></div>
+              <div class="doc-row-sub">${esc(spec.sub(row))}</div>
+            </div>
+          </button>`).join('') : `<div class="empty" style="margin:24px 10px;">${esc(st.q || Object.values(st.f).some(Boolean) ? 'No matching records.' : cfg.empty || 'No records yet.')}</div>`}
+        </div>
+      </div>
+      <div class="detail-col" id="detail-col-box"></div>
+    </div>`;
+    if (splitSelectedId) renderSplitDetail(splitSelectedId);
+  }
   const closeInventoryPopovers = () => {
     document.querySelectorAll('.inventory-summary-popover').forEach(popover => popover.remove());
   };
@@ -1340,6 +1542,87 @@ function listPage(root, cfg) {
   const sortBy = th => { const k = th.dataset.s; st.ordering = st.ordering === k ? '-' + k : k; st.page = 1; load(); };
   root.addEventListener('keydown', e => { const th = e.target.closest && e.target.closest('th[data-s]'); if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sortBy(th); } });
   root.addEventListener('click', async e => {
+    if (e.target.closest('[data-customer-table-view]') && cfg.api === 'customers') {
+      e.preventDefault();
+      customerTableView = true;
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-preview-view]') && cfg.api === 'customers') {
+      e.preventDefault();
+      customerTableView = false;
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-import]') && cfg.api === 'customers') {
+      e.preventDefault();
+      openUniversalImportModal('customers', 'Customers');
+      return;
+    }
+    if (e.target.closest('[data-customer-export-toggle]')) {
+      e.preventDefault();
+      const menu = $('#customer-export-menu', root);
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    if (e.target.closest('[data-customer-export]')) {
+      e.preventDefault();
+      const type = e.target.closest('[data-customer-export]').dataset.customerExport;
+      const menu = $('#customer-export-menu', root);
+      if (menu) menu.classList.remove('open');
+      if (type === 'csv') location.href = '/api/customers/?' + qs({ ...params(), export: 'csv' });
+      else if (type === 'json') {
+        try {
+          const res = await api('customers/?' + qs({ ...params(), export: 'json', page_size: 500 }));
+          const rows = res.results || res;
+          const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+          const dl = document.createElement('a');
+          dl.href = URL.createObjectURL(blob);
+          dl.download = `customers_export_${iso(new Date())}.json`;
+          dl.click();
+          URL.revokeObjectURL(dl.href);
+        } catch (error) { toast(error.message || 'Could not export customers.', 'err'); }
+      }
+      return;
+    }
+    if (e.target.closest('[data-customer-table-pv]')) {
+      e.preventDefault();
+      st.page = Math.max(1, st.page - 1);
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-table-nx]')) {
+      e.preventDefault();
+      st.page++;
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-new-split]') && cfg.onNew) {
+      e.preventDefault();
+      cfg.onNew();
+      return;
+    }
+    const itemTableDetail = e.target.closest('[data-item-table-detail]');
+    if (itemTableDetail && cfg.api === 'items') {
+      e.preventDefault();
+      splitSelectedId = String(itemTableDetail.dataset.itemTableDetail);
+      setItemTableView(false);
+      clearSelection();
+      load();
+      return;
+    }
+    const splitRow = e.target.closest('[data-split-detail]');
+    if (splitRow && cfg.splitDetail) {
+      e.preventDefault();
+      if (cfg.api === 'customers' && customerTableView) {
+        splitSelectedId = String(splitRow.dataset.splitDetail);
+        customerTableView = false;
+        load();
+        return;
+      }
+      renderSplitDetail(splitRow.dataset.splitDetail);
+      return;
+    }
     const bulkDel = e.target.closest('#btn-bulk-delete');
     if (bulkDel) {
       if (cfg.noDelete || cfg.api === 'stock-transfers') return;
@@ -1476,6 +1759,11 @@ function listPage(root, cfg) {
         setTimeout(() => { delete x._busy; }, 600);
         cfg.onNew();
       }
+      else if (a === 'items-view-mode' && cfg.api === 'items') {
+        setItemTableView(!itemTableView);
+        clearSelection();
+        load();
+      }
       else if (a === 'import') openUniversalImportModal(cfg.api, cfg.title);
       else if (a === 'export-toggle') {
         const pop = $('.export-menu-pop', root);
@@ -1592,7 +1880,8 @@ const LISTS = {
     onAction: (a, r) => a === 'view' ? partyDetail('vendors', r.id) : a === 'edit' ? partyForm('vendors', r.id) : a === 'delete' ? deleteRecord('vendors', r, 'Vendor') : null,
   },
   items: {
-    api: 'items', title: 'Items & Services', bc: 'Items', newLabel: 'New item', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('items/items/new', () => itemForm()) : itemForm(), empty: 'No items yet.',
+    api: 'items', title: 'Items & Services', bc: 'Items', newLabel: 'New Item', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('items/items/new', () => itemForm()) : itemForm(), empty: 'No items yet.',
+    splitDetail: { label: 'Item', name: r => r.name, amount: r => inr(r.selling_price), sub: r => r.sku || r.hsn_sac || r.unit || '—' },
     filters: [{ name: 'type', label: 'Type', opts: [['', 'All types'], ['goods', 'Goods'], ['service', 'Services']] }, { name: 'active', label: 'Status', opts: [['', 'All'], ['1', 'Active'], ['0', 'Inactive']] }],
     cols: [
       {

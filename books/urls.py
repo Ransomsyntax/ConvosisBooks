@@ -28,6 +28,8 @@ urlpatterns = [
     path('search/', api.search_view),
     path('lookup/<slug:name>/', api.lookup),
 
+    path('customers/<int:pk>/comments/', api.customer_detail_comments_view),
+    path('customers/<int:pk>/mails/', api.customer_detail_mails_view),
     path('reports/customer-statement/email/', api.customer_statement_email_view),
     path('reports/<slug:name>/', api.reports_view),
     path('inventory/opening-stock-preview/', api.opening_stock_preview_view),

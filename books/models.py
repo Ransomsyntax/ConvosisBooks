@@ -239,6 +239,16 @@ class Customer(Party):
     portal_enabled = models.BooleanField(default=False)
     portal_language = models.CharField(max_length=40, default='English', blank=True)
 
+class CustomerComment(models.Model):
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='customer_comments')
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='comments')
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='customer_comments')
+    content = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
 class Vendor(Party):
     source_of_supply = models.CharField(max_length=80, blank=True)
     is_msme_registered = models.BooleanField(default=False)

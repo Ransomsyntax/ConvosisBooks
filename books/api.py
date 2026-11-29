@@ -48,7 +48,7 @@ from .models import (
     StockTransfer, StockTransferLine,
     BankRule, BankStatementBatch, BankTransaction, BankDeposit, BankTransfer, BankReconciliation,
     Bill, BillAllocation, BillLine,
-    Branch, BusinessLocation, CreditNote, CreditNoteLine, CurrencySetting, CustomField, Customer, CustomerPortalAccess, DeliveryChallan,
+    Branch, BusinessLocation, CreditNote, CreditNoteLine, CurrencySetting, CustomField, Customer, CustomerComment, CustomerPortalAccess, DeliveryChallan,
     DeliveryChallanLine, DocumentFolder, DocumentNumberAllocation, DocumentNumberSeries, EInvoiceRecord, EWayBill, Expense, FinancialAnomaly,
     GSTRReturn, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem, LockDate,
     ManagedDocument, MODES, Organization, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
@@ -13204,6 +13204,86 @@ def health_view(request):
             'infrastructure': 'Optimized container cluster with active keep-alive and zero cold-start delay'
         }
     })
+
+@api_view
+def customer_detail_comments_view(request, pk):
+    user_org = get_user_org(request.user)
+    customer = Customer.objects.filter(pk=pk, organization=user_org).first()
+    if not customer:
+        raise ApiError(404, 'Customer not found.')
+
+    if request.method == 'GET':
+        comments = CustomerComment.objects.filter(
+            organization=user_org,
+            customer=customer,
+        ).select_related('author').order_by('-created_at', '-id')[:500]
+        return j({'results': [{
+            'id': comment.id,
+            'content': comment.content,
+            'author': ((comment.author.get_full_name() or comment.author.username) if comment.author else 'User'),
+            'created_at': comment.created_at.isoformat(),
+        } for comment in comments]})
+
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    data = body(request)
+    content = str(data.get('content') or '').strip()
+    if not content:
+        raise ApiError(400, 'Comment content is required.')
+    if len(content) > 5000:
+        raise ApiError(400, 'Comment content must be 5000 characters or fewer.')
+    comment = CustomerComment.objects.create(
+        organization=user_org,
+        customer=customer,
+        author=request.user,
+        content=content,
+    )
+    services.log_audit(
+        request.user, 'create', 'CustomerComment', comment.pk,
+        f'Added comment to customer {customer.name}',
+        org=user_org,
+        module='sales',
+        submodule='customers',
+    )
+    return j({'status': 'created', 'id': comment.id}, 201)
+
+@api_view
+def customer_detail_mails_view(request, pk):
+    user_org = get_user_org(request.user)
+    customer = Customer.objects.filter(pk=pk, organization=user_org).first()
+    if not customer:
+        raise ApiError(404, 'Customer not found.')
+    if request.method != 'GET':
+        raise ApiError(405, 'Method not allowed.')
+
+    valid_recipients = {str(customer.email or '').strip().lower()}
+    valid_recipients.update(
+        str(contact.get('email') or '').strip().lower()
+        for contact in (customer.contact_persons_data or [])
+        if isinstance(contact, dict) and contact.get('email')
+    )
+    valid_recipients.discard('')
+
+    rows = []
+    logs = AuditLog.objects.filter(
+        organization=user_org,
+        action='send_email',
+    ).select_related('user').order_by('-timestamp')[:1000]
+    for log in logs:
+        details = log.details if isinstance(log.details, dict) else {}
+        recipient = str(details.get('recipient') or '').strip().lower()
+        if recipient not in valid_recipients:
+            continue
+        rows.append({
+            'id': log.id,
+            'subject': str(details.get('subject') or log.summary or 'Email'),
+            'summary': log.summary,
+            'recipient': details.get('recipient') or recipient,
+            'delivery_status': details.get('delivery_status') or log.status,
+            'timestamp': log.timestamp.isoformat(),
+            'document_type': log.entity_type,
+        })
+    return j({'results': rows})
 
 @api_view
 def customer_statement_email_view(request):

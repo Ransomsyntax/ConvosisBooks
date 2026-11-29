@@ -3205,47 +3205,190 @@ function printDocument(doc, kind, mode = 'standard', isPdf = false) {
   };
 }
 
-function openSendEmailModal(doc, kind, onDone) {
-  const party = doc.party_details || {};
-  const recipient = party.email || doc.customer_email || doc.email || '';
-  const partyName = doc.party || party.name || 'Valued Customer';
-  const orgName = (APP.org && APP.org.name) || 'Convosis';
-  const defaultSubj = `Invoice ${doc.number} from ${orgName}`;
-  const defaultBody = `Dear ${partyName},\n\nInvoice ${doc.number} for the amount of ${inr(doc.total)} has been issued.\n\nDue Date: ${fd(doc.due_date)}\n\nThank you for your business.\n\nWarm regards,\n${orgName}`;
+async function ensureScheduleEmailMenu(root) {
+  (root || document).querySelectorAll('.tb-pop-menu').forEach(menu => {
+    if (!menu.querySelector('[data-act="send-sms"], [data-do="send-sms"]')) return;
+    if (menu.querySelector('[data-act="schedule-email"], [data-do="schedule-email"]')) return;
+    menu.insertAdjacentHTML('beforeend', '<button type="button" class="btn" data-act="schedule-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-clock" style="color:#7c3aed;"></i> Schedule Email</button>');
+  });
+}
 
-  formModal({
-    title: `Send Invoice · ${esc(doc.number)}`,
-    submit: 'Send Email',
-    wide: false,
+function ensureCommunicationStyles() {
+  if (document.getElementById('communication-composer-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'communication-composer-styles';
+  style.textContent = `
+    .communication-composer{max-height:calc(100vh - 190px);overflow-y:auto;padding:0 4px 12px}
+    .communication-field-grid{display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px 12px;align-items:center;border:1px solid var(--bd-glass,#e2e8f0);border-radius:8px;padding:12px;margin-bottom:10px}
+    .communication-field-grid label,.communication-schedule-row label{color:var(--tx-muted,#64748b);font-size:12px}
+    .communication-field-grid .in{height:34px}
+    .communication-schedule-row{display:grid;grid-template-columns:82px 220px 82px minmax(0,180px);gap:8px 12px;align-items:center;margin-bottom:10px}
+    .communication-editor-toolbar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;border:1px solid var(--bd-glass,#e2e8f0);border-bottom:0;border-radius:8px 8px 0 0;padding:7px 8px;background:var(--surface-glass-subtle,#f8fafc)}
+    .communication-editor-toolbar button,.communication-editor-toolbar select{height:28px;border:1px solid transparent;background:transparent;border-radius:4px;color:var(--tx,#334155);padding:0 7px}
+    .communication-editor-toolbar button:hover{background:var(--surface-glass,#fff);border-color:var(--bd-glass,#cbd5e1)}
+    .communication-editor-toolbar select{border:1px solid transparent;max-width:160px}
+    .communication-editor-body{min-height:280px;max-height:46vh;overflow-y:auto;border:1px solid var(--bd-glass,#e2e8f0);border-radius:0 0 8px 8px;padding:18px;background:var(--bg-card,#fff);color:var(--tx,#1e293b);line-height:1.55}
+    .communication-editor-body:focus{outline:2px solid rgba(37,99,235,.12)}
+    .communication-attachments{margin-top:10px;border:1px solid var(--bd-glass,#e2e8f0);border-radius:8px;padding:8px 12px;display:grid;gap:8px;font-size:12px}
+    .communication-attachments label{display:flex;align-items:center;gap:8px}
+    .communication-upload input{font-size:12px}
+    .communication-attachment-list{display:flex;flex-wrap:wrap;gap:6px}
+    .communication-attachment-list span{border:1px solid var(--bd-glass,#cbd5e1);border-radius:6px;padding:4px 6px}
+    .communication-attachment-list button{border:0;background:transparent;cursor:pointer}
+    .communication-sms{display:grid;gap:8px}
+    .communication-sms label{font-size:12px;font-weight:600;color:var(--tx-muted,#64748b)}
+    .communication-character-count{text-align:right;font-size:12px;color:var(--tx-muted,#64748b)}
+    @media(max-width:700px){.communication-field-grid{grid-template-columns:70px minmax(0,1fr)}.communication-schedule-row{grid-template-columns:70px 1fr}.communication-editor-body{max-height:38vh}}
+  `;
+  document.head.appendChild(style);
+}
+
+async function openSendEmailModal(doc, kind, onDone, scheduled = false) {
+  let data;
+  try {
+    data = await api(`communications/compose/?${qs({ kind, id: doc.id })}`);
+  } catch (error) {
+    data = {
+      from_email: APP.org?.email || '',
+      recipient: { name: doc.party || 'Valued Customer', email: doc.customer_email || doc.email || '', phone: doc.customer_phone || doc.phone || '' },
+      subject: `${kind.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())} ${doc.number || doc.profile_name || ''} from ${APP.org?.name || 'Convosis'}`,
+      body: `<p>Dear ${esc(doc.party || 'Customer')},</p><p>Thank you for your business.</p>`,
+    };
+  }
+  const recipientName = data.recipient?.name || doc.party || 'Customer';
+  const recipientEmail = data.recipient?.email || '';
+  const fromEmail = data.from_email || APP.org?.email || '';
+  const m = Modal.open({
+    title: scheduled ? 'Schedule Email' : 'Email To Customer',
+    wide: true,
     body: `
-      <div style="background:var(--surface-glass-subtle);padding:10px 14px;border-radius:6px;margin-bottom:14px;font-size:13px;line-height:1.5;">
-        <div><b>To:</b> ${esc(partyName)}</div>
-        <div style="margin-top:2px;"><b>Invoice:</b> ${esc(doc.number)} &nbsp;|&nbsp; <b>Total:</b> ${inr(doc.total)} &nbsp;|&nbsp; <b>Due:</b> ${fd(doc.due_date)}</div>
-      </div>
-      <div class="fgrid">
-        ${fld({ name: 'to_email', label: 'To Email Address', type: 'email', req: 1, value: recipient, placeholder: 'customer@example.com', col: 'c2' })}
-        ${fld({ name: 'cc_email', label: 'CC (optional)', type: 'email', placeholder: 'accounting@example.com', col: 'c2' })}
-        ${fld({ name: 'subject', label: 'Subject', type: 'text', req: 1, value: defaultSubj, col: 'c2' })}
-        ${fld({ name: 'message', label: 'Message', type: 'textarea', req: 1, value: defaultBody, col: 'c2' })}
-        <div style="grid-column:span 2;font-size:12px;color:#64748b;display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <i class="fa-solid fa-paperclip"></i>
-          <span>This email includes document details. PDF attachments are not available yet.</span>
+      <div class="communication-composer">
+        <div class="communication-field-grid">
+          <label>From</label><input class="in" id="communication-from" value="${esc(fromEmail)}" readonly>
+          <label>Send To</label><input class="in" id="communication-to" value="${esc(recipientEmail)}" placeholder="customer@example.com" required>
+          <label>Cc</label><input class="in" id="communication-cc" value="" placeholder="Optional recipients">
+          <label>Bcc</label><input class="in" id="communication-bcc" value="" placeholder="Optional recipients">
+          <label>Subject</label><input class="in" id="communication-subject" value="${esc(data.subject || '')}" required>
+        </div>
+        ${scheduled ? `<div class="communication-schedule-row">
+          <label>Date &amp; Time</label><input class="in" id="communication-scheduled-at" type="datetime-local" required>
+          <label>Timezone</label><input class="in" id="communication-timezone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}" readonly>
+        </div>` : ''}
+        <div class="communication-editor-toolbar" role="toolbar" aria-label="Email formatting">
+          <button type="button" data-editor-command="bold" title="Bold"><b>B</b></button>
+          <button type="button" data-editor-command="italic" title="Italic"><i>I</i></button>
+          <button type="button" data-editor-command="underline" title="Underline"><u>U</u></button>
+          <button type="button" data-editor-command="strikeThrough" title="Strikethrough"><s>S</s></button>
+          <select id="communication-font-size" title="Font size">${[10,13,16,18,24,32,48].map(size => `<option value="${size}" ${size === 16 ? 'selected' : ''}>${size}px</option>`).join('')}</select>
+          <select id="communication-font-family" title="Font family">${['Calibri','Courier New','Georgia','Serif','Roboto','Times New Roman','Trebuchet MS','Arial','Tahoma','Verdana','Comic Sans MS'].map(font => `<option>${esc(font)}</option>`).join('')}</select>
+          <button type="button" data-editor-command="justifyLeft" title="Align left"><i class="fa-solid fa-align-left"></i></button>
+          <button type="button" data-editor-command="justifyCenter" title="Align center"><i class="fa-solid fa-align-center"></i></button>
+          <button type="button" data-editor-command="justifyRight" title="Align right"><i class="fa-solid fa-align-right"></i></button>
+          <button type="button" data-editor-command="insertUnorderedList" title="Bulleted list"><i class="fa-solid fa-list-ul"></i></button>
+          <button type="button" data-editor-command="insertOrderedList" title="Numbered list"><i class="fa-solid fa-list-ol"></i></button>
+          <button type="button" data-editor-action="image" title="Insert image"><i class="fa-regular fa-image"></i></button>
+          <button type="button" data-editor-action="link" title="Insert hyperlink"><i class="fa-solid fa-link"></i></button>
+        </div>
+        <div id="communication-body" class="communication-editor-body" contenteditable="true">${data.body || ''}</div>
+        <div class="communication-attachments">
+          <label><input type="checkbox" id="communication-statement" ${data.supports_statement ? '' : 'disabled'}> Attach Customer Statement</label>
+          <label><input type="checkbox" id="communication-document-pdf" ${data.supports_pdf ? 'checked' : ''}> Attach ${esc(kind.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()))} PDF</label>
+          <label class="communication-upload">Attachments <input type="file" id="communication-files" multiple></label>
+          <div id="communication-attachment-list" class="communication-attachment-list"></div>
         </div>
       </div>
     `,
-    onSave: async data => {
-      if (!data.to_email) throw new Error('Please enter a recipient email address.');
-      await api(`${kind}/${doc.id}/email/`, {
-        method: 'POST',
-        body: {
-          to_email: data.to_email,
-          cc: data.cc_email,
-          subject: data.subject,
-          message: data.message
-        }
-      });
-      toast(`Invoice ${doc.number} sent to ${data.to_email}`, 'ok');
+    footer: `<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" id="communication-send">${scheduled ? 'Schedule Email' : 'Send'}</button>`
+  });
+  ensureCommunicationStyles();
+  const editor = $('#communication-body', m.el);
+  m.el.addEventListener('click', async event => {
+    const command = event.target.closest('[data-editor-command]');
+    if (command) {
+      editor.focus();
+      document.execCommand(command.dataset.editorCommand, false, null);
+      return;
+    }
+    const action = event.target.closest('[data-editor-action]');
+    if (action === null) return;
+    const imageAction = action.dataset.editorAction === 'image';
+    const value = prompt(imageAction ? 'Enter image URL' : 'Enter hyperlink URL');
+    if (!value) return;
+    editor.focus();
+    document.execCommand(imageAction ? 'insertImage' : 'createLink', false, value);
+  });
+  m.el.querySelector('#communication-font-size')?.addEventListener('change', event => {
+    editor.focus();
+    document.execCommand('fontSize', false, '7');
+    const size = event.target.value;
+    editor.querySelectorAll('font[size="7"]').forEach(font => font.removeAttribute('size'), font => { font.style.fontSize = `${size}px`; });
+  });
+  m.el.querySelector('#communication-font-family')?.addEventListener('change', event => {
+    editor.focus();
+    document.execCommand('fontName', false, event.target.value);
+  });
+  let uploadedAttachmentIds = [];
+  m.el.querySelector('#communication-files')?.addEventListener('change', async event => {
+    const list = $('#communication-attachment-list', m.el);
+    list.innerHTML = '';
+    for (const file of Array.from(event.target.files || [])) {
+      const id = `upload-${uploadedAttachmentIds.length}-${Date.now()}`;
+      list.insertAdjacentHTML('beforeend', `<span data-upload-id="${esc(id)}"><i class="fa-solid fa-paperclip"></i> ${esc(file.name)} <button type="button" data-remove-upload="${esc(id)}">×</button></span>`);
+      uploadedAttachmentIds.push({ id, file });
+    }
+  });
+  m.el.querySelector('#communication-attachment-list')?.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-upload]');
+    if (!remove) return;
+    uploadedAttachmentIds = uploadedAttachmentIds.filter(item => item.id !== remove.dataset.removeUpload);
+    remove.closest('span')?.remove();
+  });
+  m.el.querySelector('#communication-send')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const to = $('#communication-to', m.el).value.trim();
+    const cc = $('#communication-cc', m.el).value.trim();
+    const bcc = $('#communication-bcc', m.el).value.trim();
+    const subject = $('#communication-subject', m.el).value.trim();
+    const bodyHtml = editor.innerHTML.trim();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const recipients = [to, ...cc.split(/[,;]+/), ...bcc.split(/[,;]+/)].map(value => value.trim()).filter(Boolean);
+    if (!to || recipients.some(value => !emailPattern.test(value))) {
+      toast('Enter valid To, Cc and Bcc email addresses.', 'err');
+      return;
+    }
+    if (!subject || !bodyHtml) {
+      toast('Subject and email body are required.', 'err');
+      return;
+    }
+    button.disabled = true;
+    try {
+      const payload = {
+        kind, id: doc.id, channel: 'email',
+        to, cc, bcc, subject, body: bodyHtml,
+        attach_document_pdf: !!$('#communication-document-pdf', m.el)?.checked,
+        attach_customer_statement: !!$('#communication-statement', m.el)?.checked,
+        attachment_ids: [],
+        idempotency_key: `email-${kind}-${doc.id}-${Date.now()}`,
+      };
+      if (scheduled) {
+        const scheduledAt = $('#communication-scheduled-at', m.el).value;
+        if (!scheduledAt) throw new Error('Select a scheduled date and time.');
+        payload.scheduled_at = new Date(scheduledAt).toISOString();
+        payload.timezone = $('#communication-timezone', m.el).value;
+        payload.attachments = [];
+        await api('communications/schedule/', { method: 'POST', body: payload });
+        toast('Email scheduled successfully.', 'ok');
+      } else {
+        await api('communications/send/', { method: 'POST', body: payload });
+        toast(`Email sent to ${recipientName}.`, 'ok');
+      }
+      m.close();
       if (onDone) onDone();
+    } catch (error) {
+      toast(error.message || 'Could not process the email.', 'err');
+    } finally {
+      button.disabled = false;
     }
   });
 }
@@ -3256,28 +3399,48 @@ function openSendSmsModal(doc, kind, onDone) {
   const partyName = doc.party || party.name || 'Customer';
   const orgName = (APP.org && APP.org.name) || 'Convosis';
   const defaultMsg = `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
-
-  formModal({
-    title: `Send SMS · ${esc(doc.number)}`,
-    submit: 'Send SMS',
+  const m = Modal.open({
+    title: `Send SMS · ${esc(doc.number || '')}`,
     wide: false,
     body: `
-      <div class="fgrid">
-        ${fld({ name: 'phone', label: 'Mobile Phone Number', type: 'text', req: 1, value: phone, placeholder: '+91 9876543210', col: 'c2' })}
-        ${fld({ name: 'message', label: 'SMS Content', type: 'textarea', req: 1, value: defaultMsg, col: 'c2' })}
+      <div class="communication-sms">
+        <label for="communication-sms-phone">Mobile Phone Number</label>
+        <input class="in" id="communication-sms-phone" value="${esc(phone)}" placeholder="+91 9876543210" required>
+        <label for="communication-sms-message">Message</label>
+        <textarea class="in" id="communication-sms-message" rows="7" maxlength="1600" required>${esc(defaultMsg)}</textarea>
+        <div class="communication-character-count"><span id="communication-sms-count">${defaultMsg.length}</span> characters</div>
       </div>
     `,
-    onSave: async data => {
-      if (!data.phone) throw new Error('Please enter a mobile phone number.');
-      await api(`${kind}/${doc.id}/sms/`, {
+    footer: '<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" id="communication-sms-send">Send SMS</button>'
+  });
+  ensureCommunicationStyles();
+  const textarea = $('#communication-sms-message', m.el);
+  textarea.addEventListener('input', () => {
+    $('#communication-sms-count', m.el).textContent = textarea.value.length;
+  });
+  $('#communication-sms-send', m.el).addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const phoneValue = $('#communication-sms-phone', m.el).value.trim();
+    const messageValue = textarea.value.trim();
+    if (!phoneValue || !messageValue) {
+      toast('Phone number and message are required.', 'err');
+      return;
+    }
+    button.disabled = true;
+    try {
+      await api('communications/send/', {
         method: 'POST',
-        body: {
-          phone: data.phone,
-          message: data.message
-        }
+        body: { kind, id: doc.id, channel: 'sms', phone: phoneValue, recipient: phoneValue, message: messageValue,
+          idempotency_key: `sms-${kind}-${doc.id}-${Date.now()}` }
       });
-      toast(`SMS notification sent to ${data.phone}`, 'ok');
+      toast(`SMS sent to ${phoneValue}.`, 'ok');
+      m.close();
       if (onDone) onDone();
+    } catch (error) {
+      toast(error.message || 'SMS delivery failed.', 'err');
+    } finally {
+      button.disabled = false;
     }
   });
 }
@@ -3863,6 +4026,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
                   ${(d.raw_status === 'draft' || d.status === 'Draft') ? `<button type="button" class="btn" data-act="mark-sent" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-check" style="color:#059669;"></i> Mark as Sent</button>` : ''}
                   <button type="button" class="btn" data-act="send-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-envelope" style="color:#2563eb;"></i> Send Email</button>
                   <button type="button" class="btn" data-act="send-sms" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-comment-sms" style="color:#10b981;"></i> Send SMS</button>
+                  <button type="button" class="btn" data-act="schedule-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-clock" style="color:#7c3aed;"></i> Schedule Email</button>
                 </div>
               </div>
               <button class="btn" type="button" data-act="share" title="Share invoice link"><i class="fa-solid fa-share-nodes" style="font-size:11px;margin-right:4px;"></i> Share</button>
@@ -4191,6 +4355,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
     const popBtn = e.target.closest('[data-pop-toggle]');
     if (popBtn) {
       e.stopPropagation();
+      ensureScheduleEmailMenu(root);
       const menuId = popBtn.dataset.popToggle;
       const popMenu = root.querySelector('#' + menuId);
       const isOpen = popMenu && popMenu.style.display === 'block';
@@ -4381,6 +4546,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
       }
       if (act === 'send-email') return openSendEmailModal(d, kind, () => loadDetail(d.id));
       if (act === 'send-sms') return openSendSmsModal(d, kind, () => loadDetail(d.id));
+      if (act === 'schedule-email') return openSendEmailModal(d, kind, () => loadDetail(d.id), true);
       if (act === 'share') return openShareLinkModal(d, kind);
       if (act === 'send-reminder') {
         try {
@@ -4702,6 +4868,7 @@ async function docDetail(kind, id) {
               ${(d.raw_status === 'draft' || d.status === 'Draft') ? `<button type="button" class="btn" data-do="mark-sent" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-check" style="color:#059669;"></i> Mark as Sent</button>` : ''}
               <button type="button" class="btn" data-do="send-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-envelope" style="color:#2563eb;"></i> Send Email</button>
               <button type="button" class="btn" data-do="send-sms" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-comment-sms" style="color:#10b981;"></i> Send SMS</button>
+              <button type="button" class="btn" data-do="schedule-email" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-clock" style="color:#7c3aed;"></i> Schedule Email</button>
             </div>
           </div>
           <button class="btn" type="button" data-do="share" title="Share invoice link"><i class="fa-solid fa-share-nodes" style="font-size:11px;margin-right:4px;"></i> Share</button>
@@ -4786,6 +4953,7 @@ async function docDetail(kind, id) {
     const popBtn = e.target.closest('[data-pop-toggle]');
     if (popBtn) {
       e.stopPropagation();
+      ensureScheduleEmailMenu(m.el);
       const menuId = popBtn.dataset.popToggle;
       const popMenu = m.el.querySelector('#' + menuId);
       const isOpen = popMenu && popMenu.style.display === 'block';
@@ -4841,6 +5009,7 @@ async function docDetail(kind, id) {
         $('#modal-sheet-viewport', m.el).innerHTML = renderDocSheet(d, kind);
       });
       if (act === 'send-sms') return openSendSmsModal(d, kind);
+      if (act === 'schedule-email') return openSendEmailModal(d, kind, null, true);
       if (act === 'share') return openShareLinkModal(d, kind);
       if (act === 'send-reminder') {
         const res = await api(`invoices/${d.id}/remind/`, { method: 'POST', body: {} });

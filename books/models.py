@@ -2575,6 +2575,36 @@ class IdempotencyRecord(models.Model):
         return f"{self.operation_type}:{self.idempotency_key} ({self.status})"
 
 
+class CommunicationEvent(models.Model):
+    CHANNEL_CHOICES = [('email', 'Email'), ('sms', 'SMS'), ('scheduled_email', 'Scheduled Email')]
+    STATUS_CHOICES = [('pending', 'Pending'), ('delivered', 'Delivered'), ('failed', 'Failed'), ('cancelled', 'Cancelled')]
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='communication_events')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    channel = models.CharField(max_length=30, choices=CHANNEL_CHOICES, db_index=True)
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='pending', db_index=True)
+    resource_type = models.CharField(max_length=80, db_index=True)
+    resource_id = models.PositiveIntegerField(db_index=True)
+    recipients = models.JSONField(default=dict, blank=True)
+    subject = models.CharField(max_length=240, blank=True, default='')
+    body = models.TextField(blank=True, default='')
+    attachments = models.JSONField(default=list, blank=True)
+    scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    timezone_name = models.CharField(max_length=80, blank=True, default='')
+    idempotency_key = models.CharField(max_length=255, blank=True, default='', db_index=True)
+    provider_message_id = models.CharField(max_length=255, blank=True, default='')
+    error_message = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['organization', 'idempotency_key'], condition=~models.Q(idempotency_key=''), name='unique_org_communication_idempotency'),
+        ]
+
+
 class ProcessingJob(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Pending'),

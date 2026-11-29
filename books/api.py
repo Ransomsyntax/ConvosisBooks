@@ -10,6 +10,8 @@ import json
 import logging
 import re
 import uuid
+from smtplib import SMTPException
+from html import escape
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -51,7 +53,7 @@ from .models import (
     Branch, BusinessLocation, CreditNote, CreditNoteLine, CurrencySetting, CustomField, Customer, CustomerComment, CustomerPortalAccess, DeliveryChallan,
     DeliveryChallanLine, DocumentFolder, DocumentNumberAllocation, DocumentNumberSeries, EInvoiceRecord, EWayBill, Expense, FinancialAnomaly,
     GSTRReturn, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem, LockDate,
-    ManagedDocument, MODES, Organization, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
+    ManagedDocument, MODES, Organization, CommunicationEvent, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
     PriceList, Project, ProjectMilestone, ProjectStaff, ProjectTask, ProjectTaskAssignment,
     PurchaseOrder, PurchaseOrderLine, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
     RetainerInvoice, RetainerInvoiceAllocation, RetainerInvoiceLine, RetainerPayment, Role, SalesOrder,
@@ -61,6 +63,7 @@ from .models import (
     MileageExpenseClaim, BalanceNetting, BillOfEntry
 )
 from .services import bill_qs, invoice_qs, next_number, paid_expr, retainer_qs
+from .job_queue import enqueue_job
 
 Z = Decimal('0.00')
 MODE_KEYS = [m[0] for m in MODES]
@@ -13185,6 +13188,313 @@ def search_view(request):
     for o in doc_qs.filter(Q(title__icontains=q) | Q(filename__icontains=q))[:5]:
         out.append({'type': 'document', 'id': o.pk, 'label': o.title, 'sub': f'Document · {o.category}'})
     return j(out)
+
+COMMUNICATION_MODELS = {
+    'invoices': Invoice, 'quotes': Quote, 'sales-orders': SalesOrder,
+    'purchase-orders': PurchaseOrder, 'bills': Bill, 'credit-notes': CreditNote,
+    'delivery-challans': DeliveryChallan, 'payments-received': PaymentReceived,
+    'payments-made': PaymentMade, 'expenses': Expense, 'recurring-invoices': RecurringInvoice,
+    'retainer-invoices': RetainerInvoice, 'vendor-credits': VendorCredit,
+}
+
+def _communication_document(request, kind, resource_id):
+    model = COMMUNICATION_MODELS.get(str(kind))
+    if not model:
+        raise ApiError(400, 'Communication is not supported for this document type.')
+    org = get_user_org(request.user)
+    return model.objects.filter(pk=resource_id, organization=org).first()
+
+def _communication_party(doc):
+    party = getattr(doc, 'customer', None) or getattr(doc, 'vendor', None)
+    if party:
+        return party
+    party_details = getattr(doc, 'party_details', None) or {}
+    return party_details if isinstance(party_details, dict) else {}
+
+def _split_recipients(value):
+    if isinstance(value, list):
+        values = value
+    else:
+        values = re.split(r'[,;\n]', str(value or ''))
+    return [str(item).strip() for item in values if str(item).strip()]
+
+def _validate_communication_recipients(recipients):
+    for recipient in recipients:
+        try:
+            validate_email(recipient)
+        except ValidationError:
+            raise ApiError(400, f'Invalid recipient email address: {recipient}')
+
+def _generic_document_pdf(doc, kind, org):
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    except ImportError:
+        raise ApiError(501, 'PDF export is not installed in the server environment.')
+    output = io.BytesIO()
+    document = SimpleDocTemplate(output, pagesize=A4, title=f'{kind}-{getattr(doc, "number", doc.pk)}')
+    styles = getSampleStyleSheet()
+    elements = [
+        Paragraph(str(org.name or org.display_name or 'Convosis Books'), styles['Title']),
+        Spacer(1, 12),
+        Paragraph(f'{kind.replace("-", " ").title()} · {getattr(doc, "number", doc.pk)}', styles['Heading2']),
+    ]
+    rows = [
+        ('Number', str(getattr(doc, 'number', doc.pk))),
+        ('Date', str(getattr(doc, 'date', '—'))),
+        ('Party', str(getattr(getattr(doc, 'customer', None) or getattr(doc, 'vendor', None), 'name', '—'))),
+        ('Amount', str(getattr(doc, 'total', getattr(doc, 'amount', '—')))),
+        ('Status', str(getattr(doc, 'status', '—'))),
+    ]
+    table = Table([[a, b] for a, b in rows], colWidths=[120, 360])
+    table.setStyle(TableStyle([
+        ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#94a3b8')),
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#e2e8f0')),
+        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('PADDING', (0, 0), (-1, -1), 7),
+    ]))
+    elements.append(table)
+    document.build(elements)
+    return output.getvalue()
+
+@api_view
+def communication_compose_view(request):
+    kind = str(request.GET.get('kind') or '')
+    resource_id = request.GET.get('id')
+    try:
+        resource_id = int(resource_id)
+    except (TypeError, ValueError):
+        raise ApiError(400, 'A valid document id is required.')
+    doc = _communication_document(request, kind, resource_id)
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    org = get_user_org(request.user)
+    party = _communication_party(doc)
+    party_email = getattr(party, 'email', '') or (party.get('email', '') if isinstance(party, dict) else '')
+    party_phone = getattr(party, 'phone', '') or (party.get('phone', '') if isinstance(party, dict) else '')
+    party_name = getattr(party, 'name', '') or (party.get('name', '') if isinstance(party, dict) else 'Valued Customer')
+    org_name = org.name or org.display_name or 'Convosis'
+    document_name = kind.replace('-', ' ').title()
+    number = getattr(doc, 'number', getattr(doc, 'profile_name', str(doc.pk)))
+    subject = f'{document_name} - {number} from {org_name}'
+    amount = getattr(doc, 'total', getattr(doc, 'amount', None))
+    body = f'''<div style="font-family:Arial,sans-serif;color:#334155">
+<p>Dear {escape(party_name)},</p>
+<p>Please find <b>{escape(document_name)} {escape(str(number))}</b> for {escape(str(amount) if amount is not None else 'the applicable amount')}.</p>
+<p>Thank you for your business.</p>
+<p>Regards,<br>{escape(org_name)}</p>
+</div>'''
+    return j({
+        'kind': kind,
+        'id': doc.pk,
+        'from_email': (org.email_settings or {}).get('from_email') or settings.DEFAULT_FROM_EMAIL or org.email,
+        'organization': {'name': org_name, 'logo': org.logo_data or '', 'email': org.email, 'phone': org.phone},
+        'recipient': {'name': party_name, 'email': party_email, 'phone': party_phone},
+        'subject': subject,
+        'body': body,
+        'document': {'number': str(number), 'date': str(getattr(doc, 'date', '') or ''), 'due_date': str(getattr(doc, 'due_date', '') or ''), 'amount': str(amount or '')},
+        'supports_pdf': kind in COMMUNICATION_MODELS,
+        'supports_statement': kind in ('invoices', 'payments-received', 'credit-notes'),
+    })
+
+@api_view
+def communication_send_view(request):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    data = body(request)
+    kind = str(data.get('kind') or '')
+    try:
+        resource_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        raise ApiError(400, 'A valid document id is required.')
+    doc = _communication_document(request, kind, resource_id)
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    org = get_user_org(request.user)
+    channel = str(data.get('channel') or 'email')
+    idempotency = str(data.get('idempotency_key') or '').strip()
+    if idempotency:
+        existing = CommunicationEvent.objects.filter(organization=org, idempotency_key=idempotency).first()
+        if existing:
+            return j({'status': existing.status, 'id': existing.pk, 'message': 'This communication was already submitted.', 'duplicate': True})
+    event = CommunicationEvent.objects.create(
+        organization=org, created_by=request.user, channel=channel,
+        status='pending', resource_type=kind, resource_id=resource_id,
+        recipients=data.get('recipients') or {}, subject=str(data.get('subject') or '')[:240],
+        body=str(data.get('body') or '')[:100000], attachments=data.get('attachments') or [],
+        idempotency_key=idempotency,
+    )
+    try:
+        if channel == 'sms':
+            recipient = str(data.get('phone') or data.get('recipient') or '').strip()
+            if not recipient:
+                raise ApiError(400, 'A recipient phone number is required.')
+            sms_config = org.sms_settings or {}
+            if not sms_config.get('enabled') or not sms_config.get('provider'):
+                event.status = 'failed'
+                event.error_message = 'SMS delivery is unavailable because no SMS gateway is configured.'
+                event.save(update_fields=['status', 'error_message', 'updated_at'])
+                log_audit(request.user, 'send_sms', doc.__class__.__name__, doc.pk, f'SMS delivery failed for {doc.number}', org=org, status='failure')
+                raise ApiError(503, event.error_message)
+            raise ApiError(501, 'The configured SMS provider adapter is not installed.')
+
+        recipients = _split_recipients(data.get('to') or data.get('to_email'))
+        if not recipients:
+            raise ApiError(400, 'At least one recipient email address is required.')
+        cc = _split_recipients(data.get('cc'))
+        bcc = _split_recipients(data.get('bcc'))
+        _validate_communication_recipients(recipients + cc + bcc)
+        if not settings.PASSWORD_RESET_EMAIL_CONFIGURED:
+            raise ApiError(503, 'Email delivery is unavailable because SMTP is not configured.')
+        subject = str(data.get('subject') or '').strip()
+        if not subject or '\r' in subject or '\n' in subject:
+            raise ApiError(400, 'A valid single-line subject is required.')
+        html_body = str(data.get('body') or '').strip()
+        email = EmailMessage(
+            subject=subject[:240], body=html_body or subject,
+            from_email=(org.email_settings or {}).get('from_email') or settings.DEFAULT_FROM_EMAIL,
+            to=recipients, cc=cc, bcc=bcc,
+        )
+        if html_body:
+            email.attach_alternative(html_body, 'text/html')
+
+        if kind == 'retainer-invoices':
+            email.attach(f'{getattr(doc, "number", doc.pk)}.pdf', services.generate_retainer_invoice_pdf(doc), 'application/pdf')
+        elif data.get('attach_document_pdf'):
+            pdf_bytes = _generic_document_pdf(doc, kind, org)
+            email.attach(f'{getattr(doc, "number", doc.pk)}.pdf', pdf_bytes, 'application/pdf')
+
+        if data.get('attach_customer_statement') and getattr(doc, 'customer', None):
+            today = timezone.localdate()
+            start = today.replace(month=4, day=1) if today.month >= 4 else today.replace(year=today.year - 1, month=4, day=1)
+            statement = services.customer_statement_report(doc.customer.pk, start, today, org=org)
+            text = '\n'.join([
+                f'Customer statement - {statement["customer"]["name"]}',
+                f'Period: {start} to {today}',
+                f'Closing balance: {statement["closing_balance"]}',
+                f'Outstanding invoices: {statement["outstanding_total"]}',
+            ])
+            email.attach(f'customer_statement_{doc.customer.pk}.txt', text, 'text/plain')
+
+        for attachment_id in data.get('attachment_ids') or []:
+            attachment = Attachment.objects.filter(pk=attachment_id, organization=org).first()
+            if not attachment:
+                raise ApiError(404, 'One of the selected attachments was not found.')
+            if attachment.file:
+                try:
+                    attachment.file.open('rb')
+                    attachment_bytes = attachment.file.read()
+                finally:
+                    attachment.file.close()
+            else:
+                raw = str(attachment.file_data or '')
+                if raw.startswith('data:'):
+                    raw = raw.split(',', 1)[1] if ',' in raw else ''
+                attachment_bytes = base64.b64decode(raw) if raw else b''
+            if attachment_bytes:
+                email.attach(attachment.filename, attachment_bytes, attachment.mime_type or 'application/octet-stream')
+
+        sent = email.send(fail_silently=False)
+        if sent != 1:
+            raise ApiError(503, 'Email delivery did not complete.')
+        event.status = 'delivered'
+        event.sent_at = timezone.now()
+        event.recipients = {'to': recipients, 'cc': cc, 'bcc': bcc}
+        event.save(update_fields=['status', 'sent_at', 'recipients', 'updated_at'])
+        log_audit(request.user, 'send_email', doc.__class__.__name__, doc.pk,
+                  f'Sent email for {getattr(doc, "number", doc.pk)} to {", ".join(recipients)}.',
+                  org=org, details={'recipient': recipients, 'cc': cc, 'bcc': bcc, 'subject': subject, 'delivery_status': 'delivered'})
+        return j({'status': 'ok', 'id': event.pk, 'recipient': recipients, 'message': 'Email sent successfully.'})
+    except ApiError:
+        if event.status != 'failed':
+            event.status = 'failed'
+            event.error_message = 'Communication delivery failed.'
+            event.save(update_fields=['status', 'error_message', 'updated_at'])
+        raise
+    except (OSError, SMTPException):
+        event.status = 'failed'
+        event.error_message = 'Email delivery failed.'
+        event.save(update_fields=['status', 'error_message', 'updated_at'])
+        raise ApiError(503, 'Email delivery failed. Verify SMTP configuration and try again.')
+
+@api_view
+def communication_schedule_view(request):
+    if request.method not in ('POST', 'PATCH', 'DELETE', 'GET'):
+        raise ApiError(405, 'Method not allowed.')
+    org = get_user_org(request.user)
+    if request.method == 'GET':
+        rows = CommunicationEvent.objects.filter(organization=org, channel='scheduled_email').order_by('-created_at')
+        return j({'results': [{
+            'id': row.pk, 'resource_type': row.resource_type, 'resource_id': row.resource_id,
+            'subject': row.subject, 'scheduled_at': row.scheduled_at.isoformat() if row.scheduled_at else None,
+            'status': row.status, 'timezone': row.timezone_name,
+        } for row in rows]})
+    data = body(request)
+    if request.method == 'DELETE':
+        scheduled_id = data.get('id')
+        row = CommunicationEvent.objects.filter(organization=org, pk=scheduled_id, channel='scheduled_email').first()
+        if not row:
+            raise ApiError(404, 'Scheduled email not found.')
+        row.status = 'cancelled'
+        row.save(update_fields=['status', 'updated_at'])
+        return j({'status': 'ok', 'id': row.pk})
+    kind = str(data.get('kind') or '')
+    try:
+        resource_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        raise ApiError(400, 'A valid document id is required.')
+    doc = _communication_document(request, kind, resource_id)
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    recipients = _split_recipients(data.get('to') or data.get('to_email'))
+    cc = _split_recipients(data.get('cc'))
+    bcc = _split_recipients(data.get('bcc'))
+    _validate_communication_recipients(recipients + cc + bcc)
+    if not recipients:
+        raise ApiError(400, 'At least one recipient email address is required.')
+    scheduled_at = data.get('scheduled_at')
+    if not scheduled_at:
+        raise ApiError(400, 'Scheduled date and time are required.')
+    try:
+        parsed = datetime.datetime.fromisoformat(str(scheduled_at).replace('Z', '+00:00'))
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed)
+    except (TypeError, ValueError):
+        raise ApiError(400, 'Invalid scheduled date and time.')
+    if parsed <= timezone.now():
+        raise ApiError(400, 'Scheduled time must be in the future.')
+    idempotency = str(data.get('idempotency_key') or '').strip()
+    row, created = CommunicationEvent.objects.get_or_create(
+        organization=org,
+        idempotency_key=idempotency,
+        defaults={
+            'created_by': request.user, 'channel': 'scheduled_email', 'status': 'pending',
+            'resource_type': kind, 'resource_id': resource_id,
+            'recipients': {'to': recipients, 'cc': cc, 'bcc': bcc},
+            'subject': str(data.get('subject') or '')[:240], 'body': str(data.get('body') or '')[:100000],
+            'attachments': data.get('attachments') or [], 'scheduled_at': parsed,
+            'timezone_name': str(data.get('timezone') or timezone.get_current_timezone_name()),
+        },
+    ) if idempotency else (CommunicationEvent.objects.create(
+        organization=org, created_by=request.user, channel='scheduled_email', status='pending',
+        resource_type=kind, resource_id=resource_id,
+        recipients={'to': recipients, 'cc': cc, 'bcc': bcc},
+        subject=str(data.get('subject') or '')[:240], body=str(data.get('body') or '')[:100000],
+        attachments=data.get('attachments') or [], scheduled_at=parsed,
+        timezone_name=str(data.get('timezone') or timezone.get_current_timezone_name()),
+    ), True)
+    if not created:
+        return j({'status': 'ok', 'id': row.pk, 'duplicate': True})
+    enqueue_job(org, 'communication_scheduled_email', {
+        'communication_id': row.pk,
+        'kind': kind,
+        'resource_id': resource_id,
+    }, idempotency_key=f'scheduled-email-{row.pk}', resource_type=kind, resource_id=resource_id,
+       delay_seconds=max(0, int((parsed - timezone.now()).total_seconds())))
+    return j({'status': 'ok', 'id': row.pk, 'scheduled_at': parsed.isoformat()})
 
 def health_view(request):
     import time

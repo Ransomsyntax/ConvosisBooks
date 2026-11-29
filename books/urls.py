@@ -27,6 +27,9 @@ urlpatterns = [
     path('activity/', api.activity_view),
     path('search/', api.search_view),
     path('lookup/<slug:name>/', api.lookup),
+    path('communications/compose/', api.communication_compose_view),
+    path('communications/send/', api.communication_send_view),
+    path('communications/schedule/', api.communication_schedule_view),
 
     path('customers/<int:pk>/comments/', api.customer_detail_comments_view),
     path('customers/<int:pk>/mails/', api.customer_detail_mails_view),

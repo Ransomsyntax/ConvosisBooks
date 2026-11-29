@@ -7179,8 +7179,8 @@ function ensureTransactionCardStyles() {
     .transaction-party-row {
       display: grid !important;
       grid-template-columns: minmax(320px, 42%) minmax(0, 1fr) !important;
-      gap: 20px !important;
-      margin-bottom: 24px !important;
+      gap: 16px !important;
+      margin-bottom: 14px !important;
       align-items: start !important;
       width: 100% !important;
       box-sizing: border-box !important;
@@ -7190,13 +7190,19 @@ function ensureTransactionCardStyles() {
       min-width: 0 !important;
       max-width: 100% !important;
       margin-bottom: 0 !important;
+      box-sizing: border-box !important;
+    }
+    .transaction-party-row .customer-select-outer > div {
+      width: 100% !important;
+      box-sizing: border-box !important;
     }
     .transaction-party-addresses {
       display: grid !important;
       grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
       align-items: start !important;
-      gap: 16px !important;
+      gap: 12px !important;
       min-width: 0 !important;
+      box-sizing: border-box !important;
     }
     .transaction-address-card {
       min-width: 0 !important;
@@ -14273,22 +14279,18 @@ ${renderStockQuantityCell(l, items, whList)}
             display: grid;
             grid-template-columns: minmax(320px, 42%) minmax(0, 1fr);
             align-items: start;
-            gap: 20px;
-            margin-bottom: 24px;
+            gap: 16px;
+            margin-bottom: 14px;
           }
           .quote-customer-row .customer-select-outer {
-            width: 100% !important;
-            min-width: 0 !important;
-            max-width: 100% !important;
-            margin-bottom: 0 !important;
-            box-sizing: border-box !important;
+            width: 100%;
+            min-width: 0;
           }
           .quote-customer-addresses {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             align-items: start;
-            gap: 16px;
-            min-width: 0;
+            gap: 12px;
           }
           .quote-customer-address {
             min-width: 0;
@@ -14344,7 +14346,7 @@ ${renderStockQuantityCell(l, items, whList)}
             }
             .quote-customer-row .customer-select-outer {
               width: 100% !important;
-              min-width: 0 !important;
+              min-width: 0;
               max-width: 100% !important;
             }
             .quote-customer-addresses {

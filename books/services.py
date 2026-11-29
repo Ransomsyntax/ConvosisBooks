@@ -567,6 +567,19 @@ def _select_document_number_series(module_or_pfx, org=None, date=None, customer_
                     if not s_obj.active and not allow_inactive:
                         raise ApiError(400, f'Transaction series "{s_obj.name}" is inactive.')
                     return validate_explicit_series_location(s_obj)
+            branch_match = BusinessLocation.objects.filter(
+                organization=org, name__iexact=s_name, active=True
+            ).first()
+            if branch_match:
+                s_obj = DocumentNumberSeries.objects.filter(
+                    organization=org,
+                    document_type=doc_type,
+                    active=True,
+                ).filter(
+                    Q(business_location=branch_match) | Q(branch__iexact=branch_match.name)
+                ).first()
+                if s_obj:
+                    return validate_explicit_series_location(s_obj)
 
     # 2. By series_id / numbering_series_id
     if series_id:
@@ -583,6 +596,12 @@ def _select_document_number_series(module_or_pfx, org=None, date=None, customer_
                 if not s_obj.active and not allow_inactive:
                     raise ApiError(400, f'Transaction series "{s_obj.name}" is inactive.')
                 return validate_explicit_series_location(s_obj)
+        except (ValueError, TypeError):
+            pass
+        try:
+            foreign_series_id = int(series_id)
+            if DocumentNumberSeries.objects.filter(pk=foreign_series_id, document_type=doc_type).exclude(organization=org).exists():
+                raise ApiError(400, 'The selected transaction series is not available in this organization.')
         except (ValueError, TypeError):
             pass
 
@@ -746,23 +765,29 @@ def _series_numbering_scope(series_obj, org, branch='', customer_type='', party=
             location_type=Branch.LOCATION_TYPE_BUSINESS,
         ).first()
     elif not branch_object and org and branch_value:
-        branch_object = Branch.objects.filter(
-            organization=org,
-            name__iexact=branch_value,
-            location_type=Branch.LOCATION_TYPE_BUSINESS,
-        ).first()
-    if not branch_object and not branch_value and org:
-        branch_object = Branch.objects.filter(
-            organization=org,
-            is_default=True,
-            location_type=Branch.LOCATION_TYPE_BUSINESS,
-        ).first()
+        branch_object = getattr(series_obj, '_scope_branch_cache', None)
         if not branch_object:
             branch_object = Branch.objects.filter(
                 organization=org,
+                name__iexact=branch_value,
                 location_type=Branch.LOCATION_TYPE_BUSINESS,
-                parent__isnull=True,
-            ).order_by('pk').first()
+            ).first()
+            setattr(series_obj, '_scope_branch_cache', branch_object)
+    if not branch_object and not branch_value and org:
+        branch_object = getattr(series_obj, '_scope_default_branch_cache', None)
+        if not branch_object:
+            branch_object = Branch.objects.filter(
+                organization=org,
+                is_default=True,
+                location_type=Branch.LOCATION_TYPE_BUSINESS,
+            ).first()
+            if not branch_object:
+                branch_object = Branch.objects.filter(
+                    organization=org,
+                    location_type=Branch.LOCATION_TYPE_BUSINESS,
+                    parent__isnull=True,
+                ).order_by('pk').first()
+            setattr(series_obj, '_scope_default_branch_cache', branch_object)
     if branch_object and org and branch_object.organization_id != org.pk:
         branch_object = None
     if branch_object and not branch_value:
@@ -783,15 +808,23 @@ def _series_numbering_scope(series_obj, org, branch='', customer_type='', party=
             resolved_customer_type = 'b2c'
 
     if resolved_customer_type == 'b2b':
-        customer_prefix = str(getattr(series_obj, 'b2b_prefix', 'D') or 'D').strip()
+        customer_prefix = str(getattr(series_obj, 'b2b_prefix', '') or 'D').strip()
+        if not customer_prefix:
+            customer_prefix = 'D'
     elif resolved_customer_type == 'b2c':
-        customer_prefix = str(getattr(series_obj, 'b2c_prefix', 'C') or 'C').strip()
+        customer_prefix = str(getattr(series_obj, 'b2c_prefix', '') or 'C').strip()
+        if not customer_prefix:
+            customer_prefix = 'C'
     else:
         raw_ct = str(customer_type or '').strip()
         if raw_ct.lower() in ('b2b', 'business', 'registered'):
-            customer_prefix = str(getattr(series_obj, 'b2b_prefix', 'D') or 'D').strip()
+            customer_prefix = str(getattr(series_obj, 'b2b_prefix', '') or 'D').strip()
+            if not customer_prefix:
+                customer_prefix = 'D'
         elif raw_ct.lower() in ('b2c', 'individual', 'consumer'):
-            customer_prefix = str(getattr(series_obj, 'b2c_prefix', 'C') or 'C').strip()
+            customer_prefix = str(getattr(series_obj, 'b2c_prefix', '') or 'C').strip()
+            if not customer_prefix:
+                customer_prefix = 'C'
         else:
             customer_prefix = raw_ct.upper()
     return branch_value, branch_object, branch_code.upper(), branch_token, resolved_customer_type, customer_prefix
@@ -882,11 +915,19 @@ def _format_series_number(series_obj, value, org, date=None, branch='', location
     sep = separator if separator is not None else (getattr(series_obj, 'separator', '/') or '/')
     validate_document_number_format_pattern(raw_pattern)
 
+    # Legacy $<customer-token> patterns are mixed-style compatibility forms.
+    if '$' in raw_pattern:
+        raw_pattern = re.sub(r'\$\{?CUSTOMERTYPE\}?', '{CUSTOMERTYPE}', raw_pattern, flags=re.IGNORECASE)
+        resolved_mixed_prefix = 'B2B' if str(customer_type or '').strip().lower() in ('b2b','business','registered') else ('B2C' if str(customer_type or '').strip().lower() in ('b2c','individual','consumer') else customer_prefix)
+        customer_prefix = resolved_mixed_prefix
+
     # Token mappings (case-insensitive keys handled below)
+    resolved_long_prefix = 'B2B' if str(customer_type or '').strip().lower() in ('b2b','business','registered') else ('B2C' if str(customer_type or '').strip().lower() in ('b2c','individual','consumer') else customer_prefix)
+    mixed_customer_prefix = resolved_long_prefix if '$' in raw_pattern else customer_prefix
     token_map = {
-        'CUSTOMERTYPE': customer_prefix,
-        'CUSTOMER_TYPE': customer_prefix,
-        'CUSTOMER-TYPE': customer_prefix,
+        'CUSTOMERTYPE': mixed_customer_prefix,
+        'CUSTOMER_TYPE': resolved_long_prefix,
+        'CUSTOMER-TYPE': resolved_long_prefix,
         'LOCATION': clean_location,
         'FY': fy,
         'FINANCIAL_YEAR': fy,

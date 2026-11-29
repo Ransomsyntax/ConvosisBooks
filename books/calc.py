@@ -39,10 +39,16 @@ def compute(lines, intra, is_tax_inclusive=False, tds_mode='none', tds_tax_rate=
         gross = qty * rate
         if disc_amt_entered > ZERO:
             discount_amount = q2(min(gross, disc_amt_entered))
+            stored_discount_type = 'amount'
+            stored_discount_amount = discount_amount
         elif disc_pct > ZERO:
             discount_amount = q2(gross * (min(Decimal('100'), disc_pct) / Decimal('100')))
+            stored_discount_type = 'percentage'
+            stored_discount_amount = ZERO
         else:
             discount_amount = ZERO
+            stored_discount_type = str(ln.get('discount_type') or 'percentage').lower()
+            stored_discount_amount = ZERO
 
         discounted_gross = max(ZERO, gross - discount_amount)
         gst_r = Decimal(str(ln.get('gst_rate') or 0))
@@ -109,8 +115,9 @@ def compute(lines, intra, is_tax_inclusive=False, tds_mode='none', tds_tax_rate=
             **ln,
             'quantity': qty,
             'rate': rate,
+            'discount_type': stored_discount_type,
             'discount_percent': disc_pct,
-            'discount_amount': discount_amount,
+            'discount_amount': stored_discount_amount,
             'gst_rate': gst_r,
             'taxable': taxable,
             'tax_amount': tax_amount,

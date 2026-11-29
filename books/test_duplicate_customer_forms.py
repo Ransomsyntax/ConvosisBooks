@@ -109,13 +109,28 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
     def test_sales_purchase_three_card_layout(self):
         with open(self.static_forms_js, 'r', encoding='utf-8') as f:
             content = f.read()
-        self.assertIn("<!-- Card 1: Transaction Details -->", content)
-        self.assertIn("<!-- Card 2: Branch Details -->", content)
-        self.assertIn("<!-- Card 3: Other Details -->", content)
-        self.assertIn("<!-- Card 1: Transaction Series -->", content)
-        self.assertIn("<!-- Card 2: Branch -->", content)
-        self.assertIn("<!-- Card 3: Remaining Payment Details -->", content)
-        self.assertNotIn('<div class="transaction-two-cards-grid">\n      <div class="transaction-card">', content)
+        sales_start = content.index("async function salesOrderForm")
+        sales_end = content.index("async function billForm", sales_start)
+        sales_form = content[sales_start:sales_end]
+        self.assertIn("<!-- Card 1: Transaction Details -->", sales_form)
+        self.assertIn("<!-- Card 2: Branch and Additional Details -->", sales_form)
+        self.assertIn("<!-- Card 3: Custom Fields ONLY -->", sales_form)
+        self.assertLess(sales_form.index('id="so-series"'), sales_form.index('id="so-number"'))
+        self.assertLess(sales_form.index('id="so-number"'), sales_form.index('id="so-date"'))
+        self.assertLess(sales_form.index('id="so-date"'), sales_form.index('id="so-ship-date"'))
+        self.assertLess(sales_form.index('id="so-ship-date"'), sales_form.index('id="so-reference"'))
+        self.assertNotIn("transaction-two-cards-grid", sales_form)
+
+        payment_start = content.index("async function paymentMadeForm")
+        payment_end = content.index("async function", payment_start + len("async function"))
+        payment_form = content[payment_start:payment_end]
+        self.assertIn("<!-- Card 1: Transaction Details -->", payment_form)
+        self.assertIn("<!-- Card 2: Branch and Payment Details -->", payment_form)
+        self.assertIn("<!-- Card 3: Custom Fields ONLY -->", payment_form)
+        self.assertLess(payment_form.index('id="paym-series"'), payment_form.index('id="paym-number"'))
+        self.assertLess(payment_form.index('id="paym-number"'), payment_form.index('id="paym-date"'))
+        self.assertLess(payment_form.index('id="paym-date"'), payment_form.index('id="paym-reference"'))
+        self.assertNotIn("transaction-two-cards-grid", payment_form)
 
     def test_cache_busting_versions(self):
         """Template index.html and frontend index.html must have bumped versions."""

@@ -7890,7 +7890,7 @@ async function paymentMadeForm(pre = {}) {
       </div>
 
       <div class="transaction-three-cards-grid">
-        <!-- Card 1: Transaction Series -->
+        <!-- Card 1: Transaction Details -->
         <div class="transaction-card">
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-series">Transaction Series*</label>
@@ -7907,23 +7907,20 @@ async function paymentMadeForm(pre = {}) {
               </button>
             </div>
           </div>
-        </div>
-
-        <!-- Card 2: Branch -->
-        <div class="transaction-card">
-          ${businessLocationSelectHtml(paymLocations, paymBusinessLocationId, 'paym-business-location')}
-        </div>
-
-        <!-- Card 3: Remaining Payment Details -->
-        <div class="transaction-card">
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-date">Payment Date*</label>
             <input class="in" type="date" id="paym-date" name="date" value="${dataObj.date || APP.today}" required style="width:100%;box-sizing:border-box;padding:0 12px;">
           </div>
+
           <div class="transaction-card-field">
             <label class="transaction-card-label" for="paym-reference">Reference Number</label>
             <input class="in" id="paym-reference" name="reference" value="${esc(dataObj.reference || '')}" placeholder="e.g. UTR / Cheque #" style="width:100%;box-sizing:border-box;padding:0 12px;">
           </div>
+        </div>
+
+        <!-- Card 2: Branch and Payment Details -->
+        <div class="transaction-card">
+          ${businessLocationSelectHtml(paymLocations, paymBusinessLocationId, 'paym-business-location')}
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-bank-account">Paid from Bank Account</label>
             <select class="in" id="paym-bank-account" name="bank_account_id" required>
@@ -7955,12 +7952,17 @@ async function paymentMadeForm(pre = {}) {
               </div>
             </div>
           </div>
-          <div class="transaction-card-field">
-            <label class="transaction-card-label" for="paym-notes">Notes</label>
-            <textarea class="in" id="paym-notes" name="notes" rows="2" placeholder="Internal notes…" style="width:100%;box-sizing:border-box;">${esc(dataObj.notes || '')}</textarea>
-          </div>
+        </div>
+
+        <!-- Card 3: Custom Fields ONLY -->
+        <div class="transaction-card">
           ${renderCustomFieldsCardContent(paymCustomFields, dataObj, 'Payments Made', 'paym')}
         </div>
+      </div>
+
+      <div class="transaction-card-field" style="margin:0 0 20px;">
+        <label class="transaction-card-label" for="paym-notes">Notes</label>
+        <textarea class="in" id="paym-notes" name="notes" rows="2" placeholder="Internal notes…" style="width:100%;box-sizing:border-box;">${esc(dataObj.notes || '')}</textarea>
       </div>
 
       <h3 style="margin:20px 0 8px;font-size:14px;font-weight:700;color:var(--tx,#1e293b);">Apply to Bills</h3>
@@ -15582,31 +15584,23 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </button>
               </div>
             </div>
-          </div>
-
-          <!-- Card 2: Branch Details -->
-          <div class="transaction-card">
-            ${businessLocationSelectHtml(soLocations, soBusinessLocationId, 'so-business-location')}
-          </div>
-
-          <!-- Card 3: Other Details -->
-          <div class="transaction-card">
             <div class="transaction-card-field">
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-                <div>
-                  <label class="transaction-card-label required" for="so-date">Order Date*</label>
-                  <input class="in" type="date" id="so-date" name="date" value="${soDate}" required style="width:100%;box-sizing:border-box;padding:0 8px;">
-                </div>
-                <div>
-                  <label class="transaction-card-label" for="so-ship-date">Shipment Date</label>
-                  <input class="in" type="date" id="so-ship-date" name="expected_shipment_date" value="${soShipDate}" style="width:100%;box-sizing:border-box;padding:0 8px;">
-                </div>
-              </div>
+              <label class="transaction-card-label required" for="so-date">Order Date*</label>
+              <input class="in" type="date" id="so-date" name="date" value="${soDate}" required style="width:100%;box-sizing:border-box;padding:0 8px;">
+            </div>
+            <div class="transaction-card-field">
+              <label class="transaction-card-label" for="so-ship-date">Shipment Date</label>
+              <input class="in" type="date" id="so-ship-date" name="expected_shipment_date" value="${soShipDate}" style="width:100%;box-sizing:border-box;padding:0 8px;">
             </div>
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="so-reference">Reference Number</label>
               <input class="in" id="so-reference" name="reference_number" value="${esc(soRefNum)}" placeholder="e.g. REF-2026-001 / PO-8921" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
+          </div>
+
+          <!-- Card 2: Branch and Additional Details -->
+          <div class="transaction-card">
+            ${businessLocationSelectHtml(soLocations, soBusinessLocationId, 'so-business-location')}
             <div class="transaction-card-field">
               <label class="transaction-card-label">Source of Supply</label>
               <div id="so-source-of-supply" style="font-size:11.5px;color:#64748b;">
@@ -15630,6 +15624,10 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
               <label class="transaction-card-label" for="so-subject">Subject</label>
               <input class="in" id="so-subject" name="subject" value="${esc(soSubject)}" placeholder="Let your customer know what this Sales Order is for" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
+          </div>
+
+          <!-- Card 3: Custom Fields ONLY -->
+          <div class="transaction-card">
             ${renderCustomFieldsCardContent(soCustomFields, rec, 'Sales Orders', 'so')}
           </div>
         </div>

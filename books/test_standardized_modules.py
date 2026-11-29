@@ -245,11 +245,67 @@ class StandardizedModulesTestCase(TestCase):
         self.assertIn('id="btn-paym-num-pref"', content)
         self.assertIn('id="alloc"', content)
 
+    def test_bill_and_purchase_order_card_field_order(self):
+        """Verify Bills and Purchase Orders keep the required fields in exactly three cards."""
+        from pathlib import Path
+        js_path = Path(__file__).resolve().parent / 'static' / 'books' / 'js' / 'forms.js'
+        content = js_path.read_text(encoding='utf-8')
+
+        def form_markup(form_id):
+            start = content.index(f'<form id="{form_id}"')
+            end = content.index('</form>', start)
+            return content[start:end]
+
+        def assert_order(section, fields):
+            positions = [section.index(field) for field in fields]
+            self.assertEqual(positions, sorted(positions))
+
+        bill_form = form_markup('bill-form-element')
+        self.assertEqual(bill_form.count('<div class="transaction-card">'), 3)
+        bill_card_1 = bill_form.split('<!-- Card 2: Branch and Additional Transaction Details -->')[0]
+        bill_card_1 = bill_card_1.split('<!-- Card 1: Transaction Details -->')[1]
+        bill_card_2 = bill_form.split('<!-- Card 2: Branch and Additional Transaction Details -->')[1]
+        bill_card_2 = bill_card_2.split('<!-- Card 3: Custom Fields ONLY -->')[0]
+        bill_card_3 = bill_form.split('<!-- Card 3: Custom Fields ONLY -->')[1]
+        bill_card_3 = bill_card_3.split('<input type="hidden" id="bill-location"')[0]
+        assert_order(bill_card_1, [
+            'id="bill-series"', 'id="bill-number"', 'id="bill-date"',
+            'id="bill-due-date"', 'id="bill-customer-type"', 'id="bill-order-number"',
+        ])
+        assert_order(bill_card_2, [
+            "'bill-business-location'", 'id="bill-terms"', 'id="bill-accounts-payable"',
+            'id="bill-project"', 'id="bill-subject"',
+        ])
+        self.assertIn('renderCustomFieldsCardContent(billCustomFields, rec,', bill_card_3)
+        self.assertIn("business_location_id: selectedBusinessLocationId(form, '#bill-business-location')", content)
+
+        po_form = form_markup('po-form-element')
+        self.assertEqual(po_form.count('<div class="transaction-card">'), 3)
+        po_card_1 = po_form.split('<!-- Card 2: Branch and Additional Transaction Details -->')[0]
+        po_card_1 = po_card_1.split('<!-- Card 1: Transaction Details -->')[1]
+        po_card_2 = po_form.split('<!-- Card 2: Branch and Additional Transaction Details -->')[1]
+        po_card_2 = po_card_2.split('<!-- Card 3: Custom Fields ONLY -->')[0]
+        po_card_3 = po_form.split('<!-- Card 3: Custom Fields ONLY -->')[1]
+        po_card_3 = po_card_3.split('<input type="hidden" id="po-pos"')[0]
+        assert_order(po_card_1, [
+            'id="po-series"', 'id="po-number"', 'id="po-date"',
+            'id="po-delivery-date"', 'id="po-customer-type"', 'id="po-reference"',
+        ])
+        assert_order(po_card_2, [
+            "'po-business-location'", 'id="po-project"', 'id="po-subject"',
+        ])
+        self.assertIn('renderCustomFieldsCardContent(poCustomFields, rec,', po_card_3)
+        self.assertIn("business_location_id: selectedBusinessLocationId(form, '#po-business-location')", content)
+
     def test_purchase_modules_backend_operations(self):
         """Verify Expense, Purchase Order, Bill, and Payment Made backend workflow operations."""
-        from books.models import Vendor, Account, Expense, PurchaseOrder, Bill, BankAccount, PaymentMade
+        from books.models import Vendor, Account, Expense, PurchaseOrder, Bill, BankAccount, PaymentMade, Branch
         today = timezone.localdate()
         vendor = Vendor.objects.create(name='Test Tech Supplies', organization=self.org, state='Kerala', gstin='32AAAAA0000A1Z5')
+        branch = Branch.objects.create(name='Test Business Location', organization=self.org)
+        branch.assigned_users.add(self.user)
+        updated_branch = Branch.objects.create(name='Updated Business Location', organization=self.org)
+        updated_branch.assigned_users.add(self.user)
         exp_acc = Account.objects.filter(organization=self.org, account_type='expense').first()
         if not exp_acc:
             exp_acc = Account.objects.create(name='Office Supplies', code='5001', account_type='expense', organization=self.org)
@@ -287,21 +343,46 @@ class StandardizedModulesTestCase(TestCase):
             'vendor': vendor.id,
             'date': today.isoformat(),
             'delivery_date': (today + timedelta(days=7)).isoformat(),
+            'business_location_id': branch.id,
             'tax_pricing_type': 'tax_exclusive',
             'lines': [{'item': self.item.id, 'quantity': 5, 'rate': 800.00, 'gst_rate': 18}]
         }, content_type='application/json')
         self.assertEqual(po_resp.status_code, 201)
+        po_id = po_resp.json()['id']
+        self.assertEqual(PurchaseOrder.objects.get(pk=po_id).business_location_id, branch.id)
+        po_update = self.client.put(f'/api/purchase-orders/{po_id}/', {
+            'vendor': vendor.id,
+            'date': today.isoformat(),
+            'delivery_date': (today + timedelta(days=7)).isoformat(),
+            'business_location_id': updated_branch.id,
+            'tax_pricing_type': 'tax_exclusive',
+            'lines': [{'item': self.item.id, 'quantity': 5, 'rate': 800.00, 'gst_rate': 18}]
+        }, content_type='application/json')
+        self.assertEqual(po_update.status_code, 200)
+        self.assertEqual(self.client.get(f'/api/purchase-orders/{po_id}/').json()['business_location_id'], updated_branch.id)
 
         # Test Bill creation
         bill_resp = self.client.post('/api/bills/', {
             'vendor': vendor.id,
             'date': today.isoformat(),
             'due_date': (today + timedelta(days=30)).isoformat(),
+            'business_location_id': branch.id,
             'tax_pricing_type': 'tax_exclusive',
             'lines': [{'item': self.item.id, 'quantity': 2, 'rate': 800.00, 'gst_rate': 18}]
         }, content_type='application/json')
         self.assertEqual(bill_resp.status_code, 201)
         bill_id = bill_resp.json()['id']
+        self.assertEqual(Bill.objects.get(pk=bill_id).business_location_id, branch.id)
+        bill_update = self.client.put(f'/api/bills/{bill_id}/', {
+            'vendor': vendor.id,
+            'date': today.isoformat(),
+            'due_date': (today + timedelta(days=30)).isoformat(),
+            'business_location_id': updated_branch.id,
+            'tax_pricing_type': 'tax_exclusive',
+            'lines': [{'item': self.item.id, 'quantity': 2, 'rate': 800.00, 'gst_rate': 18}]
+        }, content_type='application/json')
+        self.assertEqual(bill_update.status_code, 200)
+        self.assertEqual(self.client.get(f'/api/bills/{bill_id}/').json()['business_location_id'], updated_branch.id)
 
         # Test Payment Made creation
         bank_acc = BankAccount.objects.create(name='Kotak Primary', bank_name='Kotak Mahindra', account_number='1234567890', organization=self.org)

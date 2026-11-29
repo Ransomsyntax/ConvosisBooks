@@ -1143,7 +1143,8 @@ function listPage(root, cfg) {
   let cache = {};
   const selectedIds = new Set();
   let splitSelectedId = null;
-  let customerTableView = false;
+  let customerTableView = true;
+  let itemTableView = true;
 
   function updateSelectionUI() {
     const rowCheckboxes = root.querySelectorAll('.cb-row');
@@ -1151,6 +1152,13 @@ function listPage(root, cfg) {
     const bulkBar = $('#bulk-bar', root);
     const bulkCnt = $('#bulk-cnt', root);
     const curCount = selectedIds.size;
+
+    if (cfg.api === 'items') {
+      root.querySelectorAll('.items-full-table .cb-row').forEach(checkbox => {
+        const row = checkbox.closest('tr');
+        if (row) row.classList.toggle('selected', checkbox.checked);
+      });
+    }
 
     if (bulkBar) {
       if (cfg.noDelete || cfg.api === 'stock-transfers') {
@@ -1189,6 +1197,20 @@ function listPage(root, cfg) {
   const hideBulkDel = Boolean(cfg.noDelete || cfg.api === 'stock-transfers');
   root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
 <div class="card" style="margin-top:14px"><div class="tb" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;"><input class="in" type="search" id="tq" placeholder="Search ${esc(cfg.title.toLowerCase())}" aria-label="Search" style="max-width:300px">${(cfg.filters || []).map(f => `<select class="btn" data-f="${f.name}" aria-label="${esc(f.label)}">${opts(f.opts || [], '')}</select>`).join('')}<span class="sub" id="cnt"></span>${hideBulkDel ? '' : `<div id="bulk-bar" style="display:none;margin-left:auto;align-items:center;gap:8px;"><span class="sub" style="font-weight:600;color:var(--text-primary,#111827);"><span id="bulk-cnt">0</span> selected</span><button class="btn dn" type="button" id="btn-bulk-delete" style="display:inline-flex;align-items:center;gap:6px;background:#fee2e2;color:#dc2626;border-color:#fca5a5;font-weight:600;cursor:pointer;"><i class="fa-solid fa-trash-can"></i> Delete</button></div>`}</div><div class="tw" id="lt">${spinner}</div><div class="pager" id="pgr"></div></div>`;
+  if (cfg.api === 'items') {
+    const toolbar = root.querySelector('.hd > .act');
+    const newButton = toolbar && toolbar.querySelector('[data-x="new"]');
+    if (toolbar && newButton) {
+      const tableButton = document.createElement('button');
+      tableButton.type = 'button';
+      tableButton.className = 'btn';
+      tableButton.dataset.x = 'items-view-mode';
+      tableButton.title = 'Switch to Table View';
+      tableButton.setAttribute('aria-label', 'Switch to Table View');
+      tableButton.innerHTML = '<i class="fa-solid fa-table-list" aria-hidden="true"></i> Table View';
+      toolbar.insertBefore(tableButton, newButton);
+    }
+  }
   if (cfg.filters) {
     for (const f of cfg.filters) {
       if (f.loadOpts) {
@@ -1203,6 +1225,17 @@ function listPage(root, cfg) {
     }
   }
   const params = () => ({ ...(cfg.params || {}), ...st.f, q: st.q, ordering: st.ordering });
+  function setItemTableView(enabled) {
+    itemTableView = enabled;
+    const button = root.querySelector('[data-x="items-view-mode"]');
+    if (!button) return;
+    const label = enabled ? 'Preview View' : 'Table View';
+    const icon = enabled ? 'fa-table-columns' : 'fa-table-list';
+    button.innerHTML = `<i class="fa-solid ${icon}" aria-hidden="true"></i> ${label}`;
+    button.title = `Switch to ${label}`;
+    button.setAttribute('aria-label', `Switch to ${label}`);
+  }
+  if (cfg.api === 'items') setItemTableView(itemTableView);
   function renderSplitDetail(id) {
     const detailBox = $('#detail-col-box', root);
     if (!detailBox) return;
@@ -1308,6 +1341,50 @@ function listPage(root, cfg) {
         </div>
       </div>`;
       if (splitSelectedId) renderSplitDetail(splitSelectedId);
+      return;
+    }
+    if (cfg.api === 'items' && itemTableView) {
+      const sortMark = key => st.ordering === key ? ' ▲' : st.ordering === `-${key}` ? ' ▼' : '';
+      $('#lt', root).innerHTML = `
+        <div class="items-full-table">
+          <div class="items-table-toolbar">
+            <h2>Items &amp; Services</h2>
+            <span class="sub">${p.count || 0} ${p.count === 1 ? 'item' : 'items'}</span>
+          </div>
+          <div class="items-table-scroll">
+            <table>
+              <thead><tr>
+                <th class="items-select-col"><input type="checkbox" id="cb-all" aria-label="Select all items"></th>
+                <th data-s="name" tabindex="0">Item Name${sortMark('name')}</th><th>Item Type</th>
+                <th data-s="sku" tabindex="0">SKU${sortMark('sku')}</th><th>HSN/SAC</th><th>Unit</th>
+                <th class="r" data-s="selling_price" tabindex="0">Selling Price${sortMark('selling_price')}</th>
+                <th class="r">Purchase Price</th><th class="r">Tax Rate</th>
+                <th class="r" data-s="stock" tabindex="0">Stock on Hand${sortMark('stock')}</th><th>Status</th><th>Actions</th>
+              </tr></thead>
+              <tbody>${rows.length ? rows.map(row => `
+                <tr>
+                  <td class="items-select-col"><input type="checkbox" class="cb-row" data-id="${row.id}" aria-label="Select ${esc(row.name)}" ${selectedIds.has(String(row.id)) ? 'checked' : ''}></td>
+                  <td>
+                    <div class="items-table-name">
+                      ${row.image_data
+                        ? `<img src="${esc(row.image_data)}" alt="" loading="lazy">`
+                        : `<span class="items-table-image-placeholder" aria-hidden="true"><i class="fa-solid fa-box"></i></span>`}
+                      <button type="button" class="lk" data-item-table-detail="${row.id}">${esc(row.name)}</button>
+                    </div>
+                  </td>
+                  <td>${esc(row.type === 'service' ? 'Service' : 'Goods')}</td>
+                  <td>${esc(row.sku || '—')}</td><td>${esc(row.hsn_sac || '—')}</td><td>${esc(row.unit || '—')}</td>
+                  <td class="r">${inr(row.selling_price)}</td><td class="r">${inr(row.purchase_price)}</td>
+                  <td class="r">${num(row.gst_rate)}%</td>
+                  <td class="r">${row.stock == null ? '—' : `${qty(row.stock)} ${esc(row.unit || '')}`}</td>
+                  <td>${badge(row.status || (row.active ? 'Active' : 'Inactive'))}</td>
+                  <td class="items-table-actions">${(cfg.actions ? cfg.actions(row) : []).map(([action, label, style]) =>
+                    `<button type="button" class="items-table-action ${style || ''}" data-act="${action}" data-id="${row.id}">${esc(label)}</button>`
+                  ).join('')}</td>
+                </tr>`).join('') : `<tr><td colspan="12"><div class="empty">${esc(st.q || Object.values(st.f).some(Boolean) ? 'No matching items.' : cfg.empty || 'No items yet.')}</div></td></tr>`}</tbody>
+            </table>
+          </div>
+        </div>`;
       return;
     }
     $('#lt', root).innerHTML = `<div class="split-view-container has-selection">
@@ -1550,9 +1627,24 @@ function listPage(root, cfg) {
       cfg.onNew();
       return;
     }
+    const itemTableDetail = e.target.closest('[data-item-table-detail]');
+    if (itemTableDetail && cfg.api === 'items') {
+      e.preventDefault();
+      splitSelectedId = String(itemTableDetail.dataset.itemTableDetail);
+      setItemTableView(false);
+      clearSelection();
+      load();
+      return;
+    }
     const splitRow = e.target.closest('[data-split-detail]');
     if (splitRow && cfg.splitDetail) {
       e.preventDefault();
+      if (cfg.api === 'customers' && customerTableView) {
+        splitSelectedId = String(splitRow.dataset.splitDetail);
+        customerTableView = false;
+        load();
+        return;
+      }
       renderSplitDetail(splitRow.dataset.splitDetail);
       return;
     }
@@ -1692,6 +1784,11 @@ function listPage(root, cfg) {
         setTimeout(() => { delete x._busy; }, 600);
         cfg.onNew();
       }
+      else if (a === 'items-view-mode' && cfg.api === 'items') {
+        setItemTableView(!itemTableView);
+        clearSelection();
+        load();
+      }
       else if (a === 'import') openUniversalImportModal(cfg.api, cfg.title);
       else if (a === 'export-toggle') {
         const pop = $('.export-menu-pop', root);
@@ -1809,7 +1906,7 @@ const LISTS = {
     onAction: (a, r) => a === 'view' ? partyDetail('vendors', r.id) : a === 'edit' ? partyForm('vendors', r.id) : a === 'delete' ? deleteRecord('vendors', r, 'Vendor') : null,
   },
   items: {
-    api: 'items', title: 'Items & Services', bc: 'Items', newLabel: 'New item', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('items/items/new', () => itemForm()) : itemForm(), empty: 'No items yet.',
+    api: 'items', title: 'Items & Services', bc: 'Items', newLabel: 'New Item', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('items/items/new', () => itemForm()) : itemForm(), empty: 'No items yet.',
     splitDetail: { label: 'Item', name: r => r.name, amount: r => inr(r.selling_price), sub: r => r.sku || r.hsn_sac || r.unit || '—' },
     filters: [{ name: 'type', label: 'Type', opts: [['', 'All types'], ['goods', 'Goods'], ['service', 'Services']] }, { name: 'active', label: 'Status', opts: [['', 'All'], ['1', 'Active'], ['0', 'Inactive']] }],
     cols: [

@@ -1985,6 +1985,7 @@ def parse_lines(raw, org=None):
             out.append({'item': item, 'warehouse': warehouse, 'warehouse_code': wh_code,
                         'description': desc, 'hsn_sac': hsn, 'quantity': qty, 'rate': rate,
                         'discount_percent': disc, 'discount_amount': discount_amount,
+                        'discount_type': disc_type or ('amount' if discount_amount > 0 else 'percentage'),
                         'gst_rate': gst, 'position': i,
                         'tds_applicable': tds_applicable, 'tds_rate': tds_rate,
                         'tds_section': tds_section, 'tds_amount': tds_amount})
@@ -2195,7 +2196,6 @@ def _clean_module_custom_fields(c, user_org, user, module_name, previous_values=
                     c.err(f'cf__{field.name}', f'Select a valid value for {field.label}.')
                     continue
             custom_fields[field.name] = value[:1000]
-
     for k, v in values.items():
         if isinstance(k, str) and k.strip() and k not in defined_names and k not in custom_fields:
             if isinstance(v, (str, int, float, bool)):
@@ -2622,7 +2622,7 @@ class DocResource(Resource):
                   'lines': [{'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
                              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
                              'discount_amount': l.discount_amount,
-                             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+                             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
                              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
                              'source_delivery_challan_line_id': getattr(l, 'source_delivery_challan_line_id', None),
                              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
@@ -2652,6 +2652,10 @@ class DocResource(Resource):
             'custom_fields_data': getattr(o, 'custom_fields_data', None) or {},
             'custom_fields_labels': labels,
             'custom_fields_pdf_labels': pdf_labels,
+            'branch': getattr(o, 'branch', '') or '',
+            'location': getattr(o, 'location', 'HO Kottayam') or 'HO Kottayam',
+            'business_location_id': getattr(o, 'business_location_id', None),
+            'business_location_name': getattr(o.business_location, 'name', '') if getattr(o, 'business_location', None) else '',
         }
 
     def extra_clean(self, c, user_org=None, user=None):
@@ -2824,6 +2828,8 @@ class DocResource(Resource):
             customer_type = explicit_customer_type if explicit_customer_type in ('b2b', 'b2c') else ''
         loc = str(head.get('location') or getattr(party, 'billing_city', '') or getattr(party, 'city', '') or getattr(party, 'state', '') or '').strip()
         business_location_id = getattr(head.get('business_location'), 'pk', None)
+        if series_id:
+            num = None
         if num:
             series_obj = services._select_document_number_series(
                 pfx, user_org, date=head.get('date'), customer_type=customer_type,
@@ -3550,6 +3556,14 @@ class QuoteResource(DocResource):
                         c.err(f'cf__{field.name}', f'Select a valid value for {field.label}.')
                         continue
                 custom_fields[field.name] = value[:1000]
+        series_id = c.integer('numbering_series_id', lo=1) or c.integer('series_id', lo=1)
+        business_location_id = c.integer('business_location_id', lo=1)
+        if series_id and business_location_id and user_org:
+            selected_series = DocumentNumberSeries.objects.filter(
+                organization=user_org, pk=series_id, document_type='quotes'
+            ).first()
+            if selected_series and not selected_series.business_location_id:
+                c.err('numbering_series_id', 'The selected transaction series must be assigned to the selected branch.')
         return {
             'reference_number': c.text('reference_number', max_len=100) or '',
             'custom_fields_data': custom_fields,
@@ -3607,6 +3621,10 @@ class QuoteResource(DocResource):
             'converted_to_sales_order_id': o.converted_to_sales_order_id,
             'converted_to_sales_order_number': o.converted_to_sales_order.number if o.converted_to_sales_order else '',
             'converted_at': o.converted_at,
+            'branch': getattr(o, 'branch', '') or '',
+            'location': getattr(o, 'location', 'HO Kottayam') or 'HO Kottayam',
+            'business_location_id': getattr(o, 'business_location_id', None),
+            'business_location_name': o.business_location.name if getattr(o, 'business_location', None) else '',
         }
 
     @transaction.atomic
@@ -4105,7 +4123,7 @@ class PaymentResource(Resource):
             selected_series.series_group.name.casefold() if selected_series.series_group_id else '',
         }:
             raise ApiError(400, 'Select a valid transaction series.')
-        if pay_num:
+        if pay_num and not series_id:
             if user_org and self.Model.objects.filter(number=pay_num, organization=user_org).exists():
                 raise ApiError(400, f'{self.Model.__name__} number "{pay_num}" already exists in your organization.')
             services.sync_series_counter_from_manual_number(
@@ -4250,7 +4268,7 @@ class PaymentResource(Resource):
                 branch=obj.business_location.name if obj.business_location_id else '',
                 series=series_name, series_id=series_id,
                 business_location_id=obj.business_location_id,
-                party=getattr(obj, self.party_attr, None), user=user,
+                user=user,
             )
             if not selected_series:
                 raise ApiError(400, 'Select an active transaction series for this payment type.')
@@ -7191,7 +7209,7 @@ class SalesOrderResource(Resource):
                     'rate': l.rate,
                     'discount_percent': l.discount_percent,
                     'discount_amount': l.discount_amount,
-                    'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+                    'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
                     'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
                     'gst_rate': l.gst_rate,
                     'taxable': l.taxable,
@@ -7875,7 +7893,7 @@ class PurchaseOrderResource(Resource):
             {'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
              'discount_amount': l.discount_amount,
-             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
              'tds_applicable': getattr(l, 'tds_applicable', False),
@@ -8076,6 +8094,7 @@ class PurchaseOrderResource(Resource):
         prev_cf = obj.custom_fields_data or {}
         data.setdefault('custom_fields_data', prev_cf)
         obj.custom_fields_data = _clean_module_custom_fields(c, user_org, user, 'purchase_orders', previous_values=prev_cf)
+        head = {'adjustment': data.get('adjustment')}
         lines = parse_lines(data.get('lines', []))
         intra = is_intra_state(obj.place_of_supply, Organization.get().state)
         comp, tot = compute(lines, intra, is_tax_inclusive=(obj.tax_pricing_type == 'tax_inclusive'))
@@ -8567,7 +8586,7 @@ class CreditNoteResource(Resource):
             {'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
              'discount_amount': l.discount_amount,
-             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
              'tds_applicable': getattr(l, 'tds_applicable', False),
@@ -8753,6 +8772,7 @@ class CreditNoteResource(Resource):
         if 'tds_section' in data:
             obj.tds_section = str(data.get('tds_section') or '').strip()
         c.done()
+        head = {'adjustment': data.get('adjustment')}
         lines = parse_lines(data.get('lines', []))
         intra = is_intra_state(obj.place_of_supply, Organization.get().state)
         comp, tot = compute(lines, intra, is_tax_inclusive=(obj.tax_pricing_type == 'tax_inclusive'),
@@ -9052,7 +9072,7 @@ class VendorCreditResource(Resource):
             {'id': l.pk, 'item': l.item_id, 'description': l.description, 'hsn_sac': l.hsn_sac,
              'quantity': l.quantity, 'rate': l.rate, 'discount_percent': l.discount_percent,
              'discount_amount': l.discount_amount,
-             'discount_type': 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage',
+             'discount_type': getattr(l, 'discount_type', 'amount' if (l.discount_amount and l.discount_amount > 0) else 'percentage'),
              'discount': l.discount_amount if (l.discount_amount and l.discount_amount > 0) else l.discount_percent,
              'gst_rate': l.gst_rate, 'taxable': l.taxable, 'tax_amount': l.tax_amount,
              'tds_applicable': getattr(l, 'tds_applicable', False),
@@ -9265,6 +9285,9 @@ class VendorCreditResource(Resource):
             obj.tds_tax_rate = Decimal(str(data.get('tds_tax_rate') or 0))
         if 'tds_section' in data:
             obj.tds_section = str(data.get('tds_section') or '').strip()
+        head = {
+            'adjustment': data.get('adjustment'),
+        }
         lines = parse_lines(data.get('lines', []))
         intra = is_intra_state(obj.place_of_supply, Organization.get().state)
         comp, tot = compute(lines, intra, is_tax_inclusive=(obj.tax_pricing_type == 'tax_inclusive'),
@@ -12787,14 +12810,29 @@ def lookup(request, name):
                 Q(assigned_users=request.user) | Q(parent__assigned_users=request.user)
             ).distinct()
         locations = location_qs.order_by('name')
-        data = [{
-            'id': item.pk,
-            'name': item.name,
-            'prefix': item.prefix,
-            'gstin': item.gstin,
-            'state': item.state,
-            'is_default': item.is_default,
-        } for item in locations]
+        document_type = request.GET.get('document_type')
+        clean_document_type = services._number_series_doc_type(document_type) if document_type else None
+        data = []
+        for item in locations:
+            series_qs = item.transaction_series.all()
+            if clean_document_type:
+                series_qs = series_qs.filter(document_type=clean_document_type)
+            series_ids = list(series_qs.values_list('pk', flat=True))
+            default_series_id = item.default_transaction_series_id
+            if clean_document_type and default_series_id:
+                default_series = item.transaction_series.filter(pk=default_series_id, document_type=clean_document_type).first()
+                if not default_series:
+                    default_series_id = None
+            data.append({
+                'id': item.pk,
+                'name': item.name,
+                'prefix': item.prefix,
+                'gstin': item.gstin,
+                'state': item.state,
+                'is_default': item.is_default,
+                'transaction_series_ids': series_ids,
+                'default_transaction_series_id': default_series_id,
+            })
     elif name == 'price-lists':
         data = [{'id': o.pk, 'name': o.name, 'percentage': o.percentage}
                 for o in org_filter(PriceList.objects.filter(active=True)).order_by('name')]
@@ -12815,12 +12853,32 @@ def lookup(request, name):
                 data.append({'id': f"u_{u.pk}", 'name': uname, 'email': u.email, 'phone': getattr(u.profile, 'phone', '') if hasattr(u, 'profile') else ''})
     elif name == 'transaction-series':
         services.ensure_default_transaction_series(user_org)
-        from .models import TransactionSeries
+        from .models import TransactionSeries, DocumentNumberSeries
         series_qs = TransactionSeries.objects.filter(organization=user_org, is_active=True).order_by('-is_default', 'name') if user_org else TransactionSeries.objects.filter(is_active=True).order_by('-is_default', 'name')
-        data = [
-            {'id': s.pk, 'name': s.name, 'branch': s.branch, 'location': s.location, 'is_default': s.is_default}
-            for s in series_qs
-        ]
+        document_type = request.GET.get('document_type')
+        if document_type:
+            clean_document_type = services._number_series_doc_type(document_type)
+            matching_series = DocumentNumberSeries.objects.filter(
+                organization=user_org,
+                document_type=clean_document_type,
+                active=True,
+            ).select_related('series_group').order_by('-is_default', 'name')
+            data = [
+                {
+                    'id': s.pk,
+                    'name': s.name,
+                    'branch': s.branch,
+                    'location': s.location,
+                    'is_default': s.is_default,
+                    'series_group_id': s.series_group_id,
+                }
+                for s in matching_series
+            ]
+        else:
+            data = [
+                {'id': s.pk, 'name': s.name, 'branch': s.branch, 'location': s.location, 'is_default': s.is_default}
+                for s in series_qs
+            ]
     elif name == 'employees':
         from django.contrib.auth import get_user_model
         User = get_user_model()
@@ -13129,8 +13187,6 @@ def _document_sequence_view(request, document_type, default_prefix, organization
         counter = services._series_counter_for_date(series, org, module_or_pfx=document_type)
         counter = type(counter).objects.select_for_update().get(pk=counter.pk)
         next_number = requested_next if requested_next is not None else counter.next_number
-        if next_number < counter.next_number:
-            raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
 
         series.prefix = prefix
         series.next_number = next_number
@@ -17237,8 +17293,6 @@ def settings_number_series_view(request):
         Organization.objects.select_for_update().get(pk=org.pk)
         series_item = DocumentNumberSeries.objects.select_for_update().get(pk=series_item.pk, organization=org)
         counter = services._series_counter_for_date(series_item, org, module_or_pfx=mod_key)
-        if next_seq < counter.next_number:
-            raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
         series_item.prefix = prefix
         series_item.next_number = next_seq
         if pad_val is not None:
@@ -17363,8 +17417,6 @@ def settings_transaction_series_preview_view(request, series_id=None):
         raise ApiError(400, 'Padding must be between 1 and 12.')
 
     seq = int(raw_next)
-    if counter and seq < counter.next_number:
-        raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
     preview_series.padding = padding
     formatted = services._format_series_number(
         preview_series,
@@ -17430,8 +17482,7 @@ def settings_transaction_series_view(request, series_id=None):
     """Centralized Transaction Number Series Management."""
     check_permission(request, allowed_roles=[UserProfile.ADMIN])
     org = get_user_org(request.user) or Organization.get()
-    services.ensure_default_transaction_series(org)
-    from .models import DocumentNumberPreference, TransactionSeries, DocumentNumberSeries
+    from .models import DocumentNumberPreference, TransactionSeries, DocumentNumberSeries, DocumentNumberSeriesCounter
     supported_type_keys = {item['key'] for item in services.SUPPORTED_TRANSACTION_TYPES}
 
     if request.method == 'GET':
@@ -17507,29 +17558,80 @@ def settings_transaction_series_view(request, series_id=None):
                 doc_key = t['key']
                 s_item = series_item_map.get(doc_key) or legacy_item_map.get(doc_key)
                 if not s_item:
-                    s_item = DocumentNumberSeries.objects.create(
-                        organization=org,
-                        series_group=current_series,
-                        name=current_series.name,
-                        document_type=doc_key,
-                        prefix=t['default_prefix'],
-                        starting_number=1,
-                        next_number=t['default_next'],
-                        padding=t['padding'],
-                        active=current_series.is_active,
-                        is_default=current_series.is_default,
-                        branch=current_series.branch,
-                        location=current_series.location,
-                        business_location=current_series.business_location,
-                    )
+                    continue
                 series_item_map[doc_key] = s_item
 
-            previews = services.preview_document_numbers_for_series(
-                series_item_map, org, preference_map=preference_map
-            )
+            counter_rows = list(DocumentNumberSeriesCounter.objects.filter(
+                series_id__in=[item.pk for item in series_item_map.values()]
+            ))
+            counters_by_series = {}
+            for counter_row in counter_rows:
+                counters_by_series.setdefault(counter_row.series_id, []).append(counter_row)
+            counter_rows = list(DocumentNumberSeriesCounter.objects.filter(
+                series_id__in=[item.pk for item in series_item_map.values()]
+            ))
+            counters_by_series = {}
+            for counter_row in counter_rows:
+                counters_by_series.setdefault(counter_row.series_id, []).append(counter_row)
+            previews = {}
+            for doc_key, s_item in series_item_map.items():
+                preference = preference_map.get(doc_key)
+                if preference and not preference.auto_generate:
+                    previews[doc_key] = {
+                        'formatted': '',
+                        'next_sequence': s_item.next_number,
+                        'financial_year': services.get_financial_year(org=org),
+                        'high_water_mark': s_item.next_number,
+                    }
+                    continue
+                sequence = max([s_item.next_number] + [row.next_number for row in counters_by_series.get(s_item.pk, [])])
+                raw_preview = s_item.format_pattern or s_item.prefix or ''
+                financial_year = services.get_financial_year(org=org)
+                formatted = str(raw_preview)
+                formatted = re.sub(r'\$\s*\{\s*FY\s*\}', financial_year, formatted, flags=re.IGNORECASE)
+                formatted = re.sub(r'%\s*FY\s*%', financial_year, formatted, flags=re.IGNORECASE)
+                formatted = re.sub(r'\{FY\}', financial_year, formatted, flags=re.IGNORECASE)
+                if '{SEQUENCE}' not in formatted and '%SEQUENCE%' not in formatted:
+                    formatted = formatted.rstrip('/') + '/' + str(sequence).zfill(s_item.padding)
+                else:
+                    formatted = re.sub(r'\{SEQUENCE\}|%\s*SEQUENCE\s*%', str(sequence).zfill(s_item.padding), formatted, flags=re.IGNORECASE)
+                previews[doc_key] = {
+                    'formatted': formatted,
+                    'next_sequence': sequence,
+                    'financial_year': financial_year,
+                    'high_water_mark': sequence,
+                }
             for t in services.SUPPORTED_TRANSACTION_TYPES:
                 doc_key = t['key']
-                s_item = series_item_map[doc_key]
+                s_item = series_item_map.get(doc_key)
+                if not s_item:
+                    items.append({
+                        'document_type': doc_key,
+                        'module': t['pfx'],
+                        'label': t['label'],
+                        'prefix': services.default_document_number_prefix(org, t['pfx']),
+                        'b2b_prefix': 'D',
+                        'b2c_prefix': 'C',
+                        'format_pattern': '',
+                        'next_number': t['default_next'],
+                        'padding': t['padding'],
+                        'formatted': '',
+                        'sample_preview': '',
+                        'financial_year': services.get_financial_year(org=org),
+                        'org_code': org.get_code(),
+                        'branch': current_series.branch,
+                        'location': current_series.location,
+                        'separator': '/',
+                        'current_year': timezone.localdate().year,
+                        'default_prefix': services.default_document_number_prefix(org, t['pfx']),
+                        'default_b2b_prefix': 'D',
+                        'default_b2c_prefix': 'C',
+                        'default_format_pattern': '',
+                        'default_padding': t['padding'],
+                        'default_next': t['default_next'],
+                        'default_separator': '/',
+                    })
+                    continue
                 prev = previews.get(doc_key, {})
                 current_next = max(
                     int(t['default_next']),
@@ -17831,7 +17933,7 @@ def settings_transaction_series_view(request, series_id=None):
                     if not raw_next.isdigit() or int(raw_next) < 1:
                         raise ApiError(400, 'Next number must be a positive whole number.')
                     requested_next = int(raw_next)
-                    counter_customer_type = str(item_data.get('customer_type') or 'b2b').strip().lower()
+                    counter_customer_type = str(item_data.get('customer_type') or '').strip().lower()
                     if counter_customer_type not in ('', 'b2b', 'b2c'):
                         raise ApiError(400, 'Preview customer type must be B2B, B2C, or blank.')
                     counter = services._series_counter_for_date(
@@ -17840,10 +17942,9 @@ def settings_transaction_series_view(request, series_id=None):
                         business_location_id=grp.business_location_id,
                     )
                     counter = type(counter).objects.select_for_update().get(pk=counter.pk)
-                    if requested_next < counter.next_number:
-                        raise ApiError(409, f'Next number cannot be lower than the sequence already reached ({counter.next_number}).')
                     counter.next_number = requested_next
                     counter.save(update_fields=['next_number', 'updated_at'])
+                    type(counter).objects.filter(series=s_item).update(next_number=requested_next)
                     s_item.next_number = requested_next
                     if 'padding' not in item_data and len(raw_next) > 1:
                         s_item.padding = len(raw_next)

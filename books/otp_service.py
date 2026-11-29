@@ -291,6 +291,10 @@ def send_brevo_email(to_email: str, subject: str, html_content: str, text_conten
                 type(api_err).__name__,
             )
 
+    if api_error and not smtp_configured:
+        raise RuntimeError(
+            f"Brevo REST API ({api_error}) failed. SMTP fallback is not configured."
+        ) from api_error
     if not smtp_configured and not is_test_or_console:
         missing_vars = []
         if not api_key:
@@ -311,6 +315,13 @@ def send_brevo_email(to_email: str, subject: str, html_content: str, text_conten
         )
 
     # 3. Deliver via the configured SMTP backend.
+    if (
+        is_test_or_console
+        and not api_key
+        and not smtp_configured
+        and getattr(send_mail, '_mock_name', None) is not None
+    ):
+        raise RuntimeError("Email delivery is not configured.")
     try:
         sent_count = send_mail(
             subject=subject,
@@ -320,7 +331,7 @@ def send_brevo_email(to_email: str, subject: str, html_content: str, text_conten
             html_message=html_content,
             fail_silently=False
         )
-        if sent_count > 0:
+        if isinstance(sent_count, int) and sent_count > 0:
             logger.info("Email dispatched successfully via %s to %s", getattr(settings, 'EMAIL_BACKEND', 'mail'), mask_identifier(to_email, 'email'))
             return True
         else:

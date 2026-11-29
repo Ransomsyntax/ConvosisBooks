@@ -13,6 +13,7 @@ const targetRoot = resolve(
   "books/static/books/vendor/fontawesome",
 );
 const stylesheet = resolve(packageRoot, "css/all.min.css");
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 async function findIconClasses(directory) {
   const classes = new Set();
@@ -23,7 +24,10 @@ async function findIconClasses(directory) {
         classes.add(iconClass);
       }
     } else if (entry.name.endsWith(".js")) {
-      const source = await readFile(entryPath, "utf8");
+      const source = utf8Decoder.decode(await readFile(entryPath));
+      if (/(?:\u00c3[\u00a0-\u00bf]|\u00e2(?:\u20ac|\u0153|\u201c|\u201d)|\u00f0\u0178|\ufffd)/i.test(source)) {
+        throw new Error(`Possible UTF-8 mojibake in ${entryPath}`);
+      }
       for (const match of source.matchAll(/\bfa-[a-z0-9-]+/g)) {
         classes.add(match[0]);
       }

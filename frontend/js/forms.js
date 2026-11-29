@@ -2471,10 +2471,10 @@ async function partyForm(kind, id, onDone, onCancel) {
 
         <div style="display:flex;align-items:center;gap:8px;">
           <button type="button" class="btn" id="btn_party_preload_demo" style="font-size:12px;display:inline-flex;align-items:center;gap:5px;height:32px;" title="Preload sample ${entityLabel} details">
-            <i class="fa-solid fa-bolt" style="color:var(--accent);"></i> <span>⚡ Quick Fill</span>
+            <i class="fa-solid fa-bolt" style="color:var(--accent);" aria-hidden="true"></i> <span>Quick Fill</span>
           </button>
           <button type="button" class="btn" id="btn_party_import_file_trigger" style="font-size:12px;display:inline-flex;align-items:center;gap:5px;height:32px;" title="Import data from Excel/CSV/JSON into this form">
-            <i class="fa-solid fa-file-import" style="color:#10b981;"></i> <span>📁 Load File Data</span>
+            <i class="fa-solid fa-file-import" style="color:#10b981;" aria-hidden="true"></i> <span>Load File Data</span>
           </button>
           <input type="file" id="party_file_quick_import" accept=".xlsx,.xls,.xlsm,.csv,.tsv,.txt,.json,text/csv,text/tab-separated-values,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style="display:none;">
         </div>
@@ -2482,7 +2482,7 @@ async function partyForm(kind, id, onDone, onCancel) {
 
       ${isCust ? `
         <div class="zb-form-row">
-          <label class="zb-form-label">Customer Type <span class="zb-info-tip" title="Choose whether customer is a registered business or an individual consumer">ⓘ</span></label>
+          <label class="zb-form-label">Customer Type <span class="zb-info-tip" title="Choose whether customer is a registered business or an individual consumer"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
           <div class="zb-form-ctrl">
             <div style="display:flex;align-items:center;gap:20px;height:35px;">
               <label id="pill_type_business" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:500;color:var(--tx);">
@@ -2500,7 +2500,7 @@ async function partyForm(kind, id, onDone, onCancel) {
       ` : ''}
 
       <div class="zb-form-row">
-        <label class="zb-form-label">Primary Contact <span class="zb-info-tip" title="Designated contact person for communications">ⓘ</span></label>
+        <label class="zb-form-label">Primary Contact <span class="zb-info-tip" title="Designated contact person for communications"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div style="display:flex;gap:8px;">
             <select class="in" id="primary_salutation" name="primary_salutation" style="width:140px;flex-shrink:0;">
@@ -2526,7 +2526,7 @@ async function partyForm(kind, id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label class="zb-form-label" for="party_code">${entityLabel} Code <span class="zb-info-tip" title="Unique organization-wise identifier (e.g. ABC/${isCust ? 'CUST' : 'VEND'}/26-27/000001)">ⓘ</span></label>
+        <label class="zb-form-label" for="party_code">${entityLabel} Code <span class="zb-info-tip" title="Unique organization-wise identifier (e.g. ABC/${isCust ? 'CUST' : 'VEND'}/26-27/000001)"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <input class="in" id="party_code" name="code" placeholder="Auto-generated (e.g. ABC/${isCust ? 'CUST' : 'VEND'}/26-27/000001)" value="${esc(r.code || '')}" style="max-width:320px;text-transform:uppercase;">
           <div class="hp" style="font-size:11px;color:var(--tx-muted);margin-top:2px;">Unique sequential code. Leave blank to auto-generate sequentially.</div>
@@ -2534,7 +2534,7 @@ async function partyForm(kind, id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label class="zb-form-label" for="name">${entityLabel} Display Name<span class="rq">*</span> <span class="zb-info-tip" title="Display name appears on invoices and transactions">ⓘ</span></label>
+        <label class="zb-form-label" for="name">${entityLabel} Display Name<span class="rq">*</span> <span class="zb-info-tip" title="Display name appears on invoices and transactions"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div style="position:relative;display:flex;align-items:center;width:100%;">
             <input class="in" id="name" name="name" required placeholder="Select or type to add" value="${esc(r.name || '')}" style="font-weight:600;padding-right:36px;width:100%;">
@@ -2546,10 +2546,10 @@ async function partyForm(kind, id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label class="zb-form-label" for="email">Email Address <span class="zb-info-tip" title="Primary billing & communication email">ⓘ</span></label>
+        <label class="zb-form-label" for="email">Email Address <span class="zb-info-tip" title="Primary billing & communication email"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div class="zb-input-icon-wrap">
-            <span class="zb-input-icon">✉</span>
+            <i class="zb-input-icon fa-solid fa-envelope" aria-hidden="true"></i>
             <input class="in with-icon" id="email" name="email" type="email" placeholder="billing@company.com" value="${esc(r.email || '')}">
           </div>
           <div class="er" data-err="email"></div>
@@ -2557,15 +2557,15 @@ async function partyForm(kind, id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label class="zb-form-label">Phone <span class="zb-info-tip" title="Official work and mobile telephone numbers">ⓘ</span></label>
+        <label class="zb-form-label">Phone <span class="zb-info-tip" title="Official work and mobile telephone numbers"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div style="display:flex;gap:14px;align-items:center;">
             <div style="display:flex;flex:1;">
-              <span class="zb-input-prefix">+91 <small style="font-size:9px;margin-left:2px;opacity:0.75;">▼</small></span>
+              <span class="zb-input-prefix">+91 <i class="fa-solid fa-chevron-down" style="font-size:9px;margin-left:2px;opacity:0.75;" aria-hidden="true"></i></span>
               <input class="in" id="phone" name="phone" type="tel" placeholder="Work Phone" value="${esc(r.phone || '')}">
             </div>
             <div style="display:flex;flex:1;">
-              <span class="zb-input-prefix">+91 <small style="font-size:9px;margin-left:2px;opacity:0.75;">▼</small></span>
+              <span class="zb-input-prefix">+91 <i class="fa-solid fa-chevron-down" style="font-size:9px;margin-left:2px;opacity:0.75;" aria-hidden="true"></i></span>
               <input class="in" id="mobile" name="mobile" type="tel" placeholder="Mobile" value="${esc(r.mobile || '')}">
             </div>
           </div>
@@ -2576,7 +2576,7 @@ async function partyForm(kind, id, onDone, onCancel) {
 
       ${isCust ? `
         <div class="zb-form-row">
-          <label class="zb-form-label" for="customer_language">Customer Language <span class="zb-info-tip" title="Language used for PDF invoices and emails">ⓘ</span></label>
+          <label class="zb-form-label" for="customer_language">Customer Language <span class="zb-info-tip" title="Language used for PDF invoices and emails"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
           <div class="zb-form-ctrl">
             <select class="in" id="customer_language" name="customer_language">
               ${LANGUAGE_OPTIONS.map(([val, lbl]) => `<option value="${val}" ${r.customer_language === val ? 'selected' : ''}>${lbl}</option>`).join('')}
@@ -3792,7 +3792,7 @@ async function itemForm(id, onDone, onCancel) {
     <div class="convosis-item-modal convo-item-modal zb-form-wrap">
 
       <div class="zb-form-row">
-        <label class="zb-form-label">Type <span class="zb-info-tip" title="Goods have physical inventory, services do not.">ⓘ</span></label>
+        <label class="zb-form-label">Type <span class="zb-info-tip" title="Goods have physical inventory, services do not."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div class="convosis-radio-group convo-radio-group" style="height:35px;">
             <label class="radio-label">
@@ -3817,7 +3817,7 @@ async function itemForm(id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label for="item_unit_select" class="zb-form-label">Unit <span class="zb-info-tip" title="Measuring unit for GST & billing">ⓘ</span></label>
+        <label for="item_unit_select" class="zb-form-label">Unit <span class="zb-info-tip" title="Measuring unit for GST & billing"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div style="display:flex;gap:8px;">
             <select class="in" id="item_unit_select" style="max-width:240px;">
@@ -3833,7 +3833,7 @@ async function itemForm(id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label for="item_sku" class="zb-form-label">SKU <span class="zb-info-tip" title="Stock Keeping Unit (Optional - auto-generated if left blank)">ⓘ</span></label>
+        <label for="item_sku" class="zb-form-label">SKU <span class="zb-info-tip" title="Stock Keeping Unit (Optional - auto-generated if left blank)"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <input class="in" type="text" id="item_sku" name="sku" value="${esc(r.sku || '')}" placeholder="Optional (e.g. PROD-001 or auto)" maxlength="60" style="text-transform:uppercase;max-width:260px;">
           <div class="er" data-err="sku" role="alert"></div>
@@ -3841,7 +3841,7 @@ async function itemForm(id, onDone, onCancel) {
       </div>
 
       <div class="zb-form-row">
-        <label for="item_hsn" class="zb-form-label">HSN / SAC Code <span class="zb-info-tip" title="6-digit GST classification code">ⓘ</span></label>
+        <label for="item_hsn" class="zb-form-label">HSN / SAC Code <span class="zb-info-tip" title="6-digit GST classification code"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
           <div class="hsn-search-wrap" id="hsnSearchWrap" style="position:relative;max-width:320px;">
             <input class="in" type="text" id="item_hsn" name="hsn_sac" autocomplete="off" value="${esc(r.hsn_sac || '')}" placeholder="6-digit HSN/SAC code (e.g. 847130)" maxlength="6">
@@ -3982,7 +3982,7 @@ async function itemForm(id, onDone, onCancel) {
             </div>
           </div>
           <div class="zb-form-row">
-            <label for="item_preferred_vendor_search" class="zb-form-label">Preferred Vendor <span class="zb-info-tip" title="Choose default vendor for purchase orders">ⓘ</span></label>
+            <label for="item_preferred_vendor_search" class="zb-form-label">Preferred Vendor <span class="zb-info-tip" title="Choose default vendor for purchase orders"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
             <div class="zb-form-ctrl">
               <div class="lookup-combobox-wrap" id="preferredVendorLookupWrap" style="position:relative;width:100%;max-width:380px;">
                 <input type="hidden" name="preferred_vendor_id" id="item_preferred_vendor" value="${curVendorId}">
@@ -4019,7 +4019,7 @@ async function itemForm(id, onDone, onCancel) {
         </div>
         <div id="inventoryBody" style="${r.track_inventory ? '' : 'display:none;'}">
           <div class="zb-form-row">
-            <label for="item_warehouse" class="zb-form-label">Warehouse Code <span class="zb-info-tip" title="Primary storage warehouse or sub-warehouse">ⓘ</span></label>
+            <label for="item_warehouse" class="zb-form-label">Warehouse Code <span class="zb-info-tip" title="Primary storage warehouse or sub-warehouse"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
             <div class="zb-form-ctrl">
               <select class="in" id="item_warehouse" name="warehouse_id" style="max-width:280px;">
                 <option value="">Select Warehouse…</option>

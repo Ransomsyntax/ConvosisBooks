@@ -1,9 +1,14 @@
+import mimetypes
 import os
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+mimetypes.add_type('font/woff2', '.woff2')
+mimetypes.add_type('font/woff', '.woff')
+mimetypes.add_type('font/ttf', '.ttf')
 
 # Auto-load .env file if present, safely stripping whitespace, quotes, and accidental bullets
 env_file = BASE_DIR / '.env'

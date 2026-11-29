@@ -3030,7 +3030,7 @@ function printDocument(doc, kind, mode = 'standard', isPdf = false) {
         <title>${esc(docTitle)}</title>
         <link rel="stylesheet" href="/static/books/css/glass.css">
         <link rel="stylesheet" href="/static/books/css/app.css">
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <link rel="stylesheet" href="/static/books/vendor/fontawesome/css/all.min.css">
         <style>
           @page { size: A4 portrait; margin: 12mm 10mm 15mm 10mm; }
           *, *::before, *::after { box-sizing: border-box; }
@@ -7471,10 +7471,10 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         const sym = data.currency_symbol || '₹';
         totalsElem.innerHTML = `
           <span style="display:inline-flex;align-items:center;gap:4px;color:#10b981;font-weight:600;">
-            <i class="fa-solid fa-arrow-down-left"></i> Inflow: ${sym}${Number(data.total_inflow || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}
+            <i class="fa-solid fa-arrow-down"></i> Inflow: ${sym}${Number(data.total_inflow || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}
           </span>
           <span style="display:inline-flex;align-items:center;gap:4px;color:#ef4444;font-weight:600;">
-            <i class="fa-solid fa-arrow-up-right"></i> Outflow: ${sym}${Number(data.total_outflow || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}
+            <i class="fa-solid fa-arrow-up"></i> Outflow: ${sym}${Number(data.total_outflow || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}
           </span>
           <span style="display:inline-flex;align-items:center;gap:4px;color:${(data.net_cashflow || 0) >= 0 ? '#059669' : '#dc2626'};font-weight:700;">
             Net: ${sym}${Number(data.net_cashflow || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}
@@ -11916,7 +11916,7 @@ function renderSuperAdminUI(root, data) {
         <div class="card" style="padding:16px;border-top:3px solid #8b5cf6;">
           <div style="font-size:12px;color:var(--muted);text-transform:uppercase;font-weight:600;">Data Isolation Status</div>
           <div style="font-size:18px;font-weight:700;margin-top:8px;color:#10b981;">
-            <i class="fa-solid fa-shield-check"></i> 100% Isolated
+            <i class="fa-solid fa-shield"></i> 100% Isolated
           </div>
           <div style="font-size:12px;color:var(--muted);margin-top:4px;">
             Strict Multi-Tenant Scoping Active

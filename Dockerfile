@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . ./
 COPY --from=frontend-build /app/frontend/dist/ ./books/static/books/react/
+COPY --from=frontend-build /app/books/static/books/vendor/fontawesome/ ./books/static/books/vendor/fontawesome/
 
 RUN python manage.py collectstatic --noinput
 

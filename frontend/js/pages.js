@@ -1142,6 +1142,7 @@ function listPage(root, cfg) {
   const st = { q: '', page: 1, size: 10, ordering: cfg.ordering || '', f: {} };
   let cache = {};
   const selectedIds = new Set();
+  let splitSelectedId = null;
 
   function updateSelectionUI() {
     const rowCheckboxes = root.querySelectorAll('.cb-row');
@@ -1201,6 +1202,46 @@ function listPage(root, cfg) {
     }
   }
   const params = () => ({ ...(cfg.params || {}), ...st.f, q: st.q, ordering: st.ordering });
+  function renderSplitDetail(id) {
+    const detailBox = $('#detail-col-box', root);
+    if (!detailBox) return;
+    if (!id) {
+      splitSelectedId = null;
+      detailBox.innerHTML = `<div class="empty" style="margin:auto;">Select a ${esc(cfg.splitDetail.label.toLowerCase())} to view details.</div>`;
+      return;
+    }
+    splitSelectedId = String(id);
+    root.querySelectorAll('[data-split-detail]').forEach(row => {
+      row.classList.toggle('active', String(row.dataset.splitDetail) === splitSelectedId);
+    });
+    const splitView = root.querySelector('.split-view-container');
+    if (splitView) splitView.classList.toggle('has-selection', true);
+    if (cfg.api === 'customers') return customerMasterDetail(detailBox, id, true);
+    if (cfg.api === 'items') return itemMasterDetail(detailBox, id, true);
+    if (cfg.api === 'stock-adjustments') return stockAdjustmentMasterDetail(detailBox, id, true);
+  }
+  function renderSplitView(p) {
+    const spec = cfg.splitDetail;
+    const rows = p.results || [];
+    if (!rows.some(row => String(row.id) === String(splitSelectedId))) {
+      splitSelectedId = rows.length ? String(rows[0].id) : null;
+    }
+    $('#lt', root).innerHTML = `<div class="split-view-container has-selection">
+      <div class="master-col">
+        <div class="master-col-hd"><h2>${esc(cfg.title)}</h2><span class="sub">${p.count || 0} records</span></div>
+        <div class="master-list-scroll" id="master-list-box">
+          ${rows.length ? rows.map(row => `<button type="button" class="doc-row-card ${String(row.id) === String(splitSelectedId) ? 'active' : ''}" data-split-detail="${row.id}" style="width:100%;border:0;border-bottom:1px solid var(--bd-glass-subtle);text-align:left;background:transparent;color:inherit;">
+            <div class="doc-row-info">
+              <div class="doc-row-top"><span class="doc-row-party">${esc(spec.name(row))}</span><span class="doc-row-amt">${esc(spec.amount(row))}</span></div>
+              <div class="doc-row-sub">${esc(spec.sub(row))}</div>
+            </div>
+          </button>`).join('') : `<div class="empty" style="margin:24px 10px;">${esc(st.q || Object.values(st.f).some(Boolean) ? 'No matching records.' : cfg.empty || 'No records yet.')}</div>`}
+        </div>
+      </div>
+      <div class="detail-col" id="detail-col-box"></div>
+    </div>`;
+    if (splitSelectedId) renderSplitDetail(splitSelectedId);
+  }
   const closeInventoryPopovers = () => {
     document.querySelectorAll('.inventory-summary-popover').forEach(popover => popover.remove());
   };
@@ -1289,6 +1330,15 @@ function listPage(root, cfg) {
         updateSelectionUI();
         return;
       }
+      if (cfg.splitDetail) {
+        cache = Object.fromEntries(p.results.map(r => [String(r.id), r]));
+        renderSplitView(p);
+        st.total = p.count;
+        $('#cnt', root).textContent = p.count + (p.count === 1 ? ' record' : ' records');
+        $('#pgr', root).innerHTML = `<span class="sub">Page ${p.page} of ${p.pages}</span><span class="act"><select class="btn" data-size aria-label="Rows per page">${opts([10, 25, 50, 100].map(n => [n, n + ' / page']), st.size)}</select><button class="btn" data-x="pv" type="button" ${p.page <= 1 ? 'disabled' : ''}>Previous</button><button class="btn" data-x="nx" type="button" ${p.page >= p.pages ? 'disabled' : ''}>Next</button></span>`;
+        updateSelectionUI();
+        return;
+      }
       const renderRowActions = (acts, rowId) => {
         if (!acts || !acts.length) return '';
         if (acts.length <= 3) {
@@ -1340,6 +1390,12 @@ function listPage(root, cfg) {
   const sortBy = th => { const k = th.dataset.s; st.ordering = st.ordering === k ? '-' + k : k; st.page = 1; load(); };
   root.addEventListener('keydown', e => { const th = e.target.closest && e.target.closest('th[data-s]'); if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sortBy(th); } });
   root.addEventListener('click', async e => {
+    const splitRow = e.target.closest('[data-split-detail]');
+    if (splitRow && cfg.splitDetail) {
+      e.preventDefault();
+      renderSplitDetail(splitRow.dataset.splitDetail);
+      return;
+    }
     const bulkDel = e.target.closest('#btn-bulk-delete');
     if (bulkDel) {
       if (cfg.noDelete || cfg.api === 'stock-transfers') return;
@@ -1567,6 +1623,7 @@ const docStatusFilters = (posted) => [{ name: 'status', label: 'Status', opts: [
 const LISTS = {
   customers: {
     api: 'customers', title: 'Customers', bc: 'Sales', newLabel: 'New customer', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('sales/customers/new', () => partyForm('customers')) : partyForm('customers'), empty: 'No customers yet.',
+    splitDetail: { label: 'Customer', name: r => r.name, amount: r => inr(r.outstanding), sub: r => r.email || r.phone || r.company || '—' },
     filters: [{ name: 'active', label: 'Status', opts: [['', 'All'], ['1', 'Active'], ['0', 'Inactive']] }],
     cols: [{ h: 'Name', s: 'name', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.name)}</button>` }, { h: 'Contact', f: r => esc(r.email || r.phone || '—') }, { h: 'State', s: 'state', f: r => esc(r.state || '—') }, { h: 'Billed', ...money(r => inr(r.billed)) }, { h: 'Receivable', ...money(r => inr(r.outstanding)) }, { h: 'Overdue', ...money(r => r.overdue > 0 ? `<span class="dn">${inr(r.overdue)}</span>` : inr(0)) }, { h: 'Status', s: 'active', f: r => r.active ? badge('Active', 'up') : badge('Inactive') }],
     actions: r => [['edit', 'Edit'], [r.active ? 'deactivate' : 'activate', r.active ? 'Deactivate' : 'Activate'], ['delete', 'Delete', 'dn']],
@@ -1593,6 +1650,7 @@ const LISTS = {
   },
   items: {
     api: 'items', title: 'Items & Services', bc: 'Items', newLabel: 'New item', onNew: () => typeof navigateOrRun === 'function' ? navigateOrRun('items/items/new', () => itemForm()) : itemForm(), empty: 'No items yet.',
+    splitDetail: { label: 'Item', name: r => r.name, amount: r => inr(r.selling_price), sub: r => r.sku || r.hsn_sac || r.unit || '—' },
     filters: [{ name: 'type', label: 'Type', opts: [['', 'All types'], ['goods', 'Goods'], ['service', 'Services']] }, { name: 'active', label: 'Status', opts: [['', 'All'], ['1', 'Active'], ['0', 'Inactive']] }],
     cols: [
       {
@@ -1726,6 +1784,7 @@ const LISTS = {
   },
   adjustments: {
     api: 'stock-adjustments', title: 'Stock Adjustments', bc: 'Inventory', newLabel: 'New adjustment', onNew: () => adjustForm(), ordering: '-date', empty: 'No stock adjustments yet.',
+    splitDetail: { label: 'Adjustment', name: r => r.item, amount: r => qty(r.change), sub: r => `${fd(r.date)}${r.adjusted_time ? ' · ' + r.adjusted_time : ''} · ${r.warehouse_code || r.warehouse_name || '—'}` },
     filters: [
       { name: 'warehouse', label: 'Warehouse', loadOpts: async () => [['', 'All Warehouses'], ...(await api('lookup/warehouses/').catch(() => [])).map(w => [w.code, `${w.code} - ${w.name}${w.is_sub_warehouse ? ' (Sub)' : ''}`])] }
     ],
@@ -5710,7 +5769,7 @@ async function partyDetail(kind, id) {
 window._partyDetailImpl = partyDetail;
 window.partyDetail = partyDetail;
 
-async function customerMasterDetail(root, id) {
+async function customerMasterDetail(root, id, splitMode = false) {
   const token = `${id}:${Date.now()}`;
   root.dataset.customerDetailToken = token;
   const isCurrent = () => root.dataset.customerDetailToken === token;
@@ -6003,6 +6062,15 @@ async function customerMasterDetail(root, id) {
     const tab = event.target.closest('[data-customer-tab]');
     if (tab) return setTab(tab.dataset.customerTab);
     if (event.target.closest('[data-customer-back]')) {
+      if (splitMode) {
+        const splitView = root.closest('.split-view-container');
+        if (splitView) {
+          splitView.classList.remove('has-selection');
+          root.innerHTML = '<div class="empty" style="margin:auto;">Select a customer to view details.</div>';
+          splitView.querySelectorAll('[data-split-detail]').forEach(row => row.classList.remove('active'));
+        }
+        return;
+      }
       location.hash = '#/sales/customers';
       return;
     }
@@ -6101,6 +6169,166 @@ async function customerMasterDetail(root, id) {
 
   setTab(activeTab);
   PAGE.reload = () => customerMasterDetail(root, id);
+}
+
+async function itemMasterDetail(root, id, splitMode = false) {
+  const token = `item:${id}:${Date.now()}`;
+  root.dataset.itemDetailToken = token;
+  root.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+  let item;
+  try {
+    item = await api(`items/${id}/`);
+  } catch (error) {
+    if (root.dataset.itemDetailToken === token) root.innerHTML = errBox(error.message, true);
+    return;
+  }
+  if (root.dataset.itemDetailToken !== token) return;
+  let activeTab = 'overview';
+  root.innerHTML = `<section class="customer-detail-page">
+    <div class="customer-detail-sticky">
+      <div class="customer-detail-toolbar">
+        <div>
+          ${splitMode ? '<button type="button" class="btn" data-item-back>&larr; Items</button>' : ''}
+          <h1>${esc(item.name)}</h1>
+          <div class="sub">${esc(item.sku || item.hsn_sac || item.unit || 'Item details')}</div>
+        </div>
+        <div class="act">
+          <button type="button" class="btn" data-item-edit>Edit</button>
+          ${item.track_inventory ? '<button type="button" class="btn p" data-item-adjust>Adjust stock</button>' : ''}
+        </div>
+      </div>
+      <nav class="customer-detail-tabs" aria-label="Item details">
+        <button type="button" class="on" data-item-tab="overview">Overview</button>
+        <button type="button" data-item-tab="transactions">Transactions</button>
+        <button type="button" data-item-tab="history">History</button>
+      </nav>
+    </div>
+    <div class="customer-detail-content" id="item-detail-content"></div>
+  </section>`;
+  const content = $('#item-detail-content', root);
+  const renderOverview = () => {
+    content.innerHTML = `<div class="customer-detail-metrics">${kvBox([
+      ['Selling price', inr(item.selling_price)],
+      ['Purchase price', inr(item.purchase_price)],
+      ['Stock on hand', item.stock == null ? '—' : `${qty(item.stock)} ${esc(item.unit || '')}`],
+    ])}</div>
+    <div class="card customer-detail-card"><div class="cb">
+      <h2>Item Information</h2>
+      ${kvBox([
+        ['Item type', esc(item.item_type === 'service' ? 'Service' : 'Goods')],
+        ['SKU', esc(item.sku || '—')],
+        ['Category', esc(item.category || '—')],
+        ['Unit', esc(item.unit || '—')],
+        ['HSN / SAC', esc(item.hsn_sac || '—')],
+        ['GST / Tax', `${num(item.gst_rate)}%`],
+        ['Reorder level', item.reorder_level == null ? '—' : qty(item.reorder_level)],
+        ['Description', esc(item.description || '—')],
+        ['Status', item.active ? badge('Active', 'up') : badge('Inactive')],
+      ])}
+    </div></div>
+    ${item.image_data ? `<div class="card customer-detail-card"><div class="cb"><h2>Item Image</h2><img src="${esc(item.image_data)}" alt="${esc(item.name)}" style="max-width:220px;max-height:220px;border-radius:8px;border:1px solid var(--bd-glass);"></div></div>` : ''}`;
+  };
+  const loadTransactions = async () => {
+    content.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+    try {
+      const response = await api(`stock-movements/?item_id=${id}&page_size=25`);
+      if (!root.isConnected || activeTab !== 'transactions') return;
+      const rows = response.results || [];
+      content.innerHTML = `<div class="card customer-detail-card"><div class="cb"><h2>Transactions</h2>
+        ${rows.length ? `<div class="tw"><table><thead><tr><th>Document</th><th>Date</th><th>Type</th><th class="r">Quantity</th></tr></thead><tbody>${rows.map(row => `<tr><td>${esc(row.number || row.name || '—')}</td><td>${fd(row.date)}</td><td>${esc(row.type || '—')}</td><td class="r">${qty(row.quantity)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No transactions found for this item.</div>'}
+      </div></div>`;
+    } catch (error) {
+      if (activeTab === 'transactions') content.innerHTML = `<div class="card"><div class="cb">${errBox(error.message, true)}</div></div>`;
+    }
+  };
+  const setTab = tab => {
+    activeTab = tab;
+    root.querySelectorAll('[data-item-tab]').forEach(button => button.classList.toggle('on', button.dataset.itemTab === tab));
+    if (tab === 'overview') renderOverview();
+    else if (tab === 'transactions') loadTransactions();
+    else content.innerHTML = `<div class="card customer-detail-card"><div class="cb"><h2>History</h2><div class="sub">Stock movements and item changes are available from the Inventory and Reports modules.</div></div></div>`;
+  };
+  root.addEventListener('click', event => {
+    const tab = event.target.closest('[data-item-tab]');
+    if (tab) setTab(tab.dataset.itemTab);
+    if (event.target.closest('[data-item-back]')) {
+      const splitView = root.closest('.split-view-container');
+      if (splitView) {
+        splitView.classList.remove('has-selection');
+        root.innerHTML = '<div class="empty" style="margin:auto;">Select an item to view details.</div>';
+        splitView.querySelectorAll('[data-split-detail]').forEach(row => row.classList.remove('active'));
+      }
+    }
+    if (event.target.closest('[data-item-edit]')) itemForm(id);
+    if (event.target.closest('[data-item-adjust]')) adjustForm(id);
+  });
+  setTab('overview');
+  PAGE.reload = () => itemMasterDetail(root, id, splitMode);
+}
+
+async function stockAdjustmentMasterDetail(root, id, splitMode = false) {
+  const token = `adjustment:${id}:${Date.now()}`;
+  root.dataset.adjustmentDetailToken = token;
+  root.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+  let movement;
+  try {
+    movement = await api(`stock-adjustments/${id}/`);
+  } catch (error) {
+    if (root.dataset.adjustmentDetailToken === token) root.innerHTML = errBox(error.message, true);
+    return;
+  }
+  if (root.dataset.adjustmentDetailToken !== token) return;
+  const previousBalance = num(movement.balance_after) - num(movement.change);
+  root.innerHTML = `<section class="customer-detail-page">
+    <div class="customer-detail-sticky">
+      <div class="customer-detail-toolbar">
+        <div>
+          ${splitMode ? '<button type="button" class="btn" data-adjustment-back>&larr; Adjustments</button>' : ''}
+          <h1>Adjustment Details</h1>
+          <div class="sub">${esc(movement.reference || movement.reason || `Adjustment ${id}`)}</div>
+        </div>
+        <div class="act">
+          <button type="button" class="btn" data-adjustment-print><i class="fa-solid fa-print"></i> Print</button>
+          <button type="button" class="btn p" data-adjustment-new>New adjustment</button>
+        </div>
+      </div>
+    </div>
+    <div class="customer-detail-content">
+      <div class="card customer-detail-card"><div class="cb">
+        <h2>Inventory Adjustment</h2>
+        ${kvBox([
+          ['Date', fd(movement.date)],
+          ['Time', esc(movement.adjusted_time || '—')],
+          ['Item', esc(movement.item || '—')],
+          ['SKU', esc(movement.sku || '—')],
+          ['Warehouse', esc(movement.warehouse_name || movement.warehouse_code || '—')],
+          ['Reference', esc(movement.reference || '—')],
+          ['Reason', esc(movement.reason || '—')],
+          ['Quantity before', qty(previousBalance)],
+          ['Quantity change', `${num(movement.change) > 0 ? '+' : ''}${qty(movement.change)}`],
+          ['Quantity after', qty(movement.balance_after)],
+          ['Notes', esc(movement.notes || '—')],
+        ])}
+      </div></div>
+      <div class="card customer-detail-card"><div class="cb">
+        <h2>Journal</h2>
+        <div class="sub">This detail reflects the recorded stock movement. No journal entry is created by the existing stock-adjustment workflow.</div>
+      </div></div>
+    </div>
+  </section>`;
+  root.addEventListener('click', event => {
+    if (event.target.closest('[data-adjustment-back]')) {
+      const splitView = root.closest('.split-view-container');
+      if (splitView) {
+        splitView.classList.remove('has-selection');
+        root.innerHTML = '<div class="empty" style="margin:auto;">Select an adjustment to view details.</div>';
+        splitView.querySelectorAll('[data-split-detail]').forEach(row => row.classList.remove('active'));
+      }
+    }
+    if (event.target.closest('[data-adjustment-print]')) window.print();
+    if (event.target.closest('[data-adjustment-new]')) adjustForm();
+  });
+  PAGE.reload = () => stockAdjustmentMasterDetail(root, id, splitMode);
 }
 
 async function stockAdjustmentDetail(id) {

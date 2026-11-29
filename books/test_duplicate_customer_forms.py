@@ -83,18 +83,30 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
             app_content = f.read()
         self.assertIn("function partyForm(kind, id, onDone, onCancel)", app_content)
 
+    def test_reference_split_detail_interactions(self):
+        with open(self.static_pages_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("splitDetail: { label: 'Customer'", content)
+        self.assertIn("splitDetail: { label: 'Item'", content)
+        self.assertIn("splitDetail: { label: 'Adjustment'", content)
+        self.assertIn("async function itemMasterDetail(root, id, splitMode = false)", content)
+        self.assertIn("async function stockAdjustmentMasterDetail(root, id, splitMode = false)", content)
+        self.assertIn("root.addEventListener('click', async e =>", content)
+
     def test_cache_busting_versions(self):
         """Template index.html and frontend index.html must have bumped versions."""
         with open(self.template_index, 'r', encoding='utf-8') as f:
             t_content = f.read()
         self.assertIn("core.js' %}?v=2.2.8", t_content)
         self.assertIn("forms.js' %}?v=2.3.19", t_content)
-        self.assertIn("pages.js' %}?v=2.4.6", t_content)
+        self.assertIn("app.css' %}?v=2.3.6", t_content)
+        self.assertIn("pages.js' %}?v=2.4.7", t_content)
         self.assertIn("app.js' %}?v=2.3.6", t_content)
 
         with open(self.frontend_index, 'r', encoding='utf-8') as f:
             fe_content = f.read()
         self.assertIn("core.js?v=2.2.8", fe_content)
         self.assertIn("forms.js?v=2.3.19", fe_content)
-        self.assertIn("pages.js?v=2.4.6", fe_content)
+        self.assertIn("app.css?v=2.3.6", fe_content)
+        self.assertIn("pages.js?v=2.4.7", fe_content)
         self.assertIn("app.js?v=2.3.6", fe_content)

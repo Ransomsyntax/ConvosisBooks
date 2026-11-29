@@ -92,21 +92,30 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
         self.assertIn("async function itemMasterDetail(root, id, splitMode = false)", content)
         self.assertIn("async function stockAdjustmentMasterDetail(root, id, splitMode = false)", content)
         self.assertIn("root.addEventListener('click', async e =>", content)
+        self.assertIn("data-customer-delete", content)
+        self.assertIn("customer-master-table", content)
+
+    def test_sales_purchase_three_card_layout(self):
+        with open(self.static_forms_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("<!-- Card 1: Transaction Details -->", content)
+        self.assertIn("<!-- Card 2: Branch Details -->", content)
+        self.assertIn("<!-- Card 3: Other Details -->", content)
 
     def test_cache_busting_versions(self):
         """Template index.html and frontend index.html must have bumped versions."""
         with open(self.template_index, 'r', encoding='utf-8') as f:
             t_content = f.read()
         self.assertIn("core.js' %}?v=2.2.8", t_content)
-        self.assertIn("forms.js' %}?v=2.3.19", t_content)
-        self.assertIn("app.css' %}?v=2.3.6", t_content)
-        self.assertIn("pages.js' %}?v=2.4.7", t_content)
+        self.assertIn("forms.js' %}?v=2.3.20", t_content)
+        self.assertIn("app.css' %}?v=2.3.7", t_content)
+        self.assertIn("pages.js' %}?v=2.4.8", t_content)
         self.assertIn("app.js' %}?v=2.3.6", t_content)
 
         with open(self.frontend_index, 'r', encoding='utf-8') as f:
             fe_content = f.read()
         self.assertIn("core.js?v=2.2.8", fe_content)
-        self.assertIn("forms.js?v=2.3.19", fe_content)
-        self.assertIn("app.css?v=2.3.6", fe_content)
-        self.assertIn("pages.js?v=2.4.7", fe_content)
+        self.assertIn("forms.js?v=2.3.20", fe_content)
+        self.assertIn("app.css?v=2.3.7", fe_content)
+        self.assertIn("pages.js?v=2.4.8", fe_content)
         self.assertIn("app.js?v=2.3.6", fe_content)

@@ -15566,7 +15566,14 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
           <div class="transaction-party-addresses" id="so-customer-addresses" aria-live="polite"></div>
         </div>
 
-        <div class="transaction-two-cards-grid">
+        <div class="transaction-three-cards-grid">
+          <!-- Hidden Inputs for Auto-populated Customer Type and Location from Customer Master -->
+          <input type="hidden" id="so-customer-type" name="customer_type" value="${soCustType}">
+          <input type="hidden" id="so-location" name="location" value="${esc(soLocation)}">
+          <input type="hidden" id="so-pos" name="place_of_supply" value="${esc(soPos)}">
+          <span id="so-customer-gstin" style="display:none;">${(rec && rec.party_details && rec.party_details.gstin) || (parties.find(p => String(p.id) === String(soCustomer))?.gstin) || ''}</span>
+
+          <!-- Card 1: Transaction Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
               <label class="transaction-card-label required" for="so-series">Transaction Series*</label>
@@ -15584,19 +15591,13 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
               </div>
             </div>
           </div>
+
+          <!-- Card 2: Branch Details -->
           <div class="transaction-card">
             ${businessLocationSelectHtml(soLocations, soBusinessLocationId, 'so-business-location')}
           </div>
-        </div>
 
-        <div class="transaction-three-cards-grid">
-          <!-- Hidden Inputs for Auto-populated Customer Type and Location from Customer Master -->
-          <input type="hidden" id="so-customer-type" name="customer_type" value="${soCustType}">
-          <input type="hidden" id="so-location" name="location" value="${esc(soLocation)}">
-          <input type="hidden" id="so-pos" name="place_of_supply" value="${esc(soPos)}">
-          <span id="so-customer-gstin" style="display:none;">${(rec && rec.party_details && rec.party_details.gstin) || (parties.find(p => String(p.id) === String(soCustomer))?.gstin) || ''}</span>
-
-          <!-- Card 1: Transaction Information -->
+          <!-- Card 3: Other Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -15610,15 +15611,10 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </div>
               </div>
             </div>
-
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="so-reference">Reference Number</label>
               <input class="in" id="so-reference" name="reference_number" value="${esc(soRefNum)}" placeholder="e.g. REF-2026-001 / PO-8921" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
-          </div>
-
-          <!-- Card 2: Additional Information -->
-          <div class="transaction-card">
             <div class="transaction-card-field">
               <label class="transaction-card-label">Source of Supply</label>
               <div id="so-source-of-supply" style="font-size:11.5px;color:#64748b;">
@@ -15642,10 +15638,6 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
               <label class="transaction-card-label" for="so-subject">Subject</label>
               <input class="in" id="so-subject" name="subject" value="${esc(soSubject)}" placeholder="Let your customer know what this Sales Order is for" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
-          </div>
-
-          <!-- Card 3: Custom Fields -->
-          <div class="transaction-card">
             ${renderCustomFieldsCardContent(soCustomFields, rec, 'Sales Orders', 'so')}
           </div>
         </div>
@@ -16335,10 +16327,10 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
         </div>
 
         <div class="transaction-three-cards-grid">
-          <!-- Card 1: Transaction Information -->
+          <!-- Card 1: Transaction Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
-              <label class="transaction-card-label" for="bill-series">Bill Series</label>
+              <label class="transaction-card-label required" for="bill-series">Transaction Series*</label>
               <select class="in" id="bill-series" name="transaction_series" style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
                 ${activeSeries.map(s => `<option value="${esc(s.name)}" data-id="${s.id}" data-branch="${esc(s.branch || '')}" data-location="${esc(s.location || '')}" ${(billSeries === s.name) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
@@ -16353,7 +16345,15 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
                 </button>
               </div>
             </div>
+          </div>
 
+          <!-- Card 2: Branch Details -->
+          <div class="transaction-card">
+            ${businessLocationSelectHtml(billLocations, billBusinessLocationId, 'bill-business-location')}
+          </div>
+
+          <!-- Card 3: Other Details -->
+          <div class="transaction-card">
             <div class="transaction-card-field">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <div>
@@ -16382,11 +16382,6 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
                 <option value="Net 60" ${billTerms === 'Net 60' ? 'selected' : ''}>Net 60</option>
               </select>
             </div>
-          </div>
-
-          <!-- Card 2: Additional Information -->
-          <div class="transaction-card">
-            ${businessLocationSelectHtml(billLocations, billBusinessLocationId, 'bill-business-location')}
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="bill-accounts-payable">Accounts Payable</label>
               <select class="in" id="bill-accounts-payable" name="accounts_payable" style="width:100%;box-sizing:border-box;padding:0 10px;">
@@ -16421,10 +16416,6 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
 
             <input type="hidden" id="bill-location" name="location" value="${esc(billLocation)}">
             <input type="hidden" id="bill-pos" name="place_of_supply" value="${esc(billPos)}">
-          </div>
-
-          <!-- Card 3: Custom Fields -->
-          <div class="transaction-card">
             ${renderCustomFieldsCardContent(billCustomFields, rec, 'Bills', 'bill')}
           </div>
         </div>
@@ -17085,10 +17076,10 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
         </div>
 
         <div class="transaction-three-cards-grid">
-          <!-- Card 1: Transaction Information -->
+          <!-- Card 1: Transaction Details -->
           <div class="transaction-card">
             <div class="transaction-card-field">
-              <label class="transaction-card-label" for="po-series">Purchase Order Series</label>
+              <label class="transaction-card-label required" for="po-series">Transaction Series*</label>
               <select class="in" id="po-series" name="transaction_series" style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
                 ${activeSeries.map(s => `<option value="${esc(s.name)}" data-id="${s.id}" data-branch="${esc(s.branch || '')}" data-location="${esc(s.location || '')}" ${(poSeries === s.name) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
@@ -17103,7 +17094,15 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </button>
               </div>
             </div>
+          </div>
 
+          <!-- Card 2: Branch Details -->
+          <div class="transaction-card">
+            ${businessLocationSelectHtml(poLocations, poBusinessLocationId, 'po-business-location')}
+          </div>
+
+          <!-- Card 3: Other Details -->
+          <div class="transaction-card">
             <div class="transaction-card-field">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <div>
@@ -17116,17 +17115,10 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 </div>
               </div>
             </div>
-
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="po-reference">Reference#</label>
               <input class="in" id="po-reference" name="order_number" value="${esc(poOrderNum)}" placeholder="e.g. REF-PO-01" style="width:100%;box-sizing:border-box;padding:0 12px;">
             </div>
-          </div>
-
-          <!-- Card 2: Additional Information -->
-          <div class="transaction-card">
-            ${businessLocationSelectHtml(poLocations, poBusinessLocationId, 'po-business-location')}
-
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="po-customer-type">Supplier Type</label>
               <select class="in" id="po-customer-type" name="customer_type" style="width:100%;box-sizing:border-box;padding:0 10px;">
@@ -17152,10 +17144,6 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
             </div>
 
             <input type="hidden" id="po-pos" name="place_of_supply" value="${esc(poPos)}">
-          </div>
-
-          <!-- Card 3: Custom Fields -->
-          <div class="transaction-card">
             ${renderCustomFieldsCardContent(poCustomFields, rec, 'Purchase Orders', 'po')}
           </div>
         </div>

@@ -1224,7 +1224,40 @@ function listPage(root, cfg) {
     const spec = cfg.splitDetail;
     const rows = p.results || [];
     if (!rows.some(row => String(row.id) === String(splitSelectedId))) {
-      splitSelectedId = rows.length ? String(rows[0].id) : null;
+      splitSelectedId = cfg.api === 'customers' && window.innerWidth <= 900
+        ? null
+        : (rows.length ? String(rows[0].id) : null);
+    }
+    if (cfg.api === 'customers') {
+      root.classList.add('customer-split-page');
+      $('#lt', root).innerHTML = `<div class="split-view-container ${splitSelectedId ? 'has-selection' : ''}">
+        <div class="master-col customer-master-col">
+          <div class="master-col-hd customer-master-hd">
+            <h2>Customers</h2>
+            <button type="button" class="btn p" data-customer-new-split>+ New Customer</button>
+          </div>
+          <div class="customer-master-tools">
+            <input class="in" type="search" id="customer-master-q" value="${esc(st.q)}" placeholder="Search customers" aria-label="Search customers">
+            <select class="btn" id="customer-master-status" aria-label="Customer status">
+              ${opts([['', 'All'], ['1', 'Active'], ['0', 'Inactive']], st.f.active || '')}
+            </select>
+          </div>
+          <div class="master-list-scroll" id="master-list-box">
+            ${rows.length ? `<table class="customer-master-table"><thead><tr><th>Customer</th><th>Receivable</th><th>Status</th></tr></thead><tbody>
+              ${rows.map(row => `<tr class="${String(row.id) === String(splitSelectedId) ? 'active' : ''}" data-split-detail="${row.id}">
+                <td><button type="button" class="customer-master-name">${esc(row.name)}</button><span class="customer-master-contact">${esc(row.company || row.email || row.phone || '—')}</span></td>
+                <td class="customer-master-amount">${inr(row.outstanding)}</td>
+                <td>${row.active ? badge('Active', 'up') : badge('Inactive')}</td>
+              </tr>`).join('')}
+            </tbody></table>` : `<div class="empty" style="margin:24px 10px;">${esc(st.q || Object.values(st.f).some(Boolean) ? 'No matching customers.' : 'No customers yet.')}</div>`}
+          </div>
+        </div>
+        <div class="detail-col" id="detail-col-box">
+          ${splitSelectedId ? '' : '<div class="empty" style="margin:auto;">Select a customer to view its preview.</div>'}
+        </div>
+      </div>`;
+      if (splitSelectedId) renderSplitDetail(splitSelectedId);
+      return;
     }
     $('#lt', root).innerHTML = `<div class="split-view-container has-selection">
       <div class="master-col">
@@ -1365,7 +1398,23 @@ function listPage(root, cfg) {
   }
   let t;
   $('#tq', root).addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value.trim(); st.page = 1; load(); }, 250); });
+  let customerT;
+  root.addEventListener('input', e => {
+    if (e.target.id !== 'customer-master-q') return;
+    clearTimeout(customerT);
+    customerT = setTimeout(() => {
+      st.q = e.target.value.trim();
+      st.page = 1;
+      load();
+    }, 250);
+  });
   root.addEventListener('change', e => {
+    if (e.target.id === 'customer-master-status') {
+      st.f.active = e.target.value;
+      st.page = 1;
+      load();
+      return;
+    }
     if (e.target.id === 'cb-all') {
       const checked = e.target.checked;
       root.querySelectorAll('.cb-row').forEach(cb => {
@@ -1390,6 +1439,11 @@ function listPage(root, cfg) {
   const sortBy = th => { const k = th.dataset.s; st.ordering = st.ordering === k ? '-' + k : k; st.page = 1; load(); };
   root.addEventListener('keydown', e => { const th = e.target.closest && e.target.closest('th[data-s]'); if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sortBy(th); } });
   root.addEventListener('click', async e => {
+    if (e.target.closest('[data-customer-new-split]') && cfg.onNew) {
+      e.preventDefault();
+      cfg.onNew();
+      return;
+    }
     const splitRow = e.target.closest('[data-split-detail]');
     if (splitRow && cfg.splitDetail) {
       e.preventDefault();
@@ -5822,7 +5876,9 @@ async function customerMasterDetail(root, id, splitMode = false) {
         </div>
         <div class="act">
           <button type="button" class="btn" data-customer-edit>Edit</button>
+          ${splitMode ? '<button type="button" class="btn" data-customer-view-details>View Details</button>' : ''}
           <button type="button" class="btn p" data-customer-payment>Record payment</button>
+          ${splitMode ? '<button type="button" class="btn dn" data-customer-delete>Delete</button>' : ''}
         </div>
       </div>
       <nav class="customer-detail-tabs" aria-label="Customer details">
@@ -6075,11 +6131,35 @@ async function customerMasterDetail(root, id, splitMode = false) {
       return;
     }
     if (event.target.closest('[data-customer-edit]')) {
-      partyForm('customers', id);
+      partyForm('customers', id, splitMode ? () => {
+        location.hash = '#/sales/customers';
+        if (typeof route === 'function') route();
+      } : null);
+      return;
+    }
+    if (event.target.closest('[data-customer-view-details]')) {
+      partyDetail('customers', id).catch(error => toast(error.message, 'err'));
       return;
     }
     if (event.target.closest('[data-customer-payment]')) {
       paymentForm('payments-received', { party: id });
+      return;
+    }
+    if (event.target.closest('[data-customer-delete]')) {
+      if (!(await confirmBox({
+        title: `Delete ${customer.name}?`,
+        message: 'This cannot be undone.',
+        okText: 'Delete',
+        danger: true,
+      }))) return;
+      try {
+        await api(`customers/${id}/`, { method: 'DELETE' });
+        toast('Customer deleted.', 'ok');
+        location.hash = '#/sales/customers';
+        if (typeof route === 'function') route();
+      } catch (error) {
+        toast(error.message || 'Could not delete customer.', 'err');
+      }
       return;
     }
     const more = event.target.closest('[data-customer-transaction-more]');

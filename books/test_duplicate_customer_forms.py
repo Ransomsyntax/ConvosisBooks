@@ -112,13 +112,17 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
         self.assertIn("<!-- Card 1: Transaction Details -->", content)
         self.assertIn("<!-- Card 2: Branch Details -->", content)
         self.assertIn("<!-- Card 3: Other Details -->", content)
+        self.assertIn("<!-- Card 1: Transaction Series -->", content)
+        self.assertIn("<!-- Card 2: Branch -->", content)
+        self.assertIn("<!-- Card 3: Remaining Payment Details -->", content)
+        self.assertNotIn('<div class="transaction-two-cards-grid">\n      <div class="transaction-card">', content)
 
     def test_cache_busting_versions(self):
         """Template index.html and frontend index.html must have bumped versions."""
         with open(self.template_index, 'r', encoding='utf-8') as f:
             t_content = f.read()
         self.assertIn("core.js' %}?v=2.2.8", t_content)
-        self.assertIn("forms.js' %}?v=2.3.20", t_content)
+        self.assertIn("forms.js' %}?v=2.3.21", t_content)
         self.assertIn("app.css' %}?v=2.3.7", t_content)
         self.assertIn("pages.js' %}?v=2.4.9", t_content)
         self.assertIn("app.js' %}?v=2.3.6", t_content)
@@ -126,7 +130,7 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
         with open(self.frontend_index, 'r', encoding='utf-8') as f:
             fe_content = f.read()
         self.assertIn("core.js?v=2.2.8", fe_content)
-        self.assertIn("forms.js?v=2.3.20", fe_content)
+        self.assertIn("forms.js?v=2.3.21", fe_content)
         self.assertIn("app.css?v=2.3.7", fe_content)
         self.assertIn("pages.js?v=2.4.9", fe_content)
         self.assertIn("app.js?v=2.3.6", fe_content)

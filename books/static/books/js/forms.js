@@ -7889,45 +7889,41 @@ async function paymentMadeForm(pre = {}) {
         <div class="transaction-party-addresses" id="paym-vendor-addresses" aria-live="polite"></div>
       </div>
 
-      <div class="transaction-two-cards-grid">
-      <div class="transaction-card">
-        <div class="transaction-card-field">
-          <label class="transaction-card-label required" for="paym-series">Transaction Series*</label>
-          <select class="in" id="paym-series" name="transaction_series" required style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
-            ${transactionSeriesOptionsHtml(paymAvailableSeries, paySeriesOption?.id)}
-          </select>
-        </div>
-        <div class="transaction-card-field">
-          <label class="transaction-card-label required" for="paym-number">Payment#*</label>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <input class="in" id="paym-number" name="number" value="${esc(payNum)}" required readonly aria-readonly="true" style="flex:1;min-width:0;padding:0 12px;background:#f8fafc;">
-            <button type="button" class="btn ic" id="btn-paym-num-pref" title="Configure Payment Preferences" style="width:38px;height:38px;border:1px solid #e2e8f0;border-radius:8px;padding:0;display:flex;align-items:center;justify-content:center;color:#0284c7;background:#fff;cursor:pointer;flex-shrink:0;box-sizing:border-box;">
-              <i class="fa-solid fa-gear" style="font-size:13px;"></i>
-            </button>
+      <div class="transaction-three-cards-grid">
+        <!-- Card 1: Transaction Series -->
+        <div class="transaction-card">
+          <div class="transaction-card-field">
+            <label class="transaction-card-label required" for="paym-series">Transaction Series*</label>
+            <select class="in" id="paym-series" name="transaction_series" required style="width:100%;box-sizing:border-box;padding:0 8px;" title="Transaction Series">
+              ${transactionSeriesOptionsHtml(paymAvailableSeries, paySeriesOption?.id)}
+            </select>
+          </div>
+          <div class="transaction-card-field">
+            <label class="transaction-card-label required" for="paym-number">Payment#*</label>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <input class="in" id="paym-number" name="number" value="${esc(payNum)}" required readonly aria-readonly="true" style="flex:1;min-width:0;padding:0 12px;background:#f8fafc;">
+              <button type="button" class="btn ic" id="btn-paym-num-pref" title="Configure Payment Preferences" style="width:38px;height:38px;border:1px solid #e2e8f0;border-radius:8px;padding:0;display:flex;align-items:center;justify-content:center;color:#0284c7;background:#fff;cursor:pointer;flex-shrink:0;box-sizing:border-box;">
+                <i class="fa-solid fa-gear" style="font-size:13px;"></i>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="transaction-card">
-        ${businessLocationSelectHtml(paymLocations, paymBusinessLocationId, 'paym-business-location')}
-      </div>
-      </div>
 
-      <div class="transaction-three-cards-grid">
-        <!-- Card 1: Transaction Information -->
+        <!-- Card 2: Branch -->
+        <div class="transaction-card">
+          ${businessLocationSelectHtml(paymLocations, paymBusinessLocationId, 'paym-business-location')}
+        </div>
+
+        <!-- Card 3: Remaining Payment Details -->
         <div class="transaction-card">
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-date">Payment Date*</label>
             <input class="in" type="date" id="paym-date" name="date" value="${dataObj.date || APP.today}" required style="width:100%;box-sizing:border-box;padding:0 12px;">
           </div>
-
           <div class="transaction-card-field">
             <label class="transaction-card-label" for="paym-reference">Reference Number</label>
             <input class="in" id="paym-reference" name="reference" value="${esc(dataObj.reference || '')}" placeholder="e.g. UTR / Cheque #" style="width:100%;box-sizing:border-box;padding:0 12px;">
           </div>
-        </div>
-
-        <!-- Card 2: Account Details -->
-        <div class="transaction-card">
           <div class="transaction-card-field">
             <label class="transaction-card-label required" for="paym-bank-account">Paid from Bank Account</label>
             <select class="in" id="paym-bank-account" name="bank_account_id" required>
@@ -7959,10 +7955,6 @@ async function paymentMadeForm(pre = {}) {
               </div>
             </div>
           </div>
-        </div>
-
-        <!-- Card 3: Custom Fields & Notes -->
-        <div class="transaction-card">
           <div class="transaction-card-field">
             <label class="transaction-card-label" for="paym-notes">Notes</label>
             <textarea class="in" id="paym-notes" name="notes" rows="2" placeholder="Internal notes…" style="width:100%;box-sizing:border-box;">${esc(dataObj.notes || '')}</textarea>

@@ -13158,6 +13158,40 @@ def activity_view(request):
     return j(services.recent_activity(limit, org=org))
 
 @api_view
+def customer_activity_view(request, pk):
+    org = get_user_org(request.user, request)
+    customer = Customer.objects.filter(pk=pk, organization=org).first()
+    if not customer:
+        raise ApiError(404, 'Customer not found.')
+    limit = 100
+    rows = []
+    for log in AuditLog.objects.filter(
+        organization=org,
+    ).filter(
+        Q(entity_type='Customer', entity_id=str(pk)) |
+        Q(entity_type='Invoice', details__recipient__isnull=False)
+    ).select_related('user').order_by('-timestamp')[:limit]:
+        rows.append({
+            'id': log.pk,
+            'title': log.summary,
+            'detail': log.details or {},
+            'action': log.action,
+            'username': log.username or (log.user.get_full_name() if log.user else 'System'),
+            'timestamp': log.timestamp.isoformat(),
+        })
+    for invoice in Invoice.objects.filter(organization=org, customer=customer).order_by('-created_at')[:limit]:
+        rows.append({
+            'id': f'invoice-{invoice.pk}',
+            'title': f'Invoice {invoice.number} added',
+            'detail': {'amount': str(invoice.total)},
+            'action': 'create',
+            'username': 'System',
+            'timestamp': invoice.created_at.isoformat(),
+        })
+    rows.sort(key=lambda row: row['timestamp'], reverse=True)
+    return j({'results': rows[:limit]})
+
+@api_view
 def search_view(request):
     q = request.GET.get('q', '').strip()
     if len(q) < 2:
@@ -13302,9 +13336,29 @@ def communication_compose_view(request):
 
 @api_view
 def communication_send_view(request):
+    data = body(request)
+    comment_id = data.get('comment_id')
+    if request.method in ('PATCH', 'DELETE'):
+        if not comment_id:
+            raise ApiError(400, 'Comment id is required.')
+        comment = CustomerComment.objects.filter(pk=comment_id, organization=user_org, customer=customer).first()
+        if not comment:
+            raise ApiError(404, 'Comment not found.')
+        if request.method == 'DELETE':
+            comment.delete()
+            services.log_audit(request.user, 'delete', 'CustomerComment', comment_id, f'Deleted comment for customer {customer.name}', org=user_org, module='sales', submodule='customers')
+            return j({'status': 'deleted'})
+        content = str(data.get('content') or '').strip()
+        if not content:
+            raise ApiError(400, 'Comment content is required.')
+        if len(content) > 5000:
+            raise ApiError(400, 'Comment content must be 5000 characters or fewer.')
+        comment.content = content
+        comment.save(update_fields=['content'])
+        services.log_audit(request.user, 'update', 'CustomerComment', comment.pk, f'Updated comment for customer {customer.name}', org=user_org, module='sales', submodule='customers')
+        return j({'status': 'updated', 'id': comment.pk})
     if request.method != 'POST':
         raise ApiError(405, 'Method not allowed.')
-    data = body(request)
     kind = str(data.get('kind') or '')
     try:
         resource_id = int(data.get('id'))

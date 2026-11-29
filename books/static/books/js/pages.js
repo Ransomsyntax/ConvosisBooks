@@ -1143,6 +1143,7 @@ function listPage(root, cfg) {
   let cache = {};
   const selectedIds = new Set();
   let splitSelectedId = null;
+  let customerTableView = false;
 
   function updateSelectionUI() {
     const rowCheckboxes = root.querySelectorAll('.cb-row');
@@ -1230,11 +1231,61 @@ function listPage(root, cfg) {
     }
     if (cfg.api === 'customers') {
       root.classList.add('customer-split-page');
+      if (customerTableView) {
+        $('#lt', root).innerHTML = `
+          <div class="customer-full-table">
+            <div class="customer-master-hd customer-table-toolbar">
+              <h2>Customers</h2>
+              <div class="customer-preview-toolbar-actions">
+                <button type="button" class="btn" data-customer-import><i class="fa-solid fa-file-import"></i> Import</button>
+                <div class="customer-preview-dropdown-wrap">
+                  <button type="button" class="btn" data-customer-export-toggle><i class="fa-solid fa-file-export"></i> Export ▾</button>
+                  <div class="customer-preview-menu" id="customer-export-menu">
+                    <button type="button" data-customer-export="csv"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
+                    <button type="button" data-customer-export="json"><i class="fa-solid fa-code"></i> Export JSON</button>
+                  </div>
+                </div>
+                <button type="button" class="btn" data-customer-preview-view><i class="fa-solid fa-table-columns"></i> Preview View</button>
+                <button type="button" class="btn p" data-customer-new-split><i class="fa-solid fa-plus"></i> New Customer</button>
+              </div>
+            </div>
+            <div class="customer-master-tools">
+              <input class="in" type="search" id="customer-master-q" value="${esc(st.q)}" placeholder="Search customers" aria-label="Search customers">
+              <select class="btn" id="customer-master-status" aria-label="Customer status">
+                ${opts([['', 'All'], ['1', 'Active'], ['0', 'Inactive']], st.f.active || '')}
+              </select>
+            </div>
+            <div class="tw customer-full-table-body">
+              <table>
+                <thead><tr>
+                  <th><input type="checkbox" aria-label="Select all"></th>
+                  <th>Customer Name</th><th>Company Name</th><th>Email</th><th>Phone</th>
+                  <th>Customer Type</th><th>GST Treatment</th><th class="r">Receivables</th><th>Status</th>
+                </tr></thead>
+                <tbody>${rows.length ? rows.map(row => `<tr data-split-detail="${row.id}" style="cursor:pointer;">
+                  <td><input type="checkbox" class="cb-row" data-id="${row.id}" onclick="event.stopPropagation()"></td>
+                  <td><b>${esc(row.name)}</b></td><td>${esc(row.company || '—')}</td><td>${esc(row.email || '—')}</td><td>${esc(row.phone || '—')}</td>
+                  <td>${esc(row.customer_type === 'individual' ? 'Individual' : 'Business')}</td><td>${esc(row.gst_treatment || '—')}</td>
+                  <td class="r">${inr(row.outstanding)}</td><td>${row.active ? badge('Active','up') : badge('Inactive')}</td>
+                </tr>`).join('') : `<tr><td colspan="9"><div class="empty">${esc(st.q ? 'No matching customers.' : 'No customers yet.')}</div></td></tr>`}</tbody>
+              </table>
+            </div>
+            <div class="pager"><span class="sub">Page ${p.page} of ${p.pages}</span><span class="act">
+              <button class="btn" type="button" data-customer-table-pv ${p.page <= 1 ? 'disabled' : ''}>Previous</button>
+              <button class="btn" type="button" data-customer-table-nx ${p.page >= p.pages ? 'disabled' : ''}>Next</button>
+            </span></div>
+          </div>`;
+        return;
+      }
       $('#lt', root).innerHTML = `<div class="split-view-container ${splitSelectedId ? 'has-selection' : ''}">
         <div class="master-col customer-master-col">
           <div class="master-col-hd customer-master-hd">
             <h2>Customers</h2>
-            <button type="button" class="btn p" data-customer-new-split>+ New Customer</button>
+            <div class="customer-preview-toolbar-actions">
+              <button type="button" class="btn" data-customer-import title="Import customers"><i class="fa-solid fa-file-import"></i></button>
+              <button type="button" class="btn" data-customer-table-view title="Table View"><i class="fa-solid fa-table-list"></i></button>
+              <button type="button" class="btn p" data-customer-new-split>+ New Customer</button>
+            </div>
           </div>
           <div class="customer-master-tools">
             <input class="in" type="search" id="customer-master-q" value="${esc(st.q)}" placeholder="Search customers" aria-label="Search customers">
@@ -1439,6 +1490,61 @@ function listPage(root, cfg) {
   const sortBy = th => { const k = th.dataset.s; st.ordering = st.ordering === k ? '-' + k : k; st.page = 1; load(); };
   root.addEventListener('keydown', e => { const th = e.target.closest && e.target.closest('th[data-s]'); if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sortBy(th); } });
   root.addEventListener('click', async e => {
+    if (e.target.closest('[data-customer-table-view]') && cfg.api === 'customers') {
+      e.preventDefault();
+      customerTableView = true;
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-preview-view]') && cfg.api === 'customers') {
+      e.preventDefault();
+      customerTableView = false;
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-import]') && cfg.api === 'customers') {
+      e.preventDefault();
+      openUniversalImportModal('customers', 'Customers');
+      return;
+    }
+    if (e.target.closest('[data-customer-export-toggle]')) {
+      e.preventDefault();
+      const menu = $('#customer-export-menu', root);
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    if (e.target.closest('[data-customer-export]')) {
+      e.preventDefault();
+      const type = e.target.closest('[data-customer-export]').dataset.customerExport;
+      const menu = $('#customer-export-menu', root);
+      if (menu) menu.classList.remove('open');
+      if (type === 'csv') location.href = '/api/customers/?' + qs({ ...params(), export: 'csv' });
+      else if (type === 'json') {
+        try {
+          const res = await api('customers/?' + qs({ ...params(), export: 'json', page_size: 500 }));
+          const rows = res.results || res;
+          const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+          const dl = document.createElement('a');
+          dl.href = URL.createObjectURL(blob);
+          dl.download = `customers_export_${iso(new Date())}.json`;
+          dl.click();
+          URL.revokeObjectURL(dl.href);
+        } catch (error) { toast(error.message || 'Could not export customers.', 'err'); }
+      }
+      return;
+    }
+    if (e.target.closest('[data-customer-table-pv]')) {
+      e.preventDefault();
+      st.page = Math.max(1, st.page - 1);
+      load();
+      return;
+    }
+    if (e.target.closest('[data-customer-table-nx]')) {
+      e.preventDefault();
+      st.page++;
+      load();
+      return;
+    }
     if (e.target.closest('[data-customer-new-split]') && cfg.onNew) {
       e.preventDefault();
       cfg.onNew();
@@ -6046,8 +6152,34 @@ async function customerMasterDetail(root, id, splitMode = false) {
         <div class="act">
           <button type="button" class="btn" data-customer-edit>Edit</button>
           ${splitMode ? '<button type="button" class="btn" data-customer-view-details>View Details</button>' : ''}
+          ${splitMode ? `
+            <div class="customer-preview-dropdown-wrap">
+              <button type="button" class="btn p" data-customer-new-transaction>New Transaction ▾</button>
+              <div class="customer-preview-menu" id="customer-new-transaction-menu">
+                <button type="button" data-customer-create="invoice">Invoice</button>
+                <button type="button" data-customer-create="payment">Customer Payment</button>
+                <button type="button" data-customer-create="quote">Quote</button>
+                <button type="button" data-customer-create="sales-order">Sales Order</button>
+                <button type="button" data-customer-create="delivery-challan">Delivery Challan</button>
+                <button type="button" data-customer-create="recurring-invoice">Recurring Invoice</button>
+                <button type="button" data-customer-create="credit-note">Credit Note</button>
+                <button type="button" data-customer-create="expense">Expense</button>
+                <button type="button" data-customer-create="project">Project</button>
+              </div>
+            </div>
+          ` : ''}
           <button type="button" class="btn p" data-customer-payment>Record payment</button>
-          ${splitMode ? '<button type="button" class="btn dn" data-customer-delete>Delete</button>' : ''}
+          ${splitMode ? `
+            <div class="customer-preview-dropdown-wrap">
+              <button type="button" class="btn" data-customer-more>More ▾</button>
+              <div class="customer-preview-menu" id="customer-more-menu">
+                ${typeof customerPortalModal === 'function' ? '<button type="button" data-customer-more-action="portal">Configure Customer Portal</button>' : ''}
+                <button type="button" data-customer-more-action="inactive">${customer.active ? 'Mark as Inactive' : 'Mark as Active'}</button>
+                <button type="button" data-customer-more-action="clone">Clone</button>
+                <button type="button" data-customer-more-action="delete">Delete</button>
+              </div>
+            </div>
+          ` : ''}
         </div>
       </div>
       <nav class="customer-detail-tabs" aria-label="Customer details">
@@ -6058,33 +6190,117 @@ async function customerMasterDetail(root, id, splitMode = false) {
   </section>`;
 
   const content = $('#customer-detail-content', root);
-  const renderOverview = () => {
-    content.innerHTML = `<div class="customer-detail-metrics">
-      ${kvBox([
+  const renderOverview = async () => {
+    content.innerHTML = `<div class="customer-detail-metrics">${spinner}</div>`;
+    let invoices = [];
+    let activities = [];
+    try {
+      const [invoiceResponse, activityResponse] = await Promise.all([
+        api(`invoices/?${qs({ customer: id, page_size: 100, ordering: '-date' })}`),
+        api(`customers/${id}/activity/`),
+      ]);
+      invoices = invoiceResponse.results || [];
+      activities = activityResponse.results || [];
+    } catch (error) {
+      invoices = [];
+      activities = [];
+    }
+    if (!isCurrent() || activeTab !== 'overview') return;
+    const contactPersons = Array.isArray(customer.contact_persons_data) ? customer.contact_persons_data : [];
+    const monthLabels = [];
+    const monthTotals = {};
+    for (let i = 5; i >= 0; i--) {
+      const date = new Date(`${today}T00:00:00`);
+      date.setMonth(date.getMonth() - i);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      monthLabels.push([key, date.toLocaleString('en-IN', { month: 'short', year: 'numeric' })]);
+      monthTotals[key] = 0;
+    }
+    invoices.forEach(invoice => {
+      const date = String(invoice.date || '');
+      const key = date.slice(0, 7);
+      if (Object.prototype.hasOwnProperty.call(monthTotals, key)) monthTotals[key] += num(invoice.total);
+    });
+    const maxIncome = Math.max(1, ...Object.values(monthTotals));
+    const totalIncome = Object.values(monthTotals).reduce((sum, value) => sum + value, 0);
+    content.innerHTML = `
+      <div class="customer-detail-metrics">${kvBox([
         ['Billed', inr(customer.billed)],
         ['Receivable', `<span class="${num(customer.outstanding) > 0 ? 'dn' : ''}">${inr(customer.outstanding)}</span>`],
         ['Overdue', `<span class="${num(customer.overdue) > 0 ? 'dn' : ''}">${inr(customer.overdue)}</span>`],
-      ])}
-    </div>
-    <div class="card customer-detail-card">
-      <div class="cb">
-        <h2>Customer Information</h2>
-        <div class="customer-detail-fields">
-          ${kvBox([
-            ['Email', esc(customer.email || '—')],
-            ['Phone', esc(customer.phone || '—')],
-            ['Contact person', esc(customer.contact_person || '—')],
-            ['Billing address', esc(customer.billing_address || '—')],
-            ['City', esc(customer.billing_city || customer.city || '—')],
-            ['State', esc(customer.state || '—')],
-            ['GSTIN', esc(customer.gstin || '—')],
-            ['PAN', esc(customer.pan || '—')],
-            ['Payment terms', `${esc(customer.payment_terms == null ? '—' : customer.payment_terms)} days`],
-            ['Notes', esc(customer.notes || customer.remarks || '—')],
-          ])}
+      ])}</div>
+      <div class="customer-overview-grid">
+        <div class="customer-overview-left">
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Customer Information</h2>
+            ${kvBox([
+              ['Customer Name', esc(customer.name || '—')],
+              ['Email', esc(customer.email || '—')],
+              ['Phone', esc(customer.phone || '—')],
+              ['Customer Type', esc(customer.customer_type === 'individual' ? 'Individual' : 'Business')],
+              ['Company Name', esc(customer.company || '—')],
+              ['Default Currency', esc(customer.currency || 'INR')],
+              ['GST Treatment', esc(customer.gst_treatment || '—')],
+              ['Place of Supply', esc(customer.place_of_supply || customer.state || '—')],
+              ['Tax Preference', esc(customer.tax_preference || 'Taxable')],
+              ['Portal Status', customer.portal_enabled ? 'Enabled' : 'Disabled'],
+              ['Customer Language', esc(customer.customer_language || 'English')],
+              ['Payment Terms', `${esc(customer.payment_terms == null ? 'Due on Receipt' : customer.payment_terms + ' days')}`],
+              ['Notes', esc(customer.notes || customer.remarks || '—')],
+            ])}
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Address</h2>
+            ${kvBox([
+              ['Billing Address', esc(customer.billing_address || 'No Billing Address')],
+              ['Billing City', esc(customer.billing_city || '—')],
+              ['Billing State', esc(customer.billing_state || customer.state || '—')],
+              ['Billing Pincode', esc(customer.billing_pincode || '—')],
+              ['Shipping Address', esc(customer.shipping_address || 'No Shipping Address')],
+              ['Shipping City', esc(customer.shipping_city || '—')],
+              ['Shipping State', esc(customer.shipping_state || '—')],
+              ['Shipping Pincode', esc(customer.shipping_pincode || '—')],
+            ])}
+            <button type="button" class="btn" data-customer-edit style="margin-top:10px;">Edit Address</button>
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Contact Persons <button type="button" class="btn p" data-customer-edit style="float:right;">${contactPersons.length ? 'Manage' : '+ Add'}</button></h2>
+            ${contactPersons.length ? `<div class="customer-detail-fields">${kvBox(contactPersons.map((person, index) =>
+              [`Contact ${index + 1}`, esc([person.salutation, person.first_name, person.last_name].filter(Boolean).join(' ') + (person.email ? ' · ' + person.email : '') + (person.phone ? ' · ' + person.phone : ''))]
+            ))}</div>` : '<div class="empty">No contact persons found.</div>'}
+          </div></div>
         </div>
-      </div>
-    </div>`;
+        <div class="customer-overview-right">
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Receivables</h2>
+            ${kvBox([
+              ['Payment Due Period', esc(customer.payment_terms == null ? 'Due on Receipt' : customer.payment_terms + ' days')],
+              ['Currency', esc(customer.currency || 'INR')],
+              ['Outstanding Receivables', inr(customer.outstanding)],
+              ['Unused Credits', inr(customer.unused_credits || 0)],
+            ])}
+            <button type="button" class="btn" data-customer-payment style="margin-top:10px;">Enter Opening Balance</button>
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Income <span class="sub" style="float:right;">Last 6 Months · Accrual</span></h2>
+            <div class="customer-income-chart" aria-label="Customer income chart">
+              ${monthLabels.map(([key, label]) => `<div class="customer-income-column">
+                <div class="customer-income-bar" style="height:${Math.max(4, (monthTotals[key] / maxIncome) * 120)}px" title="${esc(label)}: ${inr(monthTotals[key])}"></div>
+                <span>${esc(label.replace(' 20', ' ’').replace('2025','25').replace('2026','26'))}</span>
+              </div>`).join('')}
+            </div>
+            <b>Total Income (Last 6 Months) - ${inr(totalIncome)}</b>
+          </div></div>
+          <div class="card customer-detail-card"><div class="cb">
+            <h2>Activity Timeline</h2>
+            ${activities.length ? `<div class="customer-activity-timeline">${activities.slice(0, 20).map(activity => `
+              <article class="customer-activity-row">
+                <div class="customer-activity-time">${esc(fd(activity.timestamp))}<br><span class="sub">${esc(String(activity.timestamp).slice(11,16))}</span></div>
+                <div class="customer-activity-content"><b>${esc(activity.title || activity.action)}</b><div class="sub">${esc(activity.username || 'System')}</div></div>
+              </article>`).join('')}</div>` : '<div class="empty">No customer activity has been recorded.</div>'}
+          </div></div>
+        </div>
+      </div>`;
   };
 
   const renderTransactionSection = section => {
@@ -6207,6 +6423,10 @@ async function customerMasterDetail(root, id, splitMode = false) {
       <div class="customer-comment-list">${comments.length ? comments.map(comment => `<article class="customer-comment-row">
         <div class="sub">${esc(comment.author || 'User')} &middot; ${fd(comment.created_at)}</div>
         <div>${esc(comment.content).replace(/\r?\n/g, '<br>')}</div>
+        <div class="customer-comment-actions">
+          <button type="button" class="btn" data-customer-comment-edit="${comment.id}" data-content="${esc(comment.content)}">Edit</button>
+          <button type="button" class="btn dn" data-customer-comment-delete="${comment.id}">Delete</button>
+        </div>
       </article>`).join('') : '<div class="empty">No comments yet.</div>'}</div>
     </div></div>`;
   };
@@ -6286,6 +6506,74 @@ async function customerMasterDetail(root, id, splitMode = false) {
     if (!isCurrent()) return;
     const tab = event.target.closest('[data-customer-tab]');
     if (tab) return setTab(tab.dataset.customerTab);
+    const newTransaction = event.target.closest('[data-customer-new-transaction]');
+    if (newTransaction) {
+      const menu = $('#customer-new-transaction-menu', root);
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    const moreButton = event.target.closest('[data-customer-more]');
+    if (moreButton) {
+      const menu = $('#customer-more-menu', root);
+      if (menu) menu.classList.toggle('open');
+      return;
+    }
+    const create = event.target.closest('[data-customer-create]');
+    if (create) {
+      const menu = $('#customer-new-transaction-menu', root);
+      if (menu) menu.classList.remove('open');
+      const kind = create.dataset.customerCreate;
+      if (kind === 'invoice') invoiceForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'payment') paymentForm('payments-received', { party: id });
+      else if (kind === 'quote') quoteForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'sales-order') salesOrderForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'delivery-challan') docMasterDetail($('#pg'), 'delivery-challans', 'new', false, { customerId: id });
+      else if (kind === 'recurring-invoice') recurringInvoiceForm(null, $('#pg'), null, { customerId: id });
+      else if (kind === 'credit-note') docMasterDetail($('#pg'), 'credit-notes', 'new', false, { customerId: id });
+      else if (kind === 'expense') expenseForm(null);
+      else if (kind === 'project') projectModal(null, null, id);
+      return;
+    }
+    const moreAction = event.target.closest('[data-customer-more-action]');
+    if (moreAction) {
+      const action = moreAction.dataset.customerMoreAction;
+      const menu = $('#customer-more-menu', root);
+      if (menu) menu.classList.remove('open');
+      if (action === 'portal') return customerPortalModal(id);
+      if (action === 'inactive') {
+        try {
+          await api(`customers/${id}/${customer.active ? 'deactivate' : 'activate'}/`, { method: 'POST', body: {} });
+          toast(customer.active ? 'Customer marked inactive.' : 'Customer marked active.', 'ok');
+          customer.active = !customer.active;
+          setTab(activeTab);
+        } catch (error) { toast(error.message || 'Could not update customer status.', 'err'); }
+        return;
+      }
+      if (action === 'clone') {
+        try {
+          const copy = { ...customer };
+          delete copy.id;
+          delete copy.billed;
+          delete copy.outstanding;
+          delete copy.overdue;
+          copy.name = `${customer.name} (Copy)`;
+          await api('customers/', { method: 'POST', body: copy });
+          toast('Customer cloned.', 'ok');
+          if (typeof route === 'function') route();
+        } catch (error) { toast(error.message || 'Could not clone customer.', 'err'); }
+        return;
+      }
+      if (action === 'delete') {
+        if (!(await confirmBox({ title: `Delete ${customer.name}?`, message: 'This cannot be undone.', okText: 'Delete', danger: true }))) return;
+        try {
+          await api(`customers/${id}/`, { method: 'DELETE' });
+          toast('Customer deleted.', 'ok');
+          location.hash = '#/sales/customers';
+          if (typeof route === 'function') route();
+        } catch (error) { toast(error.message || 'Could not delete customer.', 'err'); }
+        return;
+      }
+    }
     if (event.target.closest('[data-customer-back]')) {
       if (splitMode) {
         const splitView = root.closest('.split-view-container');
@@ -6312,6 +6600,30 @@ async function customerMasterDetail(root, id, splitMode = false) {
     }
     if (event.target.closest('[data-customer-payment]')) {
       paymentForm('payments-received', { party: id });
+      return;
+    }
+    const editComment = event.target.closest('[data-customer-comment-edit]');
+    if (editComment) {
+      const current = editComment.dataset.content || '';
+      const updated = prompt('Edit comment', current);
+      if (updated != null && updated.trim()) {
+        try {
+          await api(`customers/${id}/comments/`, { method: 'PATCH', body: { comment_id: Number(editComment.dataset.customerCommentEdit), content: updated.trim() } });
+          toast('Comment updated.', 'ok');
+          loadComments();
+        } catch (error) { toast(error.message || 'Could not update comment.', 'err'); }
+      }
+      return;
+    }
+    const deleteComment = event.target.closest('[data-customer-comment-delete]');
+    if (deleteComment) {
+      if (await confirmBox({ title: 'Delete comment?', message: 'This comment will be removed.', okText: 'Delete', danger: true })) {
+        try {
+          await api(`customers/${id}/comments/`, { method: 'DELETE', body: { comment_id: Number(deleteComment.dataset.customerCommentDelete) } });
+          toast('Comment deleted.', 'ok');
+          loadComments();
+        } catch (error) { toast(error.message || 'Could not delete comment.', 'err'); }
+      }
       return;
     }
     if (event.target.closest('[data-customer-delete]')) {

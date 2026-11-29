@@ -12197,7 +12197,7 @@ function initItemTableStockTracker(tbody, items, whList, onCalc) {
   };
 }
 
-async function recurringInvoiceForm(id, targetEl, onDone) {
+async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
   if (typeof targetEl === 'function') {
     onDone = targetEl;
@@ -12226,7 +12226,7 @@ async function recurringInvoiceForm(id, targetEl, onDone) {
     : (customFieldResponse && Array.isArray(customFieldResponse.results) ? customFieldResponse.results : []);
   const recLocations = Array.isArray(businessLocations) ? businessLocations : [];
   const recBusinessLocationId = defaultBusinessLocationId(recLocations, rec?.business_location_id, !rec);
-  const rCustomer = rec ? (rec.customer_id || rec.customer) : '';
+  const rCustomer = rec ? (rec.customer_id || rec.customer) : (extraOpts.customerId || '');
   const rProfileName = rec ? (rec.profile_name || rec.name || '') : '';
   const rOrderNum = rec ? (rec.order_number || '') : '';
   const rRepeatEvery = rec ? (rec.repeat_every != null ? rec.repeat_every : 1) : 1;
@@ -13982,7 +13982,7 @@ function openItemBulkActionsModal(tbody, onDone) {
 }
 window.openItemBulkActionsModal = openItemBulkActionsModal;
 
-async function quoteForm(id, targetEl, onDone) {
+async function quoteForm(id, targetEl, onDone, extraOpts = {}) {
   if (typeof targetEl === 'function') {
     onDone = targetEl;
     targetEl = null;
@@ -14019,7 +14019,7 @@ async function quoteForm(id, targetEl, onDone) {
   );
   const qSeries = qSeriesOption?.name || '';
   const qNumber = rec ? rec.number : ((nextNum && !nextNum.requires_customer_type) ? (nextNum.next_number || '') : '');
-  const qCustomer = rec ? (rec.party_id || rec.customer_id) : '';
+  const qCustomer = rec ? (rec.party_id || rec.customer_id) : (extraOpts.customerId || '');
   const qLocation = qBusinessLocation?.name || (rec ? (rec.location || 'HO Kottayam') : 'HO Kottayam');
   const qBranch = rec ? (rec.branch || '') : '';
   const qPos = rec ? (rec.place_of_supply || (APP.org && APP.org.state) || 'Kerala') : ((APP.org && APP.org.state) || 'Kerala');
@@ -15466,7 +15466,7 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
   const soBranch = rec ? (rec.branch || '') : (srcQuote ? (srcQuote.branch || '') : '');
   const soSeries = soSeriesOption?.name || '';
   const soNumber = rec ? rec.number : ((nextNum && !nextNum.requires_customer_type) ? (nextNum.next_number || '') : '');
-  const soCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : '');
+  const soCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : (extraOpts.customerId || ''));
   const soDate = rec ? rec.date : (window.APP && window.APP.today ? window.APP.today : new Date().toISOString().slice(0, 10));
   const soShipDate = rec ? (rec.expected_shipment_date || '') : (srcQuote ? (srcQuote.expiry_date || '') : '');
   const soRefNum = rec ? (rec.reference_number || rec.order_number || '') : (srcQuote ? (srcQuote.reference_number || srcQuote.number) : '');
@@ -17708,7 +17708,7 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
   const invBusinessLocation = invBusinessLocations.find(item => String(item.id) === invBusinessLocationId);
   const invLocation = invBusinessLocation?.name || rec?.location || srcQuote?.location || srcSO?.location || 'HO Kottayam';
   const invNum = rec ? rec.number : ((nextNum && !nextNum.requires_customer_type) ? (nextNum.next_number || '') : '');
-  const invCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : (srcSO ? srcSO.customer_id : ''));
+  const invCustomer = rec ? (rec.customer_id || rec.party_id) : (srcQuote ? (srcQuote.customer_id || srcQuote.party_id) : (srcSO ? srcSO.customer_id : (extraOpts.customerId || '')));
   const invDate = rec ? rec.date : (window.APP && window.APP.today ? window.APP.today : new Date().toISOString().slice(0, 10));
   const invDueDate = rec ? (rec.due_date || '') : invDate;
   const invTerms = rec ? (rec.terms || 'Due on Receipt') : (srcQuote ? (srcQuote.terms || 'Due on Receipt') : (srcSO ? (srcSO.terms || 'Due on Receipt') : 'Due on Receipt'));

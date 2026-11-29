@@ -104,7 +104,22 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
         self.assertIn("communication-character-count", content)
         with open(self.template_index, 'r', encoding='utf-8') as f:
             template = f.read()
-        self.assertIn("pages.js' %}?v=2.4.9", template)
+        self.assertIn("pages.js' %}?v=2.4.10", template)
+
+    def test_customer_white_preview_and_full_table(self):
+        with open(self.static_pages_js, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("customer-full-table", content)
+        self.assertIn("data-customer-import", content)
+        self.assertIn("data-customer-table-view", content)
+        self.assertIn("data-customer-new-transaction", content)
+        self.assertIn("data-customer-more", content)
+        self.assertIn("Customer Information", content)
+        self.assertIn("Activity Timeline", content)
+        with open(os.path.join(self.base_dir, 'static', 'books', 'css', 'app.css'), 'r', encoding='utf-8') as f:
+            css = f.read()
+        self.assertIn("background: #ffffff;", css)
+        self.assertIn(".customer-overview-grid", css)
 
     def test_sales_purchase_three_card_layout(self):
         with open(self.static_forms_js, 'r', encoding='utf-8') as f:
@@ -138,14 +153,14 @@ class DuplicateCustomerFormsTestCase(SimpleTestCase):
             t_content = f.read()
         self.assertIn("core.js' %}?v=2.2.8", t_content)
         self.assertIn("forms.js' %}?v=2.3.21", t_content)
-        self.assertIn("app.css' %}?v=2.3.7", t_content)
-        self.assertIn("pages.js' %}?v=2.4.9", t_content)
+        self.assertIn("app.css' %}?v=2.3.8", t_content)
+        self.assertIn("pages.js' %}?v=2.4.10", t_content)
         self.assertIn("app.js' %}?v=2.3.6", t_content)
 
         with open(self.frontend_index, 'r', encoding='utf-8') as f:
             fe_content = f.read()
         self.assertIn("core.js?v=2.2.8", fe_content)
         self.assertIn("forms.js?v=2.3.21", fe_content)
-        self.assertIn("app.css?v=2.3.7", fe_content)
-        self.assertIn("pages.js?v=2.4.9", fe_content)
+        self.assertIn("app.css?v=2.3.8", fe_content)
+        self.assertIn("pages.js?v=2.4.10", fe_content)
         self.assertIn("app.js?v=2.3.6", fe_content)

@@ -214,7 +214,7 @@ const ROUTES = {
   'settings/number-series': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'number-series', 'Transaction Number Series', renderNumberSeriesPage) : null,
   'settings/business-locations': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'branches', 'Branches', renderBusinessLocationsPage) : null,
   'settings/branches': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'branches', 'Branches', renderBusinessLocationsPage) : null,
-  'settings/pdf-templates': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'pdf-templates', 'PDF Templates', renderPdfTemplatesPage) : null,
+  'settings/pdf-templates': r => typeof renderSettingsShell === 'function' && typeof window.renderPdfTemplatesPage === 'function' ? renderSettingsShell(r, 'pdf-templates', 'PDF Templates', window.renderPdfTemplatesPage) : null,
   'settings/email-notifications': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'email-notifications', 'Email Notifications', renderNotificationsPage) : null,
   'settings/sms-notifications': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'sms-notifications', 'SMS Notifications', renderNotificationsPage) : null,
   'settings/digital-signature': r => typeof renderSettingsShell === 'function' ? renderSettingsShell(r, 'digital-signature', 'Digital Signature', renderDigitalSignaturePage) : null,

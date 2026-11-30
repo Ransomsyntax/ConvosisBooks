@@ -55,7 +55,7 @@ from .models import (
     GSTRReturn, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem, LockDate,
     ManagedDocument, MODES, Organization, CommunicationEvent, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
     PriceList, Project, ProjectMilestone, ProjectStaff, ProjectTask, ProjectTaskAssignment,
-    PurchaseOrder, PurchaseOrderLine, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
+    PDFTemplate, PurchaseOrder, PurchaseOrderLine, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
     RetainerInvoice, RetainerInvoiceAllocation, RetainerInvoiceLine, RetainerPayment, Role, SalesOrder,
     SalesOrderLine, SecurityBackupRecord, Sequence, StockMovement, SubscriptionInvoice, TenantSubscription, TimeLog, UserInvitation, UserProfile, OTPVerification, Vendor, VendorCredit,
     VendorCreditLine, VendorPortalAccess, Warehouse, WebhookConfig, WorkflowRule,
@@ -64,6 +64,7 @@ from .models import (
 )
 from .services import bill_qs, invoice_qs, next_number, paid_expr, retainer_qs
 from .job_queue import enqueue_job
+from . import pdf_templates as pdf_template_engine
 
 Z = Decimal('0.00')
 MODE_KEYS = [m[0] for m in MODES]
@@ -9373,6 +9374,7 @@ class RecurringInvoiceResource(Resource):
         cf_labels, cf_pdf = _custom_fields_metadata(o.organization, 'recurring_invoices')
         return {
             'id': o.pk, 'profile_name': o.profile_name, 'name': o.profile_name, 'customer_id': o.customer_id,
+            'invoice_pdf_template_id': o.invoice_pdf_template_id,
             'customer_name': o.customer.name, 'frequency': o.frequency,
             'frequency_label': freq_disp,
             'branch': getattr(o, 'branch', '') or '',
@@ -9496,6 +9498,12 @@ class RecurringInvoiceResource(Resource):
             c.err('business_location_id', 'Select an active business location in your organization.')
         elif business_location and not _user_can_access_business_location(user, business_location):
             c.err('business_location_id', 'You are not assigned to this business location.')
+        invoice_pdf_template_id = c.integer('invoice_pdf_template_id', lo=1)
+        invoice_pdf_template = PDFTemplate.objects.filter(
+            pk=invoice_pdf_template_id, organization=user_org, module_type='invoices',
+        ).first() if invoice_pdf_template_id else None
+        if invoice_pdf_template_id and not invoice_pdf_template:
+            c.err('invoice_pdf_template_id', 'Select an invoice PDF template in your organization.')
         notes = c.text('notes', max_len=2000)
         terms = c.text('terms', max_len=2000)
         max_occ = c.integer('max_occurrences', lo=1)
@@ -9569,6 +9577,7 @@ class RecurringInvoiceResource(Resource):
             business_location=business_location,
             profile_name=pname,
             customer=cust,
+            invoice_pdf_template=invoice_pdf_template,
             frequency=freq,
             branch=branch,
             location=str(data.get('location') or (business_location.name if business_location else 'HO Kottayam')).strip(),
@@ -9663,6 +9672,14 @@ class RecurringInvoiceResource(Resource):
                 obj.business_location = business_location
                 if business_location:
                     obj.location = business_location.name
+        if 'invoice_pdf_template_id' in data:
+            invoice_pdf_template_id = c.integer('invoice_pdf_template_id', lo=1)
+            invoice_pdf_template = PDFTemplate.objects.filter(
+                pk=invoice_pdf_template_id, organization=user_org, module_type='invoices',
+            ).first() if invoice_pdf_template_id else None
+            if invoice_pdf_template_id and not invoice_pdf_template:
+                c.err('invoice_pdf_template_id', 'Select an invoice PDF template in your organization.')
+            obj.invoice_pdf_template = invoice_pdf_template
         if 'location' in data:
             obj.location = str(data.get('location') or 'HO Kottayam').strip()
         if 'order_number' in data:
@@ -13316,6 +13333,12 @@ def _validate_communication_recipients(recipients):
             raise ApiError(400, f'Invalid recipient email address: {recipient}')
 
 def _generic_document_pdf(doc, kind, org):
+    if kind in pdf_template_engine.MODULE_LABELS:
+        template = getattr(doc, 'pdf_template', None) if kind == 'invoices' else None
+        if not template or template.organization_id != org.pk or template.module_type != kind:
+            template = _default_pdf_template(org, kind)
+        return pdf_template_engine.render_document_pdf(doc, kind, org, template)
+
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import A4
@@ -13349,6 +13372,291 @@ def _generic_document_pdf(doc, kind, org):
     elements.append(table)
     document.build(elements)
     return output.getvalue()
+
+def _pdf_template_data(template):
+    return {
+        'id': template.pk,
+        'name': template.name,
+        'description': template.description,
+        'module_type': template.module_type,
+        'template_type': 'system' if template.is_system else 'custom',
+        'configuration': template.configuration,
+        'is_default': template.is_default,
+        'is_system': template.is_system,
+        'created_by': template.created_by.get_username() if template.created_by else '',
+        'updated_by': template.updated_by.get_username() if template.updated_by else '',
+        'created_at': template.created_at,
+        'updated_at': template.updated_at,
+    }
+
+def _legacy_pdf_template_configuration(org, module):
+    legacy_key = module.replace('-', '_')
+    legacy = (org.pdf_templates or {}).get(legacy_key, {})
+    if not isinstance(legacy, dict):
+        legacy = {}
+    config = pdf_template_engine.default_configuration()
+    legacy_map = {
+        'paper_size': 'page_size',
+        'orientation': 'orientation',
+        'primary_color': 'primary_color',
+        'font': 'font_family',
+        'header_text': 'header_text',
+        'footer_text': 'footer_text',
+    }
+    for source, target in legacy_map.items():
+        if source in legacy:
+            config[target] = legacy[source]
+    legacy_visibility = {
+        'show_logo': 'company',
+        'show_terms': 'terms',
+        'show_notes': 'notes',
+        'show_signature': 'signature',
+    }
+    for source, target in legacy_visibility.items():
+        if source in legacy:
+            config['visibility'][target] = bool(legacy[source])
+    try:
+        return pdf_template_engine.validate_configuration(config)
+    except ValidationError:
+        logger.warning('Ignoring invalid legacy PDF template settings for organization %s, module %s', org.pk, module)
+        return pdf_template_engine.default_configuration()
+
+def _default_pdf_template(org, module):
+    template = PDFTemplate.objects.filter(
+        organization=org, module_type=module, is_default=True,
+    ).first()
+    if template:
+        return template
+
+    label = dict(PDFTemplate.MODULES).get(module)
+    if not label:
+        raise ApiError(400, 'Unsupported PDF template module.')
+    template, _ = PDFTemplate.objects.get_or_create(
+        organization=org,
+        module_type=module,
+        name=f'{label} Standard',
+        defaults={
+            'description': f'Standard PDF template for {label.lower()}.',
+            'configuration': _legacy_pdf_template_configuration(org, module),
+            'is_default': True,
+            'is_system': True,
+        },
+    )
+    if not template.is_default:
+        template.is_default = True
+        template.save(update_fields=['is_default', 'updated_at'])
+    return template
+
+def _ensure_pdf_template_defaults(org):
+    for module, _label in PDFTemplate.MODULES:
+        _default_pdf_template(org, module)
+
+def _pdf_template_module(value):
+    module = str(value or '').strip()
+    if module not in dict(PDFTemplate.MODULES):
+        raise ApiError(400, 'Unsupported PDF template module.')
+    return module
+
+def _pdf_template_config(value):
+    try:
+        return pdf_template_engine.validate_configuration(value)
+    except ValidationError as error:
+        raise ApiError(400, str(error))
+
+@api_view
+def pdf_templates_view(request):
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    if request.method == 'GET':
+        _ensure_pdf_template_defaults(org)
+        module = request.GET.get('module')
+        templates = PDFTemplate.objects.select_related('created_by', 'updated_by').filter(organization=org)
+        if module:
+            templates = templates.filter(module_type=_pdf_template_module(module))
+        return j({'templates': [_pdf_template_data(template) for template in templates]})
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    data = body(request)
+    module = _pdf_template_module(data.get('module_type'))
+    name = str(data.get('name') or '').strip()
+    if not name or len(name) > 120:
+        raise ApiError(400, 'Template name is required and must be 120 characters or fewer.')
+    config = _pdf_template_config(data.get('configuration') or {})
+    is_default = bool(data.get('is_default', False))
+    try:
+        with transaction.atomic():
+            if is_default:
+                PDFTemplate.objects.filter(organization=org, module_type=module, is_default=True).update(is_default=False)
+            template = PDFTemplate.objects.create(
+                organization=org,
+                name=name,
+                description=str(data.get('description') or '').strip()[:2000],
+                module_type=module,
+                configuration=config,
+                is_default=is_default,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+    except IntegrityError:
+        raise ApiError(409, 'A template with this name already exists for the selected module.')
+    services.log_audit(request.user, 'create', 'PDFTemplate', template.pk, f'Created PDF template {template.name}', org=org)
+    return j({'template': _pdf_template_data(template)}, 201)
+
+@api_view
+def pdf_template_detail_view(request, pk):
+    org = get_user_org(request.user, request=request)
+    template = PDFTemplate.objects.select_related('created_by', 'updated_by').filter(pk=pk, organization=org).first()
+    if not template:
+        raise ApiError(404, 'PDF template not found.')
+    if request.method == 'GET':
+        return j({'template': _pdf_template_data(template)})
+    if request.method in ('PUT', 'PATCH'):
+        check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+        data = body(request)
+        name = str(data.get('name', template.name)).strip()
+        if not name or len(name) > 120:
+            raise ApiError(400, 'Template name is required and must be 120 characters or fewer.')
+        module = _pdf_template_module(data.get('module_type', template.module_type))
+        config = _pdf_template_config(data.get('configuration', template.configuration))
+        try:
+            with transaction.atomic():
+                old_module = template.module_type
+                was_default = template.is_default
+                make_default = bool(data.get('is_default', template.is_default))
+                if template.is_default:
+                    template.is_default = False
+                    template.save(update_fields=['is_default', 'updated_at'])
+                if module != old_module and was_default:
+                    old_replacement = PDFTemplate.objects.filter(
+                        organization=org, module_type=old_module,
+                    ).exclude(pk=template.pk).order_by('-created_at', 'pk').first()
+                    if old_replacement:
+                        old_replacement.is_default = True
+                        old_replacement.save(update_fields=['is_default', 'updated_at'])
+                if make_default:
+                    PDFTemplate.objects.filter(
+                        organization=org, module_type=module, is_default=True,
+                    ).update(is_default=False)
+                template.name = name
+                template.description = str(data.get('description', template.description) or '').strip()[:2000]
+                template.module_type = module
+                template.configuration = config
+                template.is_default = make_default
+                template.updated_by = request.user
+                template.save()
+        except IntegrityError:
+            raise ApiError(409, 'A template with this name already exists for the selected module.')
+        services.log_audit(request.user, 'update', 'PDFTemplate', template.pk, f'Updated PDF template {template.name}', org=org)
+        return j({'template': _pdf_template_data(template)})
+    if request.method == 'DELETE':
+        check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+        if template.is_system:
+            raise ApiError(409, 'The system template cannot be deleted.')
+        with transaction.atomic():
+            remaining = PDFTemplate.objects.filter(
+                organization=org, module_type=template.module_type,
+            ).exclude(pk=template.pk)
+            if not remaining.exists():
+                raise ApiError(409, 'At least one template must remain for this module.')
+            if template.is_default:
+                replacement = remaining.order_by('-created_at', 'pk').first()
+                replacement.is_default = True
+                replacement.save(update_fields=['is_default', 'updated_at'])
+            template.delete()
+        services.log_audit(request.user, 'delete', 'PDFTemplate', pk, 'Deleted PDF template', org=org)
+        return j({'status': 'deleted'})
+    raise ApiError(405, 'Method not allowed.')
+
+@api_view
+def pdf_template_duplicate_view(request, pk):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    org = get_user_org(request.user, request=request)
+    source = PDFTemplate.objects.filter(pk=pk, organization=org).first()
+    if not source:
+        raise ApiError(404, 'PDF template not found.')
+    data = body(request)
+    name = str(data.get('name') or f'Copy of {source.name}').strip()
+    if not name or len(name) > 120:
+        raise ApiError(400, 'Template name is required and must be 120 characters or fewer.')
+    try:
+        template = PDFTemplate.objects.create(
+            organization=org,
+            name=name,
+            description=source.description,
+            module_type=source.module_type,
+            configuration=source.configuration,
+            created_by=request.user,
+            updated_by=request.user,
+        )
+    except IntegrityError:
+        raise ApiError(409, 'A template with this name already exists for the selected module.')
+    services.log_audit(request.user, 'create', 'PDFTemplate', template.pk, f'Duplicated PDF template {source.name}', org=org)
+    return j({'template': _pdf_template_data(template)}, 201)
+
+@api_view
+def pdf_template_default_view(request, pk):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    org = get_user_org(request.user, request=request)
+    with transaction.atomic():
+        template = PDFTemplate.objects.select_for_update().filter(pk=pk, organization=org).first()
+        if not template:
+            raise ApiError(404, 'PDF template not found.')
+        PDFTemplate.objects.filter(
+            organization=org, module_type=template.module_type, is_default=True,
+        ).exclude(pk=template.pk).update(is_default=False)
+        template.is_default = True
+        template.updated_by = request.user
+        template.save(update_fields=['is_default', 'updated_by', 'updated_at'])
+    services.log_audit(request.user, 'update', 'PDFTemplate', template.pk, f'Set PDF template {template.name} as default', org=org)
+    return j({'template': _pdf_template_data(template)})
+
+@api_view
+def pdf_template_render_view(request, module, document_id):
+    module = _pdf_template_module(module)
+    resource_permissions = {
+        'quotes': 'quotes',
+        'sales-orders': 'sales-orders',
+        'invoices': 'invoices',
+        'recurring-invoices': 'recurring-invoices',
+        'purchase-orders': 'purchase-orders',
+        'bills': 'bills',
+    }
+    check_permission(request, resource_name=resource_permissions[module], action_name='view')
+    org = get_user_org(request.user, request=request)
+    model = COMMUNICATION_MODELS[module]
+    doc = model.objects.filter(pk=document_id, organization=org).first()
+    if not doc:
+        raise ApiError(404, 'Document not found.')
+    _ensure_pdf_template_defaults(org)
+    template_id = request.GET.get('template_id')
+    if template_id:
+        try:
+            template_id = int(template_id)
+        except (TypeError, ValueError):
+            raise ApiError(400, 'A valid PDF template id is required.')
+        template = PDFTemplate.objects.filter(
+            pk=template_id, organization=org, module_type=module,
+        ).first()
+        if not template:
+            raise ApiError(404, 'PDF template not found for this module.')
+    else:
+        template = getattr(doc, 'pdf_template', None) if module == 'invoices' else None
+        if not template or template.organization_id != org.pk or template.module_type != module:
+            template = _default_pdf_template(org, module)
+    pdf_bytes = pdf_template_engine.render_document_pdf(doc, module, org, template)
+    filename = slugify(f'{module}-{getattr(doc, "number", "") or getattr(doc, "profile_name", doc.pk)}') or 'document'
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
+    disposition = 'attachment' if request.GET.get('download') == '1' else 'inline'
+    response['Content-Disposition'] = f'{disposition}; filename="{filename}.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 @api_view
 def communication_compose_view(request):

@@ -6488,9 +6488,8 @@ async function customerMasterDetail(root, id, splitMode = false) {
       </details>`).join('')}
     </div>`;
     transactionSections.forEach(section => {
-      if (transactionState[section.key] && transactionState[section.key].loaded) {
-        renderTransactionSection(section);
-      }
+      const state = transactionState[section.key];
+      if (state && (state.loaded || state.error)) renderTransactionSection(section);
     });
     content.querySelectorAll('details[data-customer-section]').forEach(details => {
       details.addEventListener('toggle', () => {

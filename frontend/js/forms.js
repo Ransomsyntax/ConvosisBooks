@@ -8956,16 +8956,15 @@ async function accountForm(id, onDone, onCancel) {
   let isSaved = false;
 
   function buildTypeDropdownHtml(selectedSubType) {
-    let html = '<div style="max-height:260px;overflow-y:auto;">';
+    let html = '';
     for (const [at, stList] of Object.entries(ACCOUNT_SUB_TYPES)) {
       const info = ACCOUNT_TYPE_INFO[at] || {};
-      html += `<div style="padding:4px 8px;font-size:11px;font-weight:700;color:var(--tx-muted);background:var(--bg-subtle);position:sticky;top:0;">${info.label || at.toUpperCase()}</div>`;
+      html += `<div class="acct-type-group-heading">${info.label || at.toUpperCase()}</div>`;
       for (const st of stList) {
         const sel = selectedSubType === st.value ? 'background:var(--accent);color:#fff;' : '';
         html += `<div class="acct-type-opt" data-sub="${esc(st.value)}" data-type="${esc(at)}" style="padding:8px 12px;cursor:pointer;${sel}">${esc(st.label)}</div>`;
       }
     }
-    html += '</div>';
     return html;
   }
 
@@ -8989,28 +8988,30 @@ async function accountForm(id, onDone, onCancel) {
   }
 
   const parentOpts = [['', '— No parent —'], ...accountOptions.map(a => [a.id, `${a.code ? a.code + ' - ' : ''}${a.name}`])];
+  let cleanupAccountTypeDropdown = () => {};
 
   const modalEl = Modal.open({
     title: id ? 'Edit Account' : 'Create Account',
     wide: false,
     noFooter: false,
+    onClose: () => cleanupAccountTypeDropdown(),
     body: `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;">
         <div style="display:grid;gap:12px;">
           <div>
             <label class="zb-form-label" style="margin-bottom:4px;">Account Type*</label>
             <div style="position:relative;">
-              <div id="acct-type-display" class="in" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:38px;padding:6px 12px;" tabindex="0">
+              <div id="acct-type-display" class="in" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:38px;padding:6px 12px;" tabindex="0" aria-haspopup="listbox" aria-expanded="false">
                 <span id="acct-type-label">${esc(buildSubtypeDisplayName(initSubType) || 'Select account type')}</span>
                 <span>▾</span>
               </div>
               <input type="hidden" name="account_type" id="acct-type-hidden" value="${esc(initType)}">
               <input type="hidden" name="sub_type" id="acct-subtype-hidden" value="${esc(initSubType)}">
-              <div id="acct-type-dropdown" style="display:none;position:absolute;z-index:999;top:calc(100% + 2px);left:0;right:0;background:var(--surface);border:1px solid var(--bd);border-radius:8px;box-shadow:var(--shadow-lg);overflow:hidden;">
-                <div style="padding:8px 10px;border-bottom:1px solid var(--bd);">
-                  <input class="in" id="acct-type-search" type="text" placeholder="Search" style="width:100%;" autocomplete="off">
+              <div id="acct-type-dropdown" class="account-type-dropdown" style="display:none;">
+                <div class="account-type-search">
+                  <input class="in account-type-search-input" id="acct-type-search" type="text" placeholder="Search" autocomplete="off">
                 </div>
-                <div id="acct-type-list">${buildTypeDropdownHtml(initSubType)}</div>
+                <div id="acct-type-list" class="account-type-list" role="listbox">${buildTypeDropdownHtml(initSubType)}</div>
               </div>
             </div>
           </div>
@@ -9067,18 +9068,72 @@ async function accountForm(id, onDone, onCancel) {
   const infoCallout = modalEl.el.querySelector('#acct-info-callout');
   const searchInput = modalEl.el.querySelector('#acct-type-search');
   const typeList = modalEl.el.querySelector('#acct-type-list');
+  const searchContainer = modalEl.el.querySelector('.account-type-search');
   const isSubCheck = modalEl.el.querySelector('#acct-is-sub');
   const subAccountRow = modalEl.el.querySelector('#sub-account-row');
 
-  display.addEventListener('click', () => {
-    dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
-    if (dropdown.style.display === 'block') searchInput?.focus();
+  let accountTypeDropdownOpen = false;
+  const positionAccountTypeDropdown = () => {
+    if (!accountTypeDropdownOpen || !display.isConnected) return;
+    const rect = display.getBoundingClientRect();
+    const viewportPadding = 8;
+    const width = Math.min(rect.width, window.innerWidth - viewportPadding * 2);
+    const left = Math.max(viewportPadding, Math.min(rect.left, window.innerWidth - width - viewportPadding));
+    dropdown.style.width = `${width}px`;
+    dropdown.style.left = `${left}px`;
+    const availableBelow = Math.max(0, window.innerHeight - rect.bottom - viewportPadding - 4);
+    const availableAbove = Math.max(0, rect.top - viewportPadding - 4);
+    const desiredHeight = Math.min(300, searchContainer.offsetHeight + Math.min(typeList.scrollHeight, 260) + 2);
+    const openBelow = availableBelow >= desiredHeight || availableBelow >= availableAbove;
+    const availableHeight = openBelow ? availableBelow : availableAbove;
+    const maxHeight = Math.min(300, availableHeight);
+    dropdown.style.maxHeight = `${maxHeight}px`;
+    typeList.style.maxHeight = `${Math.max(0, maxHeight - searchContainer.offsetHeight - 2)}px`;
+    const popupHeight = Math.min(dropdown.scrollHeight, maxHeight);
+    dropdown.style.top = openBelow
+      ? `${rect.bottom + 4}px`
+      : `${Math.max(viewportPadding, rect.top - popupHeight - 4)}px`;
+  };
+  const closeAccountTypeDropdown = () => {
+    accountTypeDropdownOpen = false;
+    dropdown.style.display = 'none';
+    display.setAttribute('aria-expanded', 'false');
+  };
+  const openAccountTypeDropdown = () => {
+    accountTypeDropdownOpen = true;
+    dropdown.style.display = 'flex';
+    display.setAttribute('aria-expanded', 'true');
+    positionAccountTypeDropdown();
+    searchInput?.focus();
+  };
+  const toggleAccountTypeDropdown = () => {
+    if (accountTypeDropdownOpen) closeAccountTypeDropdown();
+    else openAccountTypeDropdown();
+  };
+  const handleAccountTypeOutsideClick = event => {
+    if (!display.contains(event.target) && !dropdown.contains(event.target)) {
+      closeAccountTypeDropdown();
+    }
+  };
+  display.addEventListener('click', toggleAccountTypeDropdown);
+  display.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleAccountTypeDropdown();
+    }
   });
-  display.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none'; }});
 
-  document.addEventListener('click', e => {
-    if (!display.contains(e.target) && !dropdown.contains(e.target)) dropdown.style.display = 'none';
-  }, { capture: true });
+  document.addEventListener('click', handleAccountTypeOutsideClick, { capture: true });
+  window.addEventListener('resize', positionAccountTypeDropdown);
+  window.addEventListener('scroll', positionAccountTypeDropdown, true);
+  document.body.appendChild(dropdown);
+  cleanupAccountTypeDropdown = () => {
+    closeAccountTypeDropdown();
+    document.removeEventListener('click', handleAccountTypeOutsideClick, { capture: true });
+    window.removeEventListener('resize', positionAccountTypeDropdown);
+    window.removeEventListener('scroll', positionAccountTypeDropdown, true);
+    dropdown.remove();
+  };
 
   if (searchInput) {
     searchInput.addEventListener('input', () => {
@@ -9087,7 +9142,7 @@ async function accountForm(id, onDone, onCancel) {
         const label = (opt.textContent || '').toLowerCase();
         opt.style.display = !q || label.includes(q) ? '' : 'none';
       });
-      typeList.querySelectorAll('[style*="sticky"]').forEach(hdr => {
+      typeList.querySelectorAll('.acct-type-group-heading').forEach(hdr => {
         const nextOpts = [];
         let el = hdr.nextElementSibling;
         while (el && el.classList.contains('acct-type-opt')) { nextOpts.push(el); el = el.nextElementSibling; }
@@ -9103,7 +9158,7 @@ async function accountForm(id, onDone, onCancel) {
       hiddenType.value = at;
       hiddenSubType.value = st;
       labelSpan.textContent = opt.textContent.trim();
-      dropdown.style.display = 'none';
+      closeAccountTypeDropdown();
       infoCallout.innerHTML = buildInfoCallout(st, at);
       // Highlight selected
       typeList.querySelectorAll('.acct-type-opt').forEach(o => o.style.cssText = o.style.cssText.replace(/background:[^;]+;color:[^;]+;/g, ''));

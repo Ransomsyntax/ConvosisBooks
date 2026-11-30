@@ -6084,20 +6084,23 @@ async function renderBusinessLocationsPage(container) {
       if (!seriesDropdownOpen) return;
       const rect = seriesPicker.getBoundingClientRect();
       const viewportPadding = 8;
-      const width = Math.max(320, Math.min(rect.width, window.innerWidth - viewportPadding * 2));
+      const width = Math.min(Math.max(320, rect.width), window.innerWidth - viewportPadding * 2);
       const left = Math.max(viewportPadding, Math.min(rect.left, window.innerWidth - width - viewportPadding));
-      const availableBelow = window.innerHeight - rect.bottom - viewportPadding - 4;
-      const availableAbove = rect.top - viewportPadding - 4;
-      const maxHeight = Math.max(220, Math.min(400, Math.max(availableBelow, availableAbove)));
+      const availableBelow = Math.max(0, window.innerHeight - rect.bottom - viewportPadding - 4);
+      const availableAbove = Math.max(0, rect.top - viewportPadding - 4);
+      const desiredHeight = Math.min(400, seriesDropdown.scrollHeight);
+      const openBelow = availableBelow >= desiredHeight || availableBelow >= availableAbove;
+      const availableHeight = openBelow ? availableBelow : availableAbove;
+      const maxHeight = Math.min(400, availableHeight);
       const searchHeight = seriesSearchInput.hidden ? 0 : (seriesSearchInput.offsetHeight || 38) + 12;
       seriesDropdown.style.width = `${width}px`;
-      seriesDropdown.style.minWidth = '320px';
+      seriesDropdown.style.minWidth = `${Math.min(320, width)}px`;
       seriesDropdown.style.left = `${left}px`;
       seriesDropdown.style.maxHeight = `${maxHeight}px`;
-      seriesOptionsList.style.maxHeight = `${Math.max(140, maxHeight - searchHeight - 20)}px`;
+      seriesOptionsList.style.maxHeight = `${Math.max(0, maxHeight - searchHeight - 20)}px`;
       seriesOptionsList.style.overflowY = 'auto';
       const popupHeight = Math.min(seriesDropdown.scrollHeight, maxHeight);
-      seriesDropdown.style.top = availableBelow >= popupHeight || availableBelow >= 220
+      seriesDropdown.style.top = openBelow
         ? `${rect.bottom + 4}px`
         : `${Math.max(viewportPadding, rect.top - popupHeight - 4)}px`;
     };

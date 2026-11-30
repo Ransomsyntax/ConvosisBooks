@@ -1273,8 +1273,25 @@ class PartyResource(Resource):
     def extra(self, c, data):
         return {}
 
-    def clean(self, data):
+    def clean(self, data, current=None):
         c = Cleaner(data)
+        vendor_treatments = [
+            'business_regular', 'business_composition', 'unregistered',
+            'overseas', 'sez',
+        ]
+        treatment_field = (
+            c.choice(
+                'gst_treatment',
+                vendor_treatments + (
+                    [current.gst_treatment]
+                    if current and current.gst_treatment not in vendor_treatments
+                    else []
+                ),
+                default=current.gst_treatment if current else 'business_regular',
+            )
+            if self.kind == 'vendor'
+            else c.text('gst_treatment', max_len=40, default='business_regular')
+        )
         out = {
             'code': c.text('code', max_len=60, upper=True),
             'name': c.text('name', True, 200, pattern=re.compile(r'^[^@#$%^*+=~`<>{}[\]\\]+$'), pattern_msg='Display Name cannot contain special characters like @, #, $, %, ^, *.'),
@@ -1292,7 +1309,7 @@ class PartyResource(Resource):
             'state': c.text('state', max_len=60),
             'gstin': c.text('gstin', max_len=15, upper=True, pattern=GSTIN_RE, pattern_msg='Enter a valid 15-character GSTIN.'),
             'pan': c.text('pan', max_len=10, upper=True, pattern=PAN_RE, pattern_msg='Enter a valid 10-character PAN.'),
-            'gst_treatment': c.text('gst_treatment', max_len=40, default='business_regular'),
+            'gst_treatment': treatment_field,
             'tax_preference': c.text('tax_preference', max_len=30, default='taxable'),
             'exemption_reason': c.text('exemption_reason', max_len=200),
             'currency': c.text('currency', max_len=10, default='INR'),
@@ -1312,6 +1329,26 @@ class PartyResource(Resource):
         if isinstance(data.get('documents_data'), list):
             out['documents_data'] = data['documents_data']
         out.update(self.extra(c, data))
+        if (
+            self.kind == 'vendor'
+            and (current is None or 'gst_treatment' in data)
+            and out['gst_treatment'] in ('business_regular', 'business_composition')
+            and (out.get('billing_country') or '').strip().casefold() == 'india'
+            and not out.get('gstin')
+            and (
+                current is None
+                or current.gst_treatment != out['gst_treatment']
+                or bool(current.gstin)
+            )
+        ):
+            c.err('gstin', 'GSTIN is required for a registered domestic vendor.')
+        if (
+            self.kind == 'vendor'
+            and 'gst_treatment' in data
+            and out['gst_treatment'] == 'consumer'
+            and (current is None or current.gst_treatment != 'consumer')
+        ):
+            c.err('gst_treatment', 'Select a valid GST treatment for this vendor.')
         if not out.get('state'):
             pos = out.get('place_of_supply') or out.get('source_of_supply') or data.get('billing_state') or ''
             if ']' in pos:
@@ -1403,7 +1440,10 @@ class PartyResource(Resource):
         gstin_val = str(rec.get('gstin') or '').strip().upper()
         if gstin_val in ('URP', 'UNREGISTERED', 'CONSUMER', 'NONE', 'NIL', 'NA', 'N/A', '-', 'NULL', 'NO', 'NOT REGISTERED', 'NOT AVAILABLE'):
             rec['gstin'] = ''
-            rec.setdefault('gst_treatment', 'consumer')
+            rec.setdefault(
+                'gst_treatment',
+                'unregistered' if self.kind == 'vendor' else 'consumer',
+            )
         elif gstin_val:
             gstin_val = re.sub(r'[^A-Z0-9]', '', gstin_val)
             if GSTIN_RE.match(gstin_val):
@@ -1501,7 +1541,7 @@ class PartyResource(Resource):
         return obj
 
     def update(self, obj, data, user):
-        cleaned = self.clean(data)
+        cleaned = self.clean(data, current=obj)
         for k, v in cleaned.items():
             setattr(obj, k, v)
         obj.save()
@@ -2493,6 +2533,8 @@ class DocResource(Resource):
             'id': party.pk, 'name': party.name, 'company': party.company,
             'email': party.email, 'phone': party.phone, 'gstin': party.gstin,
             'billing_address': party.billing_address, 'state': party.state,
+            'gst_treatment': getattr(party, 'gst_treatment', ''),
+            'billing_country': getattr(party, 'billing_country', 'India'),
         }
         if hasattr(party, 'shipping_address'):
             party_info['shipping_address'] = party.shipping_address
@@ -3578,10 +3620,14 @@ class QuoteResource(DocResource):
             ).first()
             if selected_series and not selected_series.business_location_id:
                 c.err('numbering_series_id', 'The selected transaction series must be assigned to the selected branch.')
+        expiry_date = c.date('expiry_date')
+        quote_date = c.date('date')
+        if expiry_date and quote_date and expiry_date < quote_date:
+            c.err('expiry_date', 'Expiry Date cannot be earlier than Quote Date.')
         return {
             'reference_number': c.text('reference_number', max_len=100) or '',
             'custom_fields_data': custom_fields,
-            'expiry_date': c.date('expiry_date'),
+            'expiry_date': expiry_date,
             'salesperson': c.text('salesperson', max_len=120) or '',
             'project_name': c.text('project_name', max_len=150) or '',
             'subject': c.text('subject', max_len=2000) or '',
@@ -3998,6 +4044,8 @@ class PaymentResource(Resource):
                 'email': getattr(p, 'email', '') or '',
                 'phone': getattr(p, 'phone', '') or '',
                 'state': getattr(p, 'state', '') or '',
+                'gst_treatment': getattr(p, 'gst_treatment', ''),
+                'billing_country': getattr(p, 'billing_country', 'India'),
             }
         r['allocations'] = [{'doc_id': getattr(a, self.doc_attr + '_id'), 'number': getattr(a, self.doc_attr).number,
                              'amount': a.amount} for a in o.allocations.select_related(self.doc_attr)]
@@ -7884,6 +7932,8 @@ class PurchaseOrderResource(Resource):
             'company': getattr(o.vendor, 'company_name', '') or getattr(o.vendor, 'company', '') or '',
             'billing_address': o.vendor.billing_address or '',
             'gstin': o.vendor.gstin or '',
+            'gst_treatment': getattr(o.vendor, 'gst_treatment', ''),
+            'billing_country': getattr(o.vendor, 'billing_country', 'India'),
             'email': o.vendor.email or '',
             'phone': o.vendor.phone or '',
             'state': o.vendor.state or '',
@@ -8299,6 +8349,19 @@ class ExpenseResource(Resource):
             'project_id': o.project_id, 'project_name': o.project.name if o.project_id else '',
             'billable_to_customer': o.billable_to_customer, 'invoice_id': o.invoice_id,
         }
+
+    def detail(self, o):
+        result = self.row(o)
+        if o.vendor_id:
+            result['party_details'] = {
+                'id': o.vendor_id,
+                'name': o.vendor.name,
+                'gstin': o.vendor.gstin,
+                'gst_treatment': o.vendor.gst_treatment,
+                'billing_country': o.vendor.billing_country,
+                'state': o.vendor.state,
+            }
+        return result
 
     def create(self, data, user):
         user_org = getattr(self, 'current_user_org', None) or get_user_org(user)
@@ -9105,6 +9168,8 @@ class VendorCreditResource(Resource):
             'company': getattr(o.vendor, 'company_name', '') or getattr(o.vendor, 'company', '') or '',
             'billing_address': getattr(o.vendor, 'billing_address', '') or '',
             'gstin': getattr(o.vendor, 'gstin', '') or '',
+            'gst_treatment': getattr(o.vendor, 'gst_treatment', ''),
+            'billing_country': getattr(o.vendor, 'billing_country', 'India'),
             'email': getattr(o.vendor, 'email', '') or '',
             'phone': getattr(o.vendor, 'phone', '') or '',
             'state': getattr(o.vendor, 'state', '') or '',
@@ -13263,10 +13328,31 @@ def _document_sequence_view(request, document_type, default_prefix, organization
 
     return j(services.preview_document_number(document_type, org=org))
 
+@api_view
 def dashboard_view(request):
     start, end = parse_range(request)
     org = get_user_org(request.user, request)
-    return j(services.dashboard(start, end, org=org))
+    location_id = (
+        request.GET.get('branch_id')
+        or request.GET.get('business_location_id')
+        or request.GET.get('location_id')
+    )
+    business_location = None
+    if location_id:
+        try:
+            location_id = int(location_id)
+        except (TypeError, ValueError):
+            raise ApiError(400, 'Choose a valid business location in your organization.')
+        business_location = Branch.objects.filter(
+            organization=org, pk=location_id
+        ).first() if org else None
+        if not business_location:
+            raise ApiError(400, 'Choose a valid business location in your organization.')
+        if not _user_can_access_business_location(request.user, business_location):
+            raise ApiError(403, 'You are not assigned to this business location.')
+    return j(services.dashboard(
+        start, end, org=org, business_location=business_location
+    ))
 
 @api_view
 def activity_view(request):

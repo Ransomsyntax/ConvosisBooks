@@ -50,6 +50,9 @@ from .models import (Account, AuditLog, BackgroundTask, BankAccount, BankFeedCon
 
 DEC = DecimalField(max_digits=14, decimal_places=2)
 Z = Decimal('0.00')
+POSTED_INVOICE_STATUSES = (
+    'sent', 'partial', 'paid', 'partially_paid', 'unpaid', 'overdue',
+)
 logger = logging.getLogger(__name__)
 
 def get_user_org(user, request=None):
@@ -3000,8 +3003,8 @@ def _aging(docs, today):
         b[idx] += bal
     return b
 
-def _period(s, e, org=None):
-    inv = Invoice.objects.filter(status='sent', date__range=(s, e))
+def _period(s, e, org=None, business_location=None):
+    inv = Invoice.objects.filter(status__in=POSTED_INVOICE_STATUSES, date__range=(s, e))
     bl = Bill.objects.filter(status='open', date__range=(s, e))
     if org:
         inv = inv.filter(organization=org)
@@ -3009,22 +3012,35 @@ def _period(s, e, org=None):
     else:
         inv = inv.none()
         bl = bl.none()
+    if business_location:
+        inv = inv.filter(business_location=business_location)
+        bl = bl.filter(business_location=business_location)
     rev, exp = _sum(inv, 'subtotal'), _sum(bl, 'subtotal')
     out_tax = _sum(inv, 'cgst') + _sum(inv, 'sgst') + _sum(inv, 'igst')
     in_tax = _sum(bl, 'cgst') + _sum(bl, 'sgst') + _sum(bl, 'igst')
     return {'revenue': rev, 'expenses': exp, 'profit': rev - exp, 'gst_payable': out_tax - in_tax}
 
-def dashboard(start, end, org=None):
+def dashboard(start, end, org=None, business_location=None):
     today = timezone.localdate()
     if not org:
         org = Organization.get()
     days = (end - start).days + 1
     p_end = start - timedelta(days=1)
     p_start = p_end - timedelta(days=days - 1)
-    cur, prev = _period(start, end, org=org), _period(p_start, p_end, org=org)
+    cur = _period(start, end, org=org, business_location=business_location)
+    prev = _period(p_start, p_end, org=org, business_location=business_location)
 
-    inv_open = list(invoice_qs(org=org).filter(status='sent', paid_sum__lt=F('total')))
-    bill_open = list(bill_qs(org=org).filter(status='open', paid_sum__lt=F('total')))
+    inv_open_qs = invoice_qs(org=org).filter(
+        status__in=POSTED_INVOICE_STATUSES, paid_sum__lt=F('total')
+    )
+    bill_open_qs = bill_qs(org=org).filter(
+        status='open', paid_sum__lt=F('total')
+    )
+    if business_location:
+        inv_open_qs = inv_open_qs.filter(business_location=business_location)
+        bill_open_qs = bill_open_qs.filter(business_location=business_location)
+    inv_open = list(inv_open_qs)
+    bill_open = list(bill_open_qs)
     rec_total = sum((i.total - q2(i.paid_sum) for i in inv_open), Z)
     pay_total = sum((b.total - q2(b.paid_sum) for b in bill_open), Z)
     rec_over = sum((i.total - q2(i.paid_sum) for i in inv_open if i.due_date < today), Z)
@@ -3034,6 +3050,13 @@ def dashboard(start, end, org=None):
     pay_made_qs = PaymentMade.objects.filter(organization=org) if org else PaymentMade.objects.none()
     inv_qs_m = Invoice.objects.filter(organization=org) if org else Invoice.objects.none()
     bill_qs_m = Bill.objects.filter(organization=org) if org else Bill.objects.none()
+    expense_qs = Expense.objects.filter(organization=org) if org else Expense.objects.none()
+    if business_location:
+        pay_rec_qs = pay_rec_qs.filter(business_location=business_location)
+        pay_made_qs = pay_made_qs.filter(business_location=business_location)
+        inv_qs_m = inv_qs_m.filter(business_location=business_location)
+        bill_qs_m = bill_qs_m.filter(business_location=business_location)
+        expense_qs = expense_qs.filter(business_location=business_location)
 
     cash = (org.opening_cash if org else Z) + _sum(pay_rec_qs, 'amount') - _sum(pay_made_qs, 'amount')
     opening = ((org.opening_cash if org else Z) + _sum(pay_rec_qs.filter(date__lt=start), 'amount')
@@ -3052,22 +3075,42 @@ def dashboard(start, end, org=None):
 
     bucket(pay_rec_qs.filter(date__range=(start, end)).values_list('date', 'amount'), c_in)
     bucket(pay_made_qs.filter(date__range=(start, end)).values_list('date', 'amount'), c_out)
-    bucket(inv_qs_m.filter(status='sent', date__range=(start, end)).values_list('date', 'subtotal'), rev_m)
-    bucket(bill_qs_m.filter(status='open', date__range=(start, end)).values_list('date', 'subtotal'), exp_m)
+    revenue_rows = list(
+        inv_qs_m.filter(
+            status__in=POSTED_INVOICE_STATUSES, date__range=(start, end)
+        ).values_list('date', 'subtotal')
+    )
+    expense_rows = list(
+        expense_qs.filter(date__range=(start, end)).values_list('date', 'amount')
+    )
+    bucket(revenue_rows, rev_m)
+    bucket(expense_rows, exp_m)
     labels = [date(y, m, 1).strftime('%b %y') for y, m in months]
 
     mix = {}
     from .models import InvoiceLine
     inv_line_qs = InvoiceLine.objects.filter(invoice__organization=org) if org else InvoiceLine.objects.none()
-    for cat, amt in inv_line_qs.filter(invoice__status='sent', invoice__date__range=(start, end)).values_list('item__category', 'taxable'):
+    if business_location:
+        inv_line_qs = inv_line_qs.filter(invoice__business_location=business_location)
+    for cat, amt in inv_line_qs.filter(
+        invoice__status__in=POSTED_INVOICE_STATUSES,
+        invoice__date__range=(start, end)
+    ).values_list('item__category', 'taxable'):
         key = cat or 'Uncategorised'
         mix[key] = mix.get(key, Z) + amt
 
     top = {}
-    for name, amt in inv_qs_m.filter(status='sent', date__range=(start, end)).values_list('customer__name', 'subtotal'):
+    for name, amt in inv_qs_m.filter(
+        status__in=POSTED_INVOICE_STATUSES, date__range=(start, end)
+    ).values_list('customer__name', 'subtotal'):
         top[name] = top.get(name, Z) + amt
 
-    p_inv = list(invoice_qs(org=org).filter(status='sent', date__range=(start, end)))
+    p_inv_qs = invoice_qs(org=org).filter(
+        status__in=POSTED_INVOICE_STATUSES, date__range=(start, end)
+    )
+    if business_location:
+        p_inv_qs = p_inv_qs.filter(business_location=business_location)
+    p_inv = list(p_inv_qs)
     count = len(p_inv)
     gross = sum((i.total for i in p_inv), Z)
     paid_cnt = sum(1 for i in p_inv if i.total - q2(i.paid_sum) <= 0)
@@ -3096,7 +3139,10 @@ def dashboard(start, end, org=None):
         'payables': {'total': pay_total, 'overdue': pay_over},
         'cash': {'opening': opening, 'incoming': sum(c_in, Z), 'outgoing': sum(c_out, Z),
                  'closing': opening + sum(c_in, Z) - sum(c_out, Z), 'labels': labels, 'in': c_in, 'out': c_out},
-        'monthly': {'labels': labels, 'revenue': rev_m, 'expenses': exp_m},
+        'monthly': {
+            'labels': labels, 'revenue': rev_m, 'expenses': exp_m,
+            'has_data': bool(revenue_rows or expense_rows),
+        },
         'mix': [{'label': k, 'value': v} for k, v in sorted(mix.items(), key=lambda x: -x[1])],
         'aging': {'receivable': _aging(inv_open, today), 'payable': _aging(bill_open, today)},
         'top_customers': [{'name': k, 'value': v} for k, v in sorted(top.items(), key=lambda x: -x[1])[:5]],

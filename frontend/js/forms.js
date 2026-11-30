@@ -1364,6 +1364,22 @@ const GST_TREATMENT_OPTIONS_VENDOR = [
   ['sez', 'Special Economic Zone (SEZ)']
 ];
 
+const vendorGstTreatmentLabel = vendor => {
+  if (!vendor || !vendor.gst_treatment) return 'Not specified';
+  const option = GST_TREATMENT_OPTIONS_VENDOR.find(([value]) => value === vendor.gst_treatment);
+  return option ? option[1] : vendor.gst_treatment;
+};
+
+const vendorCustomerType = vendor => {
+  if (!vendor) return 'registered';
+  const registeredTreatments = ['business_regular', 'business_composition', 'sez'];
+  const treatment = vendor.gst_treatment;
+  if (GST_TREATMENT_OPTIONS_VENDOR.some(([value]) => value === treatment)) {
+    return registeredTreatments.includes(treatment) ? 'registered' : 'unregistered';
+  }
+  return vendor.gstin && vendor.gstin.trim() ? 'registered' : 'unregistered';
+};
+
 const LANGUAGE_OPTIONS = [
   ['English', 'English'],
   ['Hindi', 'Hindi (हिंदी)'],
@@ -2433,6 +2449,8 @@ async function partyForm(kind, id, onDone, onCancel) {
     custom_fields_data: {},
     documents_data: []
   };
+  const hasLegacyVendorTreatment = !isCust && r.gst_treatment
+    && !GST_TREATMENT_OPTIONS_VENDOR.some(([value]) => value === r.gst_treatment);
 
   let contactPersonsList = Array.isArray(r.contact_persons_data) ? [...r.contact_persons_data] : [];
   let customFieldsList = r.custom_fields_data && typeof r.custom_fields_data === 'object'
@@ -2608,6 +2626,7 @@ async function partyForm(kind, id, onDone, onCancel) {
             <label class="zb-form-label" for="gst_treatment">GST Treatment<span class="rq">*</span></label>
             <div class="zb-form-ctrl">
               <select class="in" id="gst_treatment" name="gst_treatment">
+              ${hasLegacyVendorTreatment ? `<option value="${esc(r.gst_treatment)}" selected>Existing value (${esc(r.gst_treatment)})</option>` : ''}
                 ${(isCust ? GST_TREATMENT_OPTIONS_CUSTOMER : GST_TREATMENT_OPTIONS_VENDOR).map(([v, l]) => `
                   <option value="${v}" ${r.gst_treatment === v ? 'selected' : ''}>${l}</option>
                 `).join('')}
@@ -2633,7 +2652,7 @@ async function partyForm(kind, id, onDone, onCancel) {
           </div>
 
           <div class="zb-form-row">
-            <label class="zb-form-label" for="gstin">GSTIN</label>
+            <label class="zb-form-label" id="gstin_label" for="gstin">GSTIN<span class="rq" id="gstin_required_marker" style="display:none;">*</span></label>
 
             <div class="zb-form-ctrl">
               <input class="in" id="gstin" name="gstin" maxlength="15" placeholder="e.g. 32AANCC9298C1ZE" style="text-transform:uppercase;font-family:monospace;" value="${esc(r.gstin || '')}">
@@ -3136,6 +3155,24 @@ async function partyForm(kind, id, onDone, onCancel) {
           });
         });
       } else {
+        const treatment = $('#gst_treatment', modal.el);
+        const gstin = $('#gstin', modal.el);
+        const gstinRequiredMarker = $('#gstin_required_marker', modal.el);
+        const billingCountry = $('#billing_country', modal.el);
+        const initialTreatment = r.gst_treatment || 'business_regular';
+        const updateVendorGstinRequirement = () => {
+          const domestic = (billingCountry?.value || 'India').trim().toLowerCase() === 'india';
+          const registered = ['business_regular', 'business_composition'].includes(treatment?.value);
+          const grandfathered = Boolean(id) && initialTreatment === treatment?.value && !r.gstin;
+          const required = domestic && registered && !grandfathered;
+          gstin.required = required;
+          gstinRequiredMarker.style.display = required ? '' : 'none';
+        };
+        treatment.addEventListener('change', updateVendorGstinRequirement);
+        billingCountry.addEventListener('input', updateVendorGstinRequirement);
+        billingCountry.addEventListener('change', updateVendorGstinRequirement);
+        updateVendorGstinRequirement();
+
         const btnPreload = $('#btn_party_preload_demo', modal.el);
         if (btnPreload) {
           btnPreload.addEventListener('click', () => {
@@ -3497,6 +3534,19 @@ async function partyForm(kind, id, onDone, onCancel) {
       }
 
       if (!isCust) {
+        const treatment = d.gst_treatment;
+        const domestic = (d.billing_country || 'India').trim().toLowerCase() === 'india';
+        const registered = ['business_regular', 'business_composition'].includes(treatment);
+        const grandfathered = Boolean(id)
+          && (r.gst_treatment || 'business_regular') === treatment
+          && !r.gstin;
+        if (domestic && registered && !String(d.gstin || '').trim() && !grandfathered) {
+          throw new ApiErr(
+            400,
+            { gstin: 'GSTIN is required for a registered domestic vendor.' },
+            'GSTIN is required for a registered domestic vendor.'
+          );
+        }
         const acc = d.bank_account_number ? d.bank_account_number.trim() : '';
         const cfAccEl = document.getElementById('bank_account_number_confirm') || (modalInstance?.el ? $('#bank_account_number_confirm', modalInstance.el) : null);
         const cfAcc = (cfAccEl ? cfAccEl.value : '').trim();
@@ -9443,6 +9493,8 @@ async function expenseForm(id) {
     api('lookup/bank-accounts/')
   ]);
   const expLocations = Array.isArray(businessLocations) ? businessLocations : [];
+  const initialExpenseVendor = vendors.find(v => String(v.id) === String(existing?.vendor || existing?.vendor_id || ''))
+    || existing?.party_details;
   const expBusinessLocationId = defaultBusinessLocationId(
     expLocations, existing?.business_location_id, !id
   );
@@ -9594,6 +9646,7 @@ async function expenseForm(id) {
             <i class="fa-solid fa-magnifying-glass" style="font-size:14px;"></i>
           </button>
         </div>
+        <div id="exp-vendor-gst-treatment" class="sub" title="Expense tax is calculated from the selected GST rate and business location." style="margin-top:5px;font-size:12px;">GST Treatment: ${esc(vendorGstTreatmentLabel(initialExpenseVendor))}</div>
       </div>
 
       <div class="exp-three-cards-grid">
@@ -9735,6 +9788,13 @@ async function expenseForm(id) {
         if ($('#exp-sum-tax', form)) $('#exp-sum-tax', form).textContent = inr(tax);
         if ($('#exp-sum-total', form)) $('#exp-sum-total', form).textContent = inr(total);
       };
+      const updateExpenseVendorTreatment = vendor => {
+        const treatmentEl = $('#exp-vendor-gst-treatment', form);
+        if (treatmentEl) treatmentEl.textContent = vendor
+          ? `GST Treatment: ${vendorGstTreatmentLabel(vendor)}`
+          : 'GST Treatment: Not applicable (direct expense)';
+      };
+      updateExpenseVendorTreatment(initialExpenseVendor);
 
       $('#exp-amount', form)?.addEventListener('input', calcSummary);
       $('#exp-gst-rate', form)?.addEventListener('change', calcSummary);
@@ -9747,6 +9807,7 @@ async function expenseForm(id) {
             const sel = $('#exp-vendor', form);
             sel.insertAdjacentHTML('beforeend', `<option value="${newVen.id}" selected>${esc(newVen.name)}</option>`);
             sel.value = newVen.id;
+            updateExpenseVendorTreatment(newVen);
           }
         });
       });
@@ -9759,10 +9820,14 @@ async function expenseForm(id) {
               const sel = $('#exp-vendor', form);
               sel.insertAdjacentHTML('beforeend', `<option value="${newVen.id}" selected>${esc(newVen.name)}</option>`);
               sel.value = newVen.id;
+              updateExpenseVendorTreatment(newVen);
             } else {
               $('#exp-vendor', form).value = '';
+              updateExpenseVendorTreatment(null);
             }
           });
+        } else {
+          updateExpenseVendorTreatment(vendors.find(v => String(v.id) === String(e.target.value)) || null);
         }
       });
 
@@ -14554,8 +14619,8 @@ ${renderStockQuantityCell(l, items, whList)}
                   <input class="in" type="date" id="q-date" name="date" value="${qDate}" required style="width:100%;box-sizing:border-box;padding:0 8px;">
                 </div>
                 <div>
-                  <label class="quote-card-label required" for="q-expiry">Expiry Date*</label>
-                  <input class="in" type="date" id="q-expiry" name="expiry_date" value="${qExpiry}" required style="width:100%;box-sizing:border-box;padding:0 8px;">
+                  <label class="quote-card-label" for="q-expiry">Expiry Date</label>
+                  <input class="in" type="date" id="q-expiry" name="expiry_date" value="${qExpiry}" style="width:100%;box-sizing:border-box;padding:0 8px;">
                 </div>
               </div>
             </div>
@@ -15332,12 +15397,7 @@ ${renderStockQuantityCell(l, items, whList)}
       return;
     }
     const expVal = $('#q-expiry', form).value;
-    if (!expVal) {
-      toast('Please enter an expiry date.', 'err');
-      $('#q-expiry', form).focus();
-      return;
-    }
-    if (new Date(expVal) < new Date(dt)) {
+    if (expVal && new Date(expVal) < new Date(dt)) {
       toast('Expiry Date cannot be earlier than Quote Date.', 'err');
       $('#q-expiry', form).focus();
       return;
@@ -15403,7 +15463,7 @@ ${renderStockQuantityCell(l, items, whList)}
       transaction_series: $('#q-series', form)?.value || '',
       numbering_series_id: seriesId,
       date: dt,
-      expiry_date: expVal,
+      expiry_date: expVal || null,
       tax_pricing_type: $('#q-tax-pricing', form)?.value || 'tax_exclusive',
       customer_type: $('#q-customer-type', form)?.value || 'b2b',
       place_of_supply: (custObj && custObj.state) ? custObj.state : APP.org.state,
@@ -16326,6 +16386,8 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
   const billProject = rec ? (rec.project_name || '') : '';
   const billNum = rec ? rec.number : (nextNum ? nextNum.next_number : 'BILL-000001');
   const billVendor = rec ? (rec.vendor_id || rec.party_id) : (srcPO ? srcPO.vendor_id : '');
+  const selectedBillVendor = parties.find(p => String(p.id) === String(billVendor));
+  const billVendorInfo = selectedBillVendor || rec?.party_details || srcPO?.party_details;
   const billDate = rec ? rec.date : (window.APP && window.APP.today ? window.APP.today : new Date().toISOString().slice(0, 10));
   const billDueDate = rec ? (rec.due_date || '') : billDate;
   const billTerms = rec ? (rec.terms || 'Due on Receipt') : (srcPO ? (srcPO.terms || 'Due on Receipt') : 'Due on Receipt');
@@ -16334,7 +16396,7 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
   const billPos = rec ? (rec.place_of_supply || APP.org.state) : (srcPO ? (srcPO.place_of_supply || APP.org.state) : (parties.find(p => String(p.id) === String(billVendor))?.state || APP.org.state));
   const billNotes = rec ? (rec.notes != null ? rec.notes : (APP.org.notes_default || 'Thanks for the service.')) : (srcPO ? srcPO.notes : (APP.org.notes_default || 'Thanks for the service.'));
   const billTaxPricing = rec ? (rec.tax_pricing_type || 'tax_exclusive') : (srcPO ? (srcPO.tax_pricing_type || 'tax_exclusive') : 'tax_exclusive');
-  const billCustType = rec ? (rec.customer_type || 'registered') : (srcPO ? (srcPO.customer_type || 'registered') : 'registered');
+  const billCustType = rec ? (rec.customer_type || 'registered') : (srcPO ? (srcPO.customer_type || 'registered') : vendorCustomerType(selectedBillVendor));
   const billTdsMode = rec ? (rec.tds_mode || 'none') : (srcPO ? (srcPO.tds_mode || 'none') : 'none');
   const billTdsRate = rec ? num(rec.tds_tax_rate || 0) : (srcPO ? num(srcPO.tds_tax_rate || 0) : 0);
   const billLines = (rec && rec.lines && rec.lines.length) ? rec.lines : ((srcPO && srcPO.lines && srcPO.lines.length) ? srcPO.lines : [{ quantity: 1, rate: 0, discount_percent: 0, gst_rate: 18 }]);
@@ -16453,9 +16515,9 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
                 <option value="registered" ${billCustType === 'registered' ? 'selected' : ''}>Registered Business</option>
                 <option value="unregistered" ${billCustType === 'unregistered' ? 'selected' : ''}>Unregistered Supplier</option>
               </select>
-              <div id="bill-vendor-gstin-wrap" style="display:flex;align-items:center;gap:6px;font-size:12px;background:#f8fafc;padding:6px 10px;border-radius:6px;border:1px solid #e2e8f0;margin-top:8px;">
-                <span style="color:#64748b;font-weight:500;">GSTIN:</span>
-                <span id="bill-vendor-gstin" style="font-weight:600;color:var(--tx);">${(rec && rec.party_details && rec.party_details.gstin) || (parties.find(p => String(p.id) === String(billVendor))?.gstin) || 'Not provided'}</span>
+              <div id="bill-vendor-gstin-wrap" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;background:#f8fafc;padding:6px 10px;border-radius:6px;border:1px solid #e2e8f0;margin-top:8px;">
+                <span style="color:#64748b;font-weight:500;">GSTIN / Treatment:</span>
+                <span id="bill-vendor-gstin" style="font-weight:600;color:var(--tx);">${esc(billVendorInfo?.gstin || 'Not provided')} · ${esc(vendorGstTreatmentLabel(billVendorInfo))}</span>
               </div>
             </div>
 
@@ -16766,6 +16828,13 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
     else history.back();
   });
 
+  const setBillVendorDetails = vendor => {
+    const gstinEl = $('#bill-vendor-gstin', form);
+    const custTypeEl = $('#bill-customer-type', form);
+    if (gstinEl) gstinEl.textContent = `${vendor?.gstin || 'Not provided'} · ${vendorGstTreatmentLabel(vendor)}`;
+    if (vendor && custTypeEl) custTypeEl.value = vendorCustomerType(vendor);
+  };
+
   $('#btn-bill-vendor-lookup', form)?.addEventListener('click', () => {
     partyForm('vendors', null, newVen => {
       if (newVen && newVen.id) {
@@ -16781,8 +16850,7 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
         sel.value = newVen.id;
         billAddrMgr.setPartyId(newVen.id);
         if (newVen.state) $('#bill-pos', form).value = newVen.state;
-        const gstinEl = $('#bill-vendor-gstin', form);
-        if (gstinEl) gstinEl.textContent = newVen.gstin || 'Not provided';
+        setBillVendorDetails(newVen);
         calcBill();
       }
     });
@@ -16794,6 +16862,7 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
         parties.push(newVen);
         billAddrMgr.setPartyId(newVen.id);
         if (newVen.state) $('#bill-pos', form).value = newVen.state;
+        setBillVendorDetails(newVen);
         calcBill();
       });
       return;
@@ -16803,15 +16872,9 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
     const ven = parties.find(p => String(p.id) === String(venId));
     if (ven) {
       if (ven.state) $('#bill-pos', form).value = ven.state;
-      const gstinEl = $('#bill-vendor-gstin', form);
-      const custTypeEl = $('#bill-customer-type', form);
-      if (gstinEl) gstinEl.textContent = ven.gstin || 'Not provided';
-      if (custTypeEl) {
-        if (ven.gstin && ven.gstin.trim()) custTypeEl.value = 'registered';
-        else custTypeEl.value = 'unregistered';
-      }
+      setBillVendorDetails(ven);
       calcBill();
-    }
+    } else setBillVendorDetails(null);
   });
 
   $('#btn-bill-sign', form)?.addEventListener('click', () => {
@@ -17071,6 +17134,8 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
   const poProject = rec ? (rec.project_name || '') : '';
   const poNumber = rec ? rec.number : (nextNum ? nextNum.next_number : 'PO-000001');
   const poVendor = rec ? (rec.vendor_id || rec.party_id) : '';
+  const selectedPoVendor = parties.find(p => String(p.id) === String(poVendor));
+  const poVendorInfo = selectedPoVendor || rec?.party_details;
   const poDate = rec ? rec.date : (window.APP && window.APP.today ? window.APP.today : new Date().toISOString().slice(0, 10));
   const poDeliveryDate = rec ? (rec.delivery_date || '') : poDate;
   const poOrderNum = rec ? (rec.order_number || '') : '';
@@ -17079,7 +17144,7 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
   const poNotes = rec ? (rec.notes != null ? rec.notes : (APP.org.notes_default || 'Looking forward to receipt of goods.')) : (APP.org.notes_default || 'Looking forward to receipt of goods.');
   const poTerms = rec ? (rec.terms != null ? rec.terms : (APP.org.terms_default || 'Standard terms apply.')) : (APP.org.terms_default || 'Standard terms apply.');
   const poTaxPricing = rec ? (rec.tax_pricing_type || 'tax_exclusive') : 'tax_exclusive';
-  const poCustType = rec ? (rec.customer_type || 'registered') : 'registered';
+  const poCustType = rec ? (rec.customer_type || 'registered') : vendorCustomerType(selectedPoVendor);
   const poTdsMode = rec ? (rec.tds_mode || 'none') : 'none';
   const poTdsRate = rec ? num(rec.tds_tax_rate || 0) : 0;
   const poLines = (rec && rec.lines && rec.lines.length) ? rec.lines : [{ quantity: 1, rate: 0, discount_percent: 0, gst_rate: 18 }];
@@ -17197,9 +17262,9 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 <option value="registered" ${poCustType === 'registered' ? 'selected' : ''}>Registered Business</option>
                 <option value="unregistered" ${poCustType === 'unregistered' ? 'selected' : ''}>Unregistered Supplier</option>
               </select>
-              <div id="po-vendor-gstin-wrap" style="display:flex;align-items:center;gap:6px;font-size:12px;background:#f8fafc;padding:6px 10px;border-radius:6px;border:1px solid #e2e8f0;margin-top:8px;">
-                <span style="color:#64748b;font-weight:500;">GSTIN:</span>
-                <span id="po-vendor-gstin" style="font-weight:600;color:var(--tx);">${(rec && rec.party_details && rec.party_details.gstin) || (parties.find(p => String(p.id) === String(poVendor))?.gstin) || 'Not provided'}</span>
+              <div id="po-vendor-gstin-wrap" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;background:#f8fafc;padding:6px 10px;border-radius:6px;border:1px solid #e2e8f0;margin-top:8px;">
+                <span style="color:#64748b;font-weight:500;">GSTIN / Treatment:</span>
+                <span id="po-vendor-gstin" style="font-weight:600;color:var(--tx);">${esc(poVendorInfo?.gstin || 'Not provided')} · ${esc(vendorGstTreatmentLabel(poVendorInfo))}</span>
               </div>
             </div>
             <div class="transaction-card-field">
@@ -17490,6 +17555,13 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
     });
   });
 
+  const setPoVendorDetails = vendor => {
+    const gstinEl = $('#po-vendor-gstin', form);
+    const custTypeEl = $('#po-customer-type', form);
+    if (gstinEl) gstinEl.textContent = `${vendor?.gstin || 'Not provided'} · ${vendorGstTreatmentLabel(vendor)}`;
+    if (vendor && custTypeEl) custTypeEl.value = vendorCustomerType(vendor);
+  };
+
   $('#btn-po-vendor-lookup', form)?.addEventListener('click', () => {
     partyForm('vendors', null, newVen => {
       if (newVen && newVen.id) {
@@ -17499,8 +17571,7 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
         sel.value = newVen.id;
         poAddrMgr.setPartyId(newVen.id);
         if (newVen.state) $('#po-pos', form).value = newVen.state;
-        const gstinEl = $('#po-vendor-gstin', form);
-        if (gstinEl) gstinEl.textContent = newVen.gstin || 'Not provided';
+        setPoVendorDetails(newVen);
         calcPo();
       }
     });
@@ -17512,6 +17583,7 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
         parties.push(newVen);
         poAddrMgr.setPartyId(newVen.id);
         if (newVen.state) $('#po-pos', form).value = newVen.state;
+        setPoVendorDetails(newVen);
         calcPo();
       });
       return;
@@ -17521,15 +17593,9 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
     const ven = parties.find(p => String(p.id) === String(venId));
     if (ven) {
       if (ven.state) $('#po-pos', form).value = ven.state;
-      const gstinEl = $('#po-vendor-gstin', form);
-      const custTypeEl = $('#po-customer-type', form);
-      if (gstinEl) gstinEl.textContent = ven.gstin || 'Not provided';
-      if (custTypeEl) {
-        if (ven.gstin && ven.gstin.trim()) custTypeEl.value = 'registered';
-        else custTypeEl.value = 'unregistered';
-      }
+      setPoVendorDetails(ven);
       calcPo();
-    }
+    } else setPoVendorDetails(null);
   });
 
   $('#btn-po-sign', form)?.addEventListener('click', () => {

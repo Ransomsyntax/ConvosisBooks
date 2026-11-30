@@ -8233,6 +8233,12 @@ class ExpenseResource(Resource):
         project_id = request.GET.get('project')
         if project_id and project_id.isdigit():
             qs = qs.filter(project_id=int(project_id))
+        customer_id = request.GET.get('customer')
+        if customer_id:
+            if customer_id.isdigit():
+                qs = qs.filter(project__customer_id=int(customer_id))
+            else:
+                qs = qs.none()
         if request.GET.get('billable') == 'true':
             qs = qs.filter(billable_to_customer=True)
         return qs

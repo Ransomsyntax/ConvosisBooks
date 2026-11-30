@@ -2887,6 +2887,59 @@ class BillOfEntry(models.Model):
         ordering = ['-import_date', '-id']
         constraints = [models.UniqueConstraint(fields=['organization', 'boe_number'], name='uniq_org_boe_number')]
 
+class PDFTemplateTheme(models.Model):
+    CATEGORIES = [
+        ('professional', 'Professional'),
+        ('modern', 'Modern'),
+        ('accounting', 'Accounting'),
+        ('premium', 'Premium'),
+        ('simple', 'Simple'),
+    ]
+
+    theme_key = models.SlugField(max_length=100, unique=True)
+    organization = models.ForeignKey(
+        Organization, null=True, blank=True, on_delete=models.CASCADE,
+        related_name='pdf_template_themes',
+    )
+    name = models.CharField(max_length=100)
+    category = models.CharField(max_length=20, choices=CATEGORIES)
+    description = models.TextField(blank=True, default='')
+    version = models.CharField(max_length=30, default='1.0.0')
+    configuration = models.JSONField(default=dict, blank=True)
+    module_compatibility = models.JSONField(default=list, blank=True)
+    is_system = models.BooleanField(default=False)
+    is_default = models.BooleanField(default=False)
+    is_recommended = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['category', 'name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'name'],
+                condition=Q(is_system=False),
+                name='uniq_custom_pdf_theme_org_name',
+            ),
+            models.UniqueConstraint(
+                fields=['organization'],
+                condition=Q(is_system=False, is_default=True),
+                name='uniq_org_default_pdf_theme',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.category})'
+
+
 class PDFTemplate(models.Model):
     MODULES = [
         ('quotes', 'Quotes'),
@@ -2902,6 +2955,10 @@ class PDFTemplate(models.Model):
     description = models.TextField(blank=True, default='')
     module_type = models.CharField(max_length=30, choices=MODULES)
     configuration = models.JSONField(default=dict, blank=True)
+    theme = models.ForeignKey(
+        PDFTemplateTheme, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='templates',
+    )
     is_default = models.BooleanField(default=False)
     is_system = models.BooleanField(default=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')

@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from . import pdf_templates, services
-from .models import Customer, Organization, PDFTemplate, Quote, QuoteLine, RecurringInvoice, UserProfile
+from .models import Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine, RecurringInvoice, UserProfile
 
 
 class PDFTemplateTests(TestCase):
@@ -196,6 +196,127 @@ class PDFTemplateTests(TestCase):
         )
         self.client.force_login(other_user)
         response = self.client.get(f'/api/pdf-templates/{template["id"]}/')
+        self.assertEqual(response.status_code, 404)
+
+    def test_theme_gallery_preview_and_application_preserve_template_mapping(self):
+        response = self.client.get('/api/pdf-template-themes/')
+        self.assertEqual(response.status_code, 200)
+        themes = response.json()['themes']
+        self.assertEqual(len(themes), 28)
+        self.assertTrue(all(theme['is_system'] for theme in themes))
+        theme = next(item for item in themes if item['theme_key'] == 'corporate-blue')
+        self.assertEqual(theme['category'], 'professional')
+
+        preview = self.client.get(
+            f'/api/pdf-template-themes/{theme["id"]}/preview/?module=quotes',
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview['Content-Type'], 'application/pdf')
+        self.assertTrue(preview.content.startswith(b'%PDF-'))
+
+        template = self.client.get('/api/pdf-templates/?module=quotes').json()['templates'][0]
+        saved = PDFTemplate.objects.get(pk=template['id'])
+        configuration = dict(saved.configuration)
+        configuration['visibility'] = {**configuration['visibility'], 'terms': False}
+        configuration['columns'] = ['description', 'quantity', 'total']
+        saved.configuration = configuration
+        saved.save(update_fields=['configuration', 'updated_at'])
+
+        applied = self.client.post(
+            f'/api/pdf-template-themes/{theme["id"]}/apply/',
+            data={'module_type': 'quotes', 'template_id': saved.pk},
+            content_type='application/json',
+        )
+        self.assertEqual(applied.status_code, 200)
+        saved.refresh_from_db()
+        self.assertEqual(saved.theme_id, theme['id'])
+        self.assertEqual(saved.configuration['primary_color'], '#1D4ED8')
+        self.assertEqual(saved.configuration['columns'], ['description', 'quantity', 'total'])
+        self.assertFalse(saved.configuration['visibility']['terms'])
+
+        applied_as_new = self.client.post(
+            f'/api/pdf-template-themes/{theme["id"]}/apply/',
+            data={
+                'module_type': 'quotes',
+                'apply_as_new': True,
+                'source_template_id': saved.pk,
+                'name': 'Corporate Quote',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(applied_as_new.status_code, 201)
+        new_template = PDFTemplate.objects.get(pk=applied_as_new.json()['template']['id'])
+        self.assertEqual(new_template.configuration['columns'], ['description', 'quantity', 'total'])
+        self.assertEqual(new_template.theme_id, theme['id'])
+
+    def test_theme_sample_preview_renders_all_supported_transaction_modules(self):
+        theme = self.client.get('/api/pdf-template-themes/').json()['themes'][0]
+        for module in ('quotes', 'sales-orders', 'invoices', 'recurring-invoices', 'purchase-orders', 'bills'):
+            response = self.client.get(
+                f'/api/pdf-template-themes/{theme["id"]}/preview/?module={module}',
+            )
+            self.assertEqual(response.status_code, 200, module)
+            self.assertTrue(response.content.startswith(b'%PDF-'), module)
+
+    def test_custom_theme_crud_default_and_organization_isolation(self):
+        system = next(
+            theme for theme in self.client.get('/api/pdf-template-themes/').json()['themes']
+            if theme['theme_key'] == 'corporate-blue'
+        )
+        created = self.client.post('/api/pdf-template-themes/', data={
+            'name': 'My Custom Theme',
+            'category': 'modern',
+            'description': 'Organization-specific theme',
+            'module_compatibility': ['quotes', 'invoices'],
+            'configuration': {'primary_color': '#123456', 'footer_style': 'minimal'},
+        }, content_type='application/json')
+        self.assertEqual(created.status_code, 201)
+        theme_id = created.json()['theme']['id']
+        self.assertFalse(created.json()['theme']['is_system'])
+        self.assertEqual(created.json()['theme']['configuration']['primary_color'], '#123456')
+
+        duplicate = self.client.post(
+            f'/api/pdf-template-themes/{theme_id}/duplicate/',
+            data={'name': 'My Custom Theme Copy'},
+            content_type='application/json',
+        )
+        self.assertEqual(duplicate.status_code, 201)
+        updated = self.client.patch(
+            f'/api/pdf-template-themes/{theme_id}/',
+            data={'name': 'Updated Theme'},
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200)
+
+        self.client.get('/api/pdf-templates/')
+        set_default = self.client.post(
+            f'/api/pdf-template-themes/{system["id"]}/default/',
+            data={},
+            content_type='application/json',
+        )
+        self.assertEqual(set_default.status_code, 200)
+        self.assertTrue(set_default.json()['theme']['is_default'])
+        self.assertEqual(
+            PDFTemplateTheme.objects.filter(
+                organization=self.organization, is_default=True,
+            ).count(),
+            1,
+        )
+        default_template = PDFTemplate.objects.get(
+            organization=self.organization, module_type='quotes', is_default=True,
+        )
+        self.assertEqual(default_template.configuration['primary_color'], '#1D4ED8')
+        self.assertEqual(default_template.theme_id, set_default.json()['theme']['id'])
+
+        other_user = get_user_model().objects.create_user(
+            username='theme-other-admin', password='test-password',
+        )
+        other_organization = Organization.objects.create(name='Other Theme Co')
+        UserProfile.objects.create(
+            user=other_user, organization=other_organization, role=UserProfile.ADMIN,
+        )
+        self.client.force_login(other_user)
+        response = self.client.get(f'/api/pdf-template-themes/{theme_id}/')
         self.assertEqual(response.status_code, 404)
 
     def test_recurring_profile_template_is_inherited_by_generated_invoice(self):

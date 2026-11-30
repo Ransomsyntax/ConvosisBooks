@@ -7,6 +7,14 @@ const PDF_TEMPLATE_MODULES = [
   { key: 'bills', label: 'Bills' }
 ];
 
+const PDF_TEMPLATE_CATEGORIES = [
+  ['professional', 'Professional'],
+  ['modern', 'Modern'],
+  ['accounting', 'Accounting'],
+  ['premium', 'Premium'],
+  ['simple', 'Simple']
+];
+
 const PDF_TEMPLATE_SECTIONS = [
   ['company', 'Company Header'],
   ['document', 'Document Details'],
@@ -41,20 +49,31 @@ const PDF_TEMPLATE_DEFAULT_CONFIG = {
   table_padding: 5,
   section_spacing_mm: 8,
   primary_color: '#1a56db',
+  secondary_color: '#475569',
+  accent_color: '#0ea5e9',
   body_color: '#1e293b',
   heading_color: '#1a56db',
+  header_background: '#ffffff',
+  header_text_color: '#1e293b',
+  table_header_background: '#1a56db',
+  table_header_text_color: '#ffffff',
+  table_border_color: '#cbd5e1',
+  alternate_row_background: '#f8fafc',
   page_background: '#ffffff',
   page_border_enabled: false,
   page_border_color: '#e2e8f0',
   header_alignment: 'left',
   show_logo: true,
   logo_width_mm: 35,
+  logo_position: 'left',
   show_company_name: true,
   show_company_details: true,
   language: 'en',
   header_text: '',
   footer_text: 'Thank you for your business.',
+  footer_style: 'line',
   footer_page_number: true,
+  document_title: '',
   section_order: PDF_TEMPLATE_SECTIONS.map(([key]) => key),
   visibility: Object.fromEntries(PDF_TEMPLATE_SECTIONS.map(([key]) => [key, true])),
   columns: PDF_TEMPLATE_COLUMNS.map(([key]) => key),
@@ -101,6 +120,223 @@ function pdfTemplateRenderUrl(module, documentId, templateId, download = false) 
   return `/api/pdf-templates/${encodeURIComponent(module)}/${encodeURIComponent(documentId)}/render/${query ? `?${query}` : ''}`;
 }
 
+let pdfJsPromise;
+
+function loadPdfJs() {
+  if (!pdfJsPromise) {
+    pdfJsPromise = import('/static/books/vendor/pdfjs/pdf.js').then(pdfjs => {
+      pdfjs.GlobalWorkerOptions.workerSrc = '/static/books/vendor/pdfjs/pdf.worker.js';
+      return pdfjs;
+    }).catch(error => {
+      pdfJsPromise = null;
+      throw error;
+    });
+  }
+  return pdfJsPromise;
+}
+
+function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', getUrl, onCustomize }) {
+  const overlay = document.createElement('div');
+  overlay.className = 'pdf-template-preview-overlay';
+  overlay.innerHTML = `
+    <section class="pdf-template-preview-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <header class="pdf-template-preview-header">
+        <div>
+          <strong>${esc(title)}</strong>
+          <span>${esc(subtitle)}</span>
+        </div>
+        <div class="pdf-template-preview-actions">
+          ${options.length ? `<label class="pdf-template-select-label">Template
+            <select class="form-control" id="pdfPreviewTemplateSelect" aria-label="PDF template">
+              ${options.map(item => `<option value="${esc(item.value)}" ${String(item.value) === String(selectedId) ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}
+            </select>
+          </label>` : ''}
+          <button type="button" class="btn" data-pdf-preview-action="previous" title="Previous page" aria-label="Previous page">‹</button>
+          <label class="pdf-template-page-control">Page
+            <input class="form-control" id="pdfPreviewPage" type="number" min="1" value="1" aria-label="Page number">
+            <span id="pdfPreviewPageCount">of —</span>
+          </label>
+          <button type="button" class="btn" data-pdf-preview-action="next" title="Next page" aria-label="Next page">›</button>
+          <button type="button" class="btn" data-pdf-preview-action="zoom-out" title="Zoom out">−</button>
+          <span id="pdfPreviewZoomLabel" class="pdf-template-zoom-label">Fit page</span>
+          <button type="button" class="btn" data-pdf-preview-action="zoom-in" title="Zoom in">+</button>
+          <button type="button" class="btn" data-pdf-preview-action="fit-page">Fit page</button>
+          <button type="button" class="btn" data-pdf-preview-action="fit-width">Fit width</button>
+          <a class="btn" id="pdfPreviewDownload" download>Download PDF</a>
+          <button type="button" class="btn" data-pdf-preview-action="print">Print</button>
+          ${onCustomize ? '<button type="button" class="btn" data-pdf-preview-action="customize">Customize</button>' : ''}
+          <button type="button" class="btn" data-pdf-preview-action="close" aria-label="Close preview">×</button>
+        </div>
+      </header>
+      <div class="pdf-template-viewer-status" role="status">Loading PDF preview…</div>
+      <div class="pdf-template-canvas-wrap"><canvas class="pdf-template-page-canvas" aria-label="PDF page"></canvas></div>
+    </section>
+  `;
+  document.body.appendChild(overlay);
+  const canvas = overlay.querySelector('.pdf-template-page-canvas');
+  const context = canvas.getContext('2d', { alpha: false });
+  const status = overlay.querySelector('.pdf-template-viewer-status');
+  const pageInput = overlay.querySelector('#pdfPreviewPage');
+  const pageCount = overlay.querySelector('#pdfPreviewPageCount');
+  const downloadLink = overlay.querySelector('#pdfPreviewDownload');
+  let pageDocument = null;
+  let loadingTask = null;
+  let renderTask = null;
+  let controller = null;
+  let currentObjectUrl = null;
+  let currentPage = 1;
+  let zoomMode = 'fit-page';
+  let zoomFactor = 1;
+  let renderedScale = 1;
+  let requestId = 0;
+  let escapeHandler;
+
+  const close = () => {
+    requestId++;
+    if (controller) controller.abort();
+    if (renderTask) renderTask.cancel();
+    if (loadingTask) loadingTask.destroy();
+    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    overlay.remove();
+    if (escapeHandler) document.removeEventListener('keydown', escapeHandler);
+  };
+
+  async function renderPage() {
+    if (!pageDocument) return;
+    if (renderTask) renderTask.cancel();
+    const page = await pageDocument.getPage(currentPage);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const availableWidth = Math.max(120, overlay.querySelector('.pdf-template-canvas-wrap').clientWidth - 28);
+    const availableHeight = Math.max(160, overlay.querySelector('.pdf-template-canvas-wrap').clientHeight - 28);
+    let scale = zoomFactor;
+    if (zoomMode === 'fit-width') scale = availableWidth / baseViewport.width;
+    if (zoomMode === 'fit-page') scale = Math.min(availableWidth / baseViewport.width, availableHeight / baseViewport.height);
+    renderedScale = scale;
+    const viewport = page.getViewport({ scale });
+    const pixelRatio = window.devicePixelRatio || 1;
+    canvas.width = Math.ceil(viewport.width * pixelRatio);
+    canvas.height = Math.ceil(viewport.height * pixelRatio);
+    canvas.style.width = `${Math.ceil(viewport.width)}px`;
+    canvas.style.height = `${Math.ceil(viewport.height)}px`;
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    renderTask = page.render({ canvasContext: context, viewport });
+    try {
+      await renderTask.promise;
+    } catch (error) {
+      if (error?.name !== 'RenderingCancelledException') throw error;
+    }
+    pageInput.value = String(currentPage);
+    overlay.querySelector('#pdfPreviewZoomLabel').textContent =
+      zoomMode === 'fit-page' ? 'Fit page' : zoomMode === 'fit-width' ? 'Fit width' : `${Math.round(zoomFactor * 100)}%`;
+  }
+
+  async function loadDocument() {
+    const id = ++requestId;
+    if (controller) controller.abort();
+    if (renderTask) renderTask.cancel();
+    if (loadingTask) {
+      await loadingTask.destroy();
+      loadingTask = null;
+    }
+    pageDocument = null;
+    downloadLink.removeAttribute('href');
+    status.textContent = 'Loading PDF preview…';
+    status.classList.remove('is-error');
+    controller = new AbortController();
+    try {
+      const activeId = overlay.querySelector('#pdfPreviewTemplateSelect')?.value || selectedId;
+      const response = await fetch(getUrl(activeId), {
+        credentials: 'same-origin',
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error(`Preview request failed (${response.status}).`);
+      if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/pdf')) {
+        throw new Error('The preview endpoint did not return a PDF document.');
+      }
+      const data = await response.arrayBuffer();
+      if (id !== requestId) return;
+      if (new TextDecoder().decode(data.slice(0, 5)) !== '%PDF-') {
+        throw new Error('The preview response is not a valid PDF file.');
+      }
+      const pdfjs = await loadPdfJs();
+      if (id !== requestId) return;
+      currentObjectUrl = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      downloadLink.href = currentObjectUrl;
+      downloadLink.download = 'document-preview.pdf';
+      loadingTask = pdfjs.getDocument({
+        data: new Uint8Array(data),
+        cMapUrl: '/static/books/vendor/pdfjs/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: '/static/books/vendor/pdfjs/standard_fonts/',
+        wasmUrl: '/static/books/vendor/pdfjs/wasm/',
+        isEvalSupported: false
+      });
+      pageDocument = await loadingTask.promise;
+      if (id !== requestId) return;
+      currentPage = 1;
+      pageInput.max = String(pageDocument.numPages);
+      pageCount.textContent = `of ${pageDocument.numPages}`;
+      status.textContent = '';
+      status.classList.add('is-hidden');
+      await renderPage();
+    } catch (error) {
+      if (error?.name === 'AbortError' || id !== requestId) return;
+      status.textContent = error.message || 'Unable to load the PDF preview.';
+      status.classList.remove('is-hidden');
+      status.classList.add('is-error');
+    }
+  }
+
+  overlay.addEventListener('click', event => {
+    if (event.target === overlay) close();
+    const action = event.target.closest('[data-pdf-preview-action]')?.dataset.pdfPreviewAction;
+    if (!action) return;
+    if (action === 'close') close();
+    if (action === 'previous' && pageDocument && currentPage > 1) {
+      currentPage--;
+      renderPage().catch(error => { status.textContent = error.message; status.classList.add('is-error'); });
+    }
+    if (action === 'next' && pageDocument && currentPage < pageDocument.numPages) {
+      currentPage++;
+      renderPage().catch(error => { status.textContent = error.message; status.classList.add('is-error'); });
+    }
+    if (action === 'zoom-in') {
+      zoomMode = 'custom';
+      zoomFactor = Math.min(3, renderedScale + 0.15);
+      renderPage().catch(error => { status.textContent = error.message; status.classList.add('is-error'); });
+    }
+    if (action === 'zoom-out') {
+      zoomMode = 'custom';
+      zoomFactor = Math.max(0.35, renderedScale - 0.15);
+      renderPage().catch(error => { status.textContent = error.message; status.classList.add('is-error'); });
+    }
+    if (action === 'fit-page' || action === 'fit-width') {
+      zoomMode = action;
+      renderPage().catch(error => { status.textContent = error.message; status.classList.add('is-error'); });
+    }
+    if (action === 'print' && currentObjectUrl) window.open(currentObjectUrl, '_blank');
+    if (action === 'customize' && onCustomize) onCustomize(close);
+  });
+  if (options.length) {
+    overlay.querySelector('#pdfPreviewTemplateSelect').addEventListener('change', () => {
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = null;
+      loadDocument();
+    });
+  }
+  pageInput.addEventListener('change', () => {
+    const requestedPage = Number(pageInput.value);
+    if (!pageDocument || !Number.isInteger(requestedPage)) return;
+    currentPage = Math.max(1, Math.min(pageDocument.numPages, requestedPage));
+    renderPage().catch(error => { status.textContent = error.message; status.classList.add('is-error'); });
+  });
+  escapeHandler = event => {
+    if (event.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', escapeHandler);
+  loadDocument();
+}
+
 window.openPdfTemplatePreview = async function openPdfTemplatePreview(module, documentId, templateId) {
   if (!PDF_TEMPLATE_MODULES.some(entry => entry.key === module)) {
     toast('PDF preview is not available for this document type.', 'error');
@@ -121,81 +357,50 @@ window.openPdfTemplatePreview = async function openPdfTemplatePreview(module, do
   const selected = templates.find(item => String(item.id) === String(templateId))
     || templates.find(item => item.is_default)
     || templates[0];
-  const overlay = document.createElement('div');
-  overlay.className = 'pdf-template-preview-overlay';
-  overlay.innerHTML = `
-    <section class="pdf-template-preview-dialog" role="dialog" aria-modal="true" aria-label="PDF Preview">
-      <header class="pdf-template-preview-header">
-        <div>
-          <strong>PDF Preview</strong>
-          <span>${esc((PDF_TEMPLATE_MODULES.find(entry => entry.key === module) || {}).label || module)} · ${esc(String(documentId))}</span>
-        </div>
-        <div class="pdf-template-preview-actions">
-          <label class="pdf-template-select-label">Template
-            <select class="form-control" id="pdfPreviewTemplateSelect" aria-label="PDF template">
-              ${templates.map(item => `<option value="${item.id}" ${String(item.id) === String(selected.id) ? 'selected' : ''}>${esc(item.name)}${item.is_default ? ' (Default)' : ''}</option>`).join('')}
-            </select>
-          </label>
-          <button type="button" class="btn" data-pdf-preview-action="zoom-out" title="Zoom out">−</button>
-          <button type="button" class="btn" data-pdf-preview-action="zoom-in" title="Zoom in">+</button>
-          <button type="button" class="btn" data-pdf-preview-action="fit-page">Fit page</button>
-          <button type="button" class="btn" data-pdf-preview-action="fit-width">Fit width</button>
-          <a class="btn" id="pdfPreviewDownload" href="${pdfTemplateRenderUrl(module, documentId, selected.id, true)}">Download PDF</a>
-          <button type="button" class="btn" data-pdf-preview-action="print">Print</button>
-          <button type="button" class="btn" data-pdf-preview-action="customize">Customize</button>
-          <button type="button" class="btn" data-pdf-preview-action="close" aria-label="Close preview">×</button>
-        </div>
-      </header>
-      <iframe class="pdf-template-preview-frame" title="Generated PDF document"></iframe>
-    </section>
-  `;
-  document.body.appendChild(overlay);
-  const frame = overlay.querySelector('.pdf-template-preview-frame');
-  let zoom = 'page-fit';
-  const updateFrame = () => {
-    const selectedId = overlay.querySelector('#pdfPreviewTemplateSelect').value;
-    frame.src = `${pdfTemplateRenderUrl(module, documentId, selectedId)}#zoom=${zoom}`;
-    overlay.querySelector('#pdfPreviewDownload').href = pdfTemplateRenderUrl(module, documentId, selectedId, true);
-  };
-  updateFrame();
-
-  let escapeHandler;
-  const close = () => {
-    overlay.remove();
-    if (escapeHandler) document.removeEventListener('keydown', escapeHandler);
-  };
-  overlay.addEventListener('click', event => {
-    if (event.target === overlay) close();
-    const action = event.target.closest('[data-pdf-preview-action]')?.dataset.pdfPreviewAction;
-    if (!action) return;
-    if (action === 'close') close();
-    if (action === 'zoom-in') { zoom = '125'; updateFrame(); }
-    if (action === 'zoom-out') { zoom = '75'; updateFrame(); }
-    if (action === 'fit-page') { zoom = 'page-fit'; updateFrame(); }
-    if (action === 'fit-width') { zoom = 'page-width'; updateFrame(); }
-    if (action === 'print') {
-      try { frame.contentWindow.print(); } catch (error) { toast('Use the PDF viewer print control to print this document.', 'error'); }
-    }
-    if (action === 'customize') {
-      window.__pdfTemplateEditId = overlay.querySelector('#pdfPreviewTemplateSelect').value;
+  const moduleLabel = PDF_TEMPLATE_MODULES.find(entry => entry.key === module)?.label || module;
+  openPdfCanvasViewer({
+    title: 'PDF Preview',
+    subtitle: `${moduleLabel} · ${documentId}`,
+    options: templates.map(item => ({
+      value: item.id,
+      label: `${item.name}${item.is_default ? ' (Default)' : ''}`
+    })),
+    selectedId: selected.id,
+    getUrl: selectedTemplateId => pdfTemplateRenderUrl(
+      module,
+      documentId,
+      selectedTemplateId || selected.id
+    ),
+    onCustomize: close => {
+      window.__pdfTemplateEditId = document.querySelector('#pdfPreviewTemplateSelect')?.value || selected.id;
       close();
       location.hash = '#/settings/pdf-templates';
     }
   });
-  overlay.querySelector('#pdfPreviewTemplateSelect').addEventListener('change', updateFrame);
-  escapeHandler = event => {
-    if (event.key === 'Escape') {
-      close();
-      document.removeEventListener('keydown', escapeHandler);
-    }
-  };
-  document.addEventListener('keydown', escapeHandler);
+};
+
+window.openPdfThemePreview = function openPdfThemePreview(theme, module) {
+  if (!theme || !PDF_TEMPLATE_MODULES.some(entry => entry.key === module)) return;
+  const moduleLabel = PDF_TEMPLATE_MODULES.find(entry => entry.key === module)?.label || module;
+  openPdfCanvasViewer({
+    title: `${theme.name} · Sample Preview`,
+    subtitle: `${moduleLabel} · Built-in sample data`,
+    getUrl: () => `/api/pdf-template-themes/${theme.id}/preview/?module=${encodeURIComponent(module)}`
+  });
 };
 
 window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container) {
   let templates = [];
+  let themes = [];
   let editor = null;
   let previewDocuments = [];
+  let inlinePreviewController = null;
+  let inlinePreviewRequest = 0;
+  let inlinePreviewLoadingTask = null;
+  let inlinePreviewRenderTask = null;
+  let themeThumbnailObserver = null;
+  const themeThumbnailCache = new Map();
+  const themeRecentKey = 'pdf-template-recent-themes';
 
   function displayDate(value) {
     if (!value) return '—';
@@ -206,6 +411,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
   async function loadTemplates() {
     const response = await api('/pdf-templates/');
     templates = response.templates || [];
+    const themeResponse = await api('/pdf-template-themes/');
+    themes = themeResponse.themes || [];
   }
 
   function templateCard(template) {
@@ -238,6 +445,369 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     `;
   }
 
+  function compatibleModule(theme) {
+    const filterModule = container.querySelector('#pdfThemeModule')?.value || '';
+    return filterModule && theme.module_compatibility.includes(filterModule)
+      ? filterModule
+      : theme.module_compatibility[0];
+  }
+
+  function renderThemeGallery() {
+    const grid = container.querySelector('#pdfThemeGalleryGrid');
+    if (!grid) return;
+    if (themeThumbnailObserver) {
+      themeThumbnailObserver.disconnect();
+      themeThumbnailObserver = null;
+    }
+    const search = (container.querySelector('#pdfThemeSearch')?.value || '').trim().toLowerCase();
+    const category = container.querySelector('#pdfThemeCategory')?.value || '';
+    const module = container.querySelector('#pdfThemeModule')?.value || '';
+    const recommendedOnly = container.querySelector('#pdfThemeRecommendedOnly')?.checked || false;
+    let recent = [];
+    try { recent = JSON.parse(localStorage.getItem(themeRecentKey) || '[]'); } catch (error) { recent = []; }
+    const recentOrder = new Map(recent.map((id, index) => [String(id), index]));
+    const filtered = themes.filter(theme =>
+      (!search || `${theme.name} ${theme.description} ${theme.category}`.toLowerCase().includes(search))
+      && (!category || theme.category === category)
+      && (!module || theme.module_compatibility.includes(module))
+      && (!recommendedOnly || theme.is_recommended)
+    );
+    const sort = container.querySelector('#pdfThemeSort')?.value || 'recommended';
+    filtered.sort((left, right) => {
+      if (sort === 'name') return left.name.localeCompare(right.name);
+      if (sort === 'recent') {
+        return (recentOrder.get(String(left.id)) ?? Number.MAX_SAFE_INTEGER)
+          - (recentOrder.get(String(right.id)) ?? Number.MAX_SAFE_INTEGER)
+          || left.name.localeCompare(right.name);
+      }
+      return Number(right.is_recommended) - Number(left.is_recommended)
+        || Number(right.is_default) - Number(left.is_default)
+        || left.name.localeCompare(right.name);
+    });
+    grid.innerHTML = filtered.length ? filtered.map(theme => `
+      <article class="pdf-theme-card">
+        <div class="pdf-theme-thumbnail" data-theme-thumbnail="${theme.id}">
+          <canvas aria-label="${esc(theme.name)} sample PDF thumbnail"></canvas>
+          <span>Loading sample preview…</span>
+        </div>
+        <div class="pdf-theme-card-body">
+          <div class="pdf-theme-card-title">
+            <h3>${esc(theme.name)}</h3>
+            ${theme.is_recommended ? '<span class="pdf-template-default-badge">Recommended</span>' : ''}
+            ${theme.is_default ? `<span class="pdf-template-default-badge">${theme.is_system ? 'Built-in Default' : 'Organization Default'}</span>` : ''}
+          </div>
+          <p>${esc(theme.description || 'Original document theme')}</p>
+          <div class="pdf-theme-card-meta">
+            <span>${esc(PDF_TEMPLATE_CATEGORIES.find(([key]) => key === theme.category)?.[1] || theme.category)}</span>
+            <span>${theme.is_system ? 'Built-in' : 'Custom'}</span>
+            <span>${theme.module_compatibility.length} compatible modules</span>
+          </div>
+          <div class="pdf-theme-card-actions">
+            <button type="button" class="btn" data-theme-action="preview" data-theme-id="${theme.id}">Preview</button>
+            <button type="button" class="btn-primary" data-theme-action="apply" data-theme-id="${theme.id}">Apply Theme</button>
+            <button type="button" class="btn" data-theme-action="duplicate" data-theme-id="${theme.id}">Duplicate</button>
+            ${(!theme.is_default || theme.is_system) ? `<button type="button" class="btn" data-theme-action="default" data-theme-id="${theme.id}">Set Default</button>` : ''}
+            ${!theme.is_system ? `<button type="button" class="btn" data-theme-action="edit" data-theme-id="${theme.id}">Edit</button><button type="button" class="btn danger" data-theme-action="delete" data-theme-id="${theme.id}">Delete</button>` : ''}
+          </div>
+        </div>
+      </article>
+    `).join('') : '<div class="settings-form-card">No themes match these filters.</div>';
+
+    grid.querySelectorAll('[data-theme-action]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const theme = themes.find(item => String(item.id) === button.dataset.themeId);
+        if (!theme) return;
+        const action = button.dataset.themeAction;
+        if (action === 'preview') {
+          const viewed = [String(theme.id), ...recent.filter(id => String(id) !== String(theme.id))].slice(0, 20);
+          localStorage.setItem(themeRecentKey, JSON.stringify(viewed));
+          renderThemeGallery();
+          window.openPdfThemePreview(theme, compatibleModule(theme));
+        } else if (action === 'apply') {
+          openThemeApplyDialog(theme);
+        } else if (action === 'duplicate') {
+          const name = window.prompt('Name for the custom theme copy:', `Copy of ${theme.name}`);
+          if (!name) return;
+          try {
+            await api(`/pdf-template-themes/${theme.id}/duplicate/`, { method: 'POST', body: { name } });
+            toast('Custom theme created.', 'success');
+            await reload();
+          } catch (error) { toast(error.message || 'Failed to duplicate the theme.', 'error'); }
+        } else if (action === 'default') {
+          try {
+            await api(`/pdf-template-themes/${theme.id}/default/`, { method: 'POST', body: {} });
+            toast('Organization default theme updated.', 'success');
+            await reload();
+          } catch (error) { toast(error.message || 'Failed to set the default theme.', 'error'); }
+        } else if (action === 'edit') {
+          openThemeEditDialog(theme);
+        } else if (action === 'delete') {
+          if (!window.confirm(`Delete custom theme "${theme.name}"?`)) return;
+          try {
+            await api(`/pdf-template-themes/${theme.id}/`, { method: 'DELETE' });
+            toast('Theme deleted.', 'success');
+            await reload();
+          } catch (error) { toast(error.message || 'Failed to delete the theme.', 'error'); }
+        }
+      });
+    });
+
+    if (typeof IntersectionObserver !== 'function') {
+      grid.querySelectorAll('[data-theme-thumbnail]').forEach((element, index) => {
+        if (index >= 6) return;
+        const theme = themes.find(item => String(item.id) === element.dataset.themeThumbnail);
+        const canvas = element.querySelector('canvas');
+        if (theme && canvas) loadThemeThumbnail(theme, compatibleModule(theme), element, canvas);
+      });
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        observer.unobserve(entry.target);
+        const theme = themes.find(item => String(item.id) === entry.target.dataset.themeThumbnail);
+        const canvas = entry.target.querySelector('canvas');
+        if (theme && canvas) loadThemeThumbnail(theme, compatibleModule(theme), entry.target, canvas);
+      });
+    }, { rootMargin: '160px' });
+    themeThumbnailObserver = observer;
+    grid.querySelectorAll('[data-theme-thumbnail]').forEach(element => {
+      const cacheKey = `${element.dataset.themeThumbnail}:${compatibleModule(themes.find(theme => String(theme.id) === element.dataset.themeThumbnail) || { module_compatibility: ['invoices'] })}`;
+      const cached = themeThumbnailCache.get(cacheKey);
+      if (cached) {
+        const image = new Image();
+        image.onload = () => {
+          const canvas = element.querySelector('canvas');
+          if (!canvas) return;
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          canvas.getContext('2d').drawImage(image, 0, 0);
+          element.querySelector('span').textContent = 'Sample PDF';
+        };
+        image.src = cached;
+      } else {
+        observer.observe(element);
+      }
+    });
+  }
+
+  async function loadThemeThumbnail(theme, module, holder, canvas) {
+    const cacheKey = `${theme.id}:${module}`;
+    try {
+      const response = await fetch(`/api/pdf-template-themes/${theme.id}/preview/?module=${encodeURIComponent(module)}`, {
+        credentials: 'same-origin'
+      });
+      if (!response.ok || !(response.headers.get('content-type') || '').toLowerCase().includes('application/pdf')) {
+        throw new Error('Sample PDF is unavailable.');
+      }
+      const bytes = await response.arrayBuffer();
+      if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('Invalid sample PDF.');
+      const pdfjs = await loadPdfJs();
+      const task = pdfjs.getDocument({
+        data: new Uint8Array(bytes),
+        cMapUrl: '/static/books/vendor/pdfjs/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: '/static/books/vendor/pdfjs/standard_fonts/',
+        wasmUrl: '/static/books/vendor/pdfjs/wasm/',
+        isEvalSupported: false
+      });
+      const documentPreview = await task.promise;
+      const page = await documentPreview.getPage(1);
+      const initial = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(280 / initial.width, 190 / initial.height) });
+      canvas.width = Math.ceil(viewport.width * (window.devicePixelRatio || 1));
+      canvas.height = Math.ceil(viewport.height * (window.devicePixelRatio || 1));
+      canvas.style.width = `${Math.ceil(viewport.width)}px`;
+      canvas.style.height = `${Math.ceil(viewport.height)}px`;
+      const context = canvas.getContext('2d', { alpha: false });
+      context.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+      await page.render({ canvasContext: context, viewport }).promise;
+      themeThumbnailCache.set(cacheKey, canvas.toDataURL('image/png'));
+      holder.querySelector('span').textContent = 'Sample PDF';
+      await documentPreview.destroy();
+    } catch (error) {
+      holder.classList.add('is-error');
+      holder.querySelector('span').textContent = error.message || 'Preview unavailable';
+    }
+  }
+
+  async function createCustomTheme() {
+    const name = window.prompt('Name for your custom PDF theme:');
+    if (!name) return;
+    const color = window.prompt('Primary color (six-digit hex):', '#1d4ed8');
+    if (color === null) return;
+    try {
+      await api('/pdf-template-themes/', {
+        method: 'POST',
+        body: {
+          name,
+          category: 'professional',
+          description: 'Custom organization PDF theme.',
+          configuration: { ...PDF_TEMPLATE_DEFAULT_CONFIG, primary_color: color, heading_color: color, table_header_background: color },
+          module_compatibility: PDF_TEMPLATE_MODULES.map(item => item.key)
+        }
+      });
+      toast('Custom theme created.', 'success');
+      await reload();
+    } catch (error) { toast(error.message || 'Failed to create a custom theme.', 'error'); }
+  }
+
+  function openThemeEditDialog(theme) {
+    const colorFields = [
+      ['primary_color', 'Primary'], ['secondary_color', 'Secondary'],
+      ['accent_color', 'Accent'], ['body_color', 'Body Text'],
+      ['heading_color', 'Heading'], ['header_background', 'Header Background'],
+      ['header_text_color', 'Header Text'], ['table_header_background', 'Table Header'],
+      ['table_header_text_color', 'Table Header Text'], ['table_border_color', 'Table Border'],
+      ['alternate_row_background', 'Alternate Row'], ['page_background', 'Page Background']
+    ];
+    const overlay = document.createElement('div');
+    overlay.className = 'pdf-template-preview-overlay pdf-theme-apply-overlay';
+    overlay.innerHTML = `
+      <form class="pdf-theme-apply-dialog pdf-theme-edit-dialog">
+        <h2>Edit ${esc(theme.name)}</h2>
+        <label>Theme name<input class="form-control" name="name" maxlength="100" required value="${esc(theme.name)}"></label>
+        <label>Category<select class="form-control" name="category">${PDF_TEMPLATE_CATEGORIES.map(([key, label]) => `<option value="${key}" ${theme.category === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label>Description<textarea class="form-control" name="description" rows="2" maxlength="2000">${esc(theme.description || '')}</textarea></label>
+        <div class="pdf-template-property-grid">${colorFields.map(([key, label]) => `<label>${label}<input class="form-control pdf-template-color" type="color" data-theme-color="${key}" value="${esc(theme.configuration[key] || PDF_TEMPLATE_DEFAULT_CONFIG[key] || '#ffffff')}"></label>`).join('')}</div>
+        <div class="pdf-template-property-grid">
+          <label>Font<select class="form-control" name="font_family">${['Helvetica', 'Times-Roman', 'Courier', 'Vera'].map(font => `<option value="${font}" ${theme.configuration.font_family === font ? 'selected' : ''}>${font}</option>`).join('')}</select></label>
+          <label>Footer Style<select class="form-control" name="footer_style">${[['minimal', 'Minimal'], ['line', 'Line'], ['band', 'Band']].map(([value, label]) => `<option value="${value}" ${theme.configuration.footer_style === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        </div>
+        <div class="pdf-theme-apply-actions"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn-primary">Save Theme</button></div>
+      </form>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.addEventListener('click', event => { if (event.target === overlay || event.target.closest('[data-close]')) close(); });
+    overlay.querySelector('form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const configuration = { ...theme.configuration };
+      overlay.querySelectorAll('[data-theme-color]').forEach(input => {
+        configuration[input.dataset.themeColor] = input.value;
+      });
+      configuration.font_family = form.elements.font_family.value;
+      configuration.footer_style = form.elements.footer_style.value;
+      try {
+        await api(`/pdf-template-themes/${theme.id}/`, {
+          method: 'PUT',
+          body: {
+            name: form.elements.name.value.trim(),
+            category: form.elements.category.value,
+            description: form.elements.description.value.trim(),
+            module_compatibility: theme.module_compatibility,
+            configuration
+          }
+        });
+        close();
+        toast('Theme updated.', 'success');
+        await reload();
+      } catch (error) { toast(error.message || 'Failed to update the theme.', 'error'); }
+    });
+  }
+
+  async function saveActiveTemplateAsTheme() {
+    const module = container.querySelector('#pdfThemeModule')?.value || 'invoices';
+    const source = templates.find(item => item.module_type === module && item.is_default)
+      || templates.find(item => item.module_type === module);
+    if (!source) {
+      toast('Create a template for this document type first.', 'error');
+      return;
+    }
+    const name = window.prompt('Name for the saved theme:', `${source.name} Theme`);
+    if (!name) return;
+    const keys = [
+      'primary_color', 'secondary_color', 'accent_color', 'body_color', 'heading_color',
+      'header_background', 'header_text_color', 'table_header_background',
+      'table_header_text_color', 'table_border_color', 'alternate_row_background',
+      'page_background', 'page_border_enabled', 'page_border_color', 'font_family',
+      'font_size', 'heading_size', 'table_padding', 'section_spacing_mm',
+      'header_alignment', 'logo_width_mm', 'logo_position', 'footer_style',
+      'document_title'
+    ];
+    const configuration = Object.fromEntries(keys
+      .filter(key => key in source.configuration)
+      .map(key => [key, source.configuration[key]]));
+    try {
+      await api('/pdf-template-themes/', {
+        method: 'POST',
+        body: {
+          name,
+          category: 'professional',
+          description: `Saved from the ${source.name} template.`,
+          configuration,
+          module_compatibility: [module]
+        }
+      });
+      toast('Theme saved from the selected template style.', 'success');
+      await reload();
+    } catch (error) { toast(error.message || 'Failed to save the theme.', 'error'); }
+  }
+
+  function openThemeApplyDialog(theme) {
+    const overlay = document.createElement('div');
+    overlay.className = 'pdf-template-preview-overlay pdf-theme-apply-overlay';
+    const allowedModules = theme.module_compatibility;
+    const initialModule = compatibleModule(theme);
+    overlay.innerHTML = `
+      <form class="pdf-theme-apply-dialog">
+        <h2>Apply ${esc(theme.name)}</h2>
+        <label>Document type<select class="form-control" name="module">${allowedModules.map(module => `<option value="${module}" ${module === initialModule ? 'selected' : ''}>${esc(PDF_TEMPLATE_MODULES.find(item => item.key === module)?.label || module)}</option>`).join('')}</select></label>
+        <label>Apply to<select class="form-control" name="mode"><option value="existing">Update an existing template</option><option value="new">Create a new template</option></select></label>
+        <label class="pdf-theme-apply-existing">Template<select class="form-control" name="template"></select></label>
+        <label class="pdf-theme-apply-name is-hidden">New template name<input class="form-control" name="name" maxlength="120" value="${esc(theme.name)}"></label>
+        <label class="pdf-theme-apply-source is-hidden">Start from<select class="form-control" name="source"><option value="">Use the standard layout</option></select></label>
+        <div class="pdf-theme-apply-actions"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn-primary">Apply Theme</button></div>
+      </form>
+    `;
+    document.body.appendChild(overlay);
+    const form = overlay.querySelector('form');
+    const moduleSelect = form.elements.module;
+    const modeSelect = form.elements.mode;
+    function refreshTemplateOptions() {
+      const moduleTemplates = templates.filter(item => item.module_type === moduleSelect.value);
+      form.elements.template.innerHTML = moduleTemplates.map(item => `<option value="${item.id}">${esc(item.name)}${item.is_default ? ' (Default)' : ''}</option>`).join('');
+      form.elements.source.innerHTML = `<option value="">Use the standard layout</option>${moduleTemplates.map(item => `<option value="${item.id}">${esc(item.name)}</option>`).join('')}`;
+    }
+    function refreshModeOptions() {
+      const isNew = modeSelect.value === 'new';
+      form.querySelector('.pdf-theme-apply-existing').classList.toggle('is-hidden', isNew);
+      form.querySelector('.pdf-theme-apply-name').classList.toggle('is-hidden', !isNew);
+      form.querySelector('.pdf-theme-apply-source').classList.toggle('is-hidden', !isNew);
+    }
+    const close = () => overlay.remove();
+    refreshTemplateOptions();
+    modeSelect.addEventListener('change', refreshModeOptions);
+    moduleSelect.addEventListener('change', refreshTemplateOptions);
+    overlay.addEventListener('click', event => { if (event.target === overlay || event.target.closest('[data-close]')) close(); });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        const asNew = modeSelect.value === 'new';
+        const result = await api(`/pdf-template-themes/${theme.id}/apply/`, {
+          method: 'POST',
+          body: {
+            module_type: moduleSelect.value,
+            apply_as_new: asNew,
+            template_id: asNew ? undefined : form.elements.template.value,
+            source_template_id: asNew ? (form.elements.source.value || undefined) : undefined,
+            name: asNew ? form.elements.name.value.trim() : undefined
+          }
+        });
+        close();
+        if (asNew) {
+          await reload();
+          editor = { ...result.template, configuration: pdfTemplateConfig(result.template.configuration) };
+          await renderEditor();
+        } else {
+          toast('Theme applied to the template.', 'success');
+          await reload();
+        }
+      } catch (error) { toast(error.message || 'Failed to apply the theme.', 'error'); }
+    });
+  }
+
   function renderList() {
     container.innerHTML = `
       <div class="settings-page-header">
@@ -246,9 +816,25 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
           <p>Manage templates by document type. Preview and download use generated PDFs from saved transactions.</p>
         </div>
         <div class="settings-page-header-right">
+          <button type="button" class="btn" id="pdfThemeSaveActive">Save Active Style as Theme</button>
           <button type="button" class="btn-primary" id="pdfTemplateCreate">+ Create New</button>
         </div>
       </div>
+      <section class="pdf-theme-gallery">
+        <div class="pdf-theme-gallery-heading">
+          <div><h2>PDF Theme Gallery</h2><p>Browse original styles, preview them with sample transaction data, and apply them to your document templates.</p></div>
+          <button type="button" class="btn" id="pdfThemeCreate">+ Create Custom Theme</button>
+        </div>
+        <div class="pdf-theme-filters">
+          <label>Search<input class="form-control" id="pdfThemeSearch" type="search" placeholder="Search themes"></label>
+          <label>Category<select class="form-control" id="pdfThemeCategory"><option value="">All categories</option>${PDF_TEMPLATE_CATEGORIES.map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
+          <label>Document type<select class="form-control" id="pdfThemeModule"><option value="">All compatible modules</option>${PDF_TEMPLATE_MODULES.map(item => `<option value="${item.key}">${esc(item.label)}</option>`).join('')}</select></label>
+          <label>Sort<select class="form-control" id="pdfThemeSort"><option value="recommended">Recommended</option><option value="recent">Recently viewed</option><option value="name">Name</option></select></label>
+          <label class="pdf-theme-recommended-filter"><input type="checkbox" id="pdfThemeRecommendedOnly"> Recommended only</label>
+        </div>
+        <div class="pdf-theme-gallery-grid" id="pdfThemeGalleryGrid"></div>
+      </section>
+      <h2 class="pdf-template-list-heading">Your PDF Templates</h2>
       <div class="pdf-template-list">
         ${templates.length ? templates.map(templateCard).join('') : '<div class="settings-form-card">No PDF templates found.</div>'}
       </div>
@@ -260,6 +846,13 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       };
       renderEditor();
     });
+    container.querySelector('#pdfThemeCreate').addEventListener('click', createCustomTheme);
+    container.querySelector('#pdfThemeSaveActive').addEventListener('click', saveActiveTemplateAsTheme);
+    ['#pdfThemeSearch', '#pdfThemeCategory', '#pdfThemeModule', '#pdfThemeSort', '#pdfThemeRecommendedOnly'].forEach(selector => {
+      container.querySelector(selector).addEventListener('input', renderThemeGallery);
+      container.querySelector(selector).addEventListener('change', renderThemeGallery);
+    });
+    renderThemeGallery();
     container.querySelectorAll('[data-template-action]').forEach(button => {
       button.addEventListener('click', async () => {
         const template = templates.find(item => String(item.id) === button.dataset.templateId);
@@ -343,20 +936,31 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       table_padding: Number(container.querySelector('#pdfTemplateTablePadding').value),
       section_spacing_mm: Number(container.querySelector('#pdfTemplateSectionSpacing').value),
       primary_color: container.querySelector('#pdfTemplateColor').value,
+      secondary_color: container.querySelector('#pdfTemplateSecondaryColor').value,
+      accent_color: container.querySelector('#pdfTemplateAccentColor').value,
       body_color: container.querySelector('#pdfTemplateBodyColor').value,
       heading_color: container.querySelector('#pdfTemplateHeadingColor').value,
+      header_background: container.querySelector('#pdfTemplateHeaderBackground').value,
+      header_text_color: container.querySelector('#pdfTemplateHeaderTextColor').value,
+      table_header_background: container.querySelector('#pdfTemplateTableHeaderBackground').value,
+      table_header_text_color: container.querySelector('#pdfTemplateTableHeaderTextColor').value,
+      table_border_color: container.querySelector('#pdfTemplateTableBorderColor').value,
+      alternate_row_background: container.querySelector('#pdfTemplateAlternateRowColor').value,
       page_background: container.querySelector('#pdfTemplateBackground').value,
       page_border_enabled: container.querySelector('#pdfTemplateBorderEnabled').checked,
       page_border_color: container.querySelector('#pdfTemplateBorderColor').value,
       header_alignment: container.querySelector('#pdfTemplateHeaderAlignment').value,
       show_logo: container.querySelector('#pdfTemplateShowLogo').checked,
       logo_width_mm: Number(container.querySelector('#pdfTemplateLogoWidth').value),
+      logo_position: container.querySelector('#pdfTemplateLogoPosition').value,
       show_company_name: container.querySelector('#pdfTemplateShowCompanyName').checked,
       show_company_details: container.querySelector('#pdfTemplateShowCompanyDetails').checked,
       language: container.querySelector('#pdfTemplateLanguage').value,
       header_text: container.querySelector('#pdfTemplateHeader').value,
       footer_text: container.querySelector('#pdfTemplateFooter').value,
+      footer_style: container.querySelector('#pdfTemplateFooterStyle').value,
       footer_page_number: container.querySelector('#pdfTemplatePageNumber').checked,
+      document_title: container.querySelector('#pdfTemplateDocumentTitle').value,
       custom_text: container.querySelector('#pdfTemplateCustomText').value,
       section_order: Array.from(sectionList.querySelectorAll('[data-sort-section]')).map(row => row.dataset.sortSection),
       visibility,
@@ -386,16 +990,82 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
   }
 
   async function updateInlinePreview() {
-    const frame = container.querySelector('#pdfTemplateInlinePreview');
+    const holder = container.querySelector('#pdfTemplateInlinePreview');
     const record = container.querySelector('#pdfTemplateDocument');
-    if (!frame || !record || !editor.id || !record.value) {
-      if (frame) frame.removeAttribute('src');
+    if (inlinePreviewController) inlinePreviewController.abort();
+    if (inlinePreviewRenderTask) inlinePreviewRenderTask.cancel();
+    if (inlinePreviewLoadingTask) {
+      inlinePreviewLoadingTask.destroy();
+      inlinePreviewLoadingTask = null;
+    }
+    if (!holder) return;
+    const canvas = holder.querySelector('canvas');
+    const status = holder.querySelector('[data-inline-preview-status]');
+    const requestId = ++inlinePreviewRequest;
+    if (!record || !editor.id || !record.value) {
+      status.textContent = 'Save this template, then choose a saved transaction to preview the generated PDF.';
+      status.classList.remove('is-hidden', 'is-error');
       return;
     }
-    frame.src = pdfTemplateRenderUrl(editor.module_type, record.value, editor.id);
+    inlinePreviewController = new AbortController();
+    status.textContent = 'Loading generated PDF preview…';
+    status.classList.remove('is-hidden', 'is-error');
+    try {
+      const response = await fetch(pdfTemplateRenderUrl(editor.module_type, record.value, editor.id), {
+        credentials: 'same-origin',
+        signal: inlinePreviewController.signal
+      });
+      if (!response.ok) throw new Error(`Preview request failed (${response.status}).`);
+      if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/pdf')) {
+        throw new Error('The preview endpoint did not return a PDF document.');
+      }
+      const bytes = await response.arrayBuffer();
+      if (requestId !== inlinePreviewRequest) return;
+      if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('The preview response is not a valid PDF file.');
+      const pdfjs = await loadPdfJs();
+      if (requestId !== inlinePreviewRequest) return;
+      inlinePreviewLoadingTask = pdfjs.getDocument({
+        data: new Uint8Array(bytes),
+        cMapUrl: '/static/books/vendor/pdfjs/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: '/static/books/vendor/pdfjs/standard_fonts/',
+        wasmUrl: '/static/books/vendor/pdfjs/wasm/',
+        isEvalSupported: false
+      });
+      const pdf = await inlinePreviewLoadingTask.promise;
+      if (requestId !== inlinePreviewRequest) return;
+      const page = await pdf.getPage(1);
+      const base = page.getViewport({ scale: 1 });
+      const scale = Math.min(1.25, Math.max(.3, (holder.clientWidth - 24) / base.width));
+      const viewport = page.getViewport({ scale });
+      const pixelRatio = window.devicePixelRatio || 1;
+      canvas.width = Math.ceil(viewport.width * pixelRatio);
+      canvas.height = Math.ceil(viewport.height * pixelRatio);
+      canvas.style.width = `${Math.ceil(viewport.width)}px`;
+      canvas.style.height = `${Math.ceil(viewport.height)}px`;
+      const context = canvas.getContext('2d', { alpha: false });
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      inlinePreviewRenderTask = page.render({ canvasContext: context, viewport });
+      await inlinePreviewRenderTask.promise;
+      if (requestId === inlinePreviewRequest) status.classList.add('is-hidden');
+      await pdf.destroy();
+      inlinePreviewLoadingTask = null;
+    } catch (error) {
+      if (error?.name === 'AbortError' || requestId !== inlinePreviewRequest) return;
+      status.textContent = error.message || 'Unable to load the PDF preview.';
+      status.classList.remove('is-hidden');
+      status.classList.add('is-error');
+    }
   }
 
   async function renderEditor() {
+    inlinePreviewRequest++;
+    if (inlinePreviewController) inlinePreviewController.abort();
+    if (inlinePreviewRenderTask) inlinePreviewRenderTask.cancel();
+    if (inlinePreviewLoadingTask) {
+      inlinePreviewLoadingTask.destroy();
+      inlinePreviewLoadingTask = null;
+    }
     const config = pdfTemplateConfig(editor.configuration);
     const order = [...config.section_order, ...PDF_TEMPLATE_SECTIONS.map(([key]) => key)]
       .filter((key, index, list) => PDF_TEMPLATE_SECTIONS.some(([section]) => section === key) && list.indexOf(key) === index);
@@ -435,7 +1105,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
             <button type="button" class="btn" id="pdfTemplatePreview" ${editor.id ? '' : 'disabled'}>Open PDF Preview</button>
             ${editor.id ? `<a class="btn" id="pdfTemplateDownload">Download PDF</a>` : ''}
           </div>
-          ${editor.id ? '<iframe id="pdfTemplateInlinePreview" title="Live generated PDF preview"></iframe>' : '<div class="pdf-template-preview-empty">Save this template, then choose a saved transaction to preview the generated PDF.</div>'}
+          ${editor.id ? '<div id="pdfTemplateInlinePreview" class="pdf-template-inline-preview"><div data-inline-preview-status role="status">Choose a saved transaction to preview the generated PDF.</div><canvas aria-label="Generated PDF page preview"></canvas></div>' : '<div class="pdf-template-preview-empty">Save this template, then choose a saved transaction to preview the generated PDF.</div>'}
         </section>
         <section class="pdf-template-editor-panel pdf-template-properties">
           <h2>Properties</h2>
@@ -465,15 +1135,28 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
             <label>Page Background<input type="color" class="form-control pdf-template-color" id="pdfTemplateBackground" value="${esc(config.page_background)}"></label>
             <label>Page Border Color<input type="color" class="form-control pdf-template-color" id="pdfTemplateBorderColor" value="${esc(config.page_border_color)}"></label>
           </div>
+          <div class="pdf-template-property-grid">
+            <label>Secondary Color<input type="color" class="form-control pdf-template-color" id="pdfTemplateSecondaryColor" value="${esc(config.secondary_color)}"></label>
+            <label>Accent Color<input type="color" class="form-control pdf-template-color" id="pdfTemplateAccentColor" value="${esc(config.accent_color)}"></label>
+            <label>Header Background<input type="color" class="form-control pdf-template-color" id="pdfTemplateHeaderBackground" value="${esc(config.header_background)}"></label>
+            <label>Header Text<input type="color" class="form-control pdf-template-color" id="pdfTemplateHeaderTextColor" value="${esc(config.header_text_color)}"></label>
+            <label>Table Header<input type="color" class="form-control pdf-template-color" id="pdfTemplateTableHeaderBackground" value="${esc(config.table_header_background)}"></label>
+            <label>Table Header Text<input type="color" class="form-control pdf-template-color" id="pdfTemplateTableHeaderTextColor" value="${esc(config.table_header_text_color)}"></label>
+            <label>Table Border<input type="color" class="form-control pdf-template-color" id="pdfTemplateTableBorderColor" value="${esc(config.table_border_color)}"></label>
+            <label>Alternate Row<input type="color" class="form-control pdf-template-color" id="pdfTemplateAlternateRowColor" value="${esc(config.alternate_row_background)}"></label>
+          </div>
           <label><input type="checkbox" id="pdfTemplateBorderEnabled" ${config.page_border_enabled ? 'checked' : ''}> Show page border</label>
           <div class="pdf-template-property-grid">
             <label><input type="checkbox" id="pdfTemplateShowLogo" ${config.show_logo ? 'checked' : ''}> Show company logo</label>
             <label>Logo Width (mm)<input type="number" class="form-control" id="pdfTemplateLogoWidth" min="10" max="80" value="${config.logo_width_mm}"></label>
+            <label>Logo Position<select class="form-control" id="pdfTemplateLogoPosition">${['left', 'right'].map(value => `<option value="${value}" ${config.logo_position === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
             <label><input type="checkbox" id="pdfTemplateShowCompanyName" ${config.show_company_name ? 'checked' : ''}> Show company name</label>
             <label><input type="checkbox" id="pdfTemplateShowCompanyDetails" ${config.show_company_details ? 'checked' : ''}> Show company details</label>
           </div>
+          <label>Document Title<input class="form-control" id="pdfTemplateDocumentTitle" maxlength="120" value="${esc(config.document_title)}" placeholder="{document} {number}"></label>
           <label>Header Text<input class="form-control" id="pdfTemplateHeader" maxlength="240" value="${esc(config.header_text)}"></label>
           <label>Footer Text<input class="form-control" id="pdfTemplateFooter" maxlength="500" value="${esc(config.footer_text)}"></label>
+          <label>Footer Style<select class="form-control" id="pdfTemplateFooterStyle">${[['minimal', 'Minimal'], ['line', 'Line'], ['band', 'Band']].map(([value, label]) => `<option value="${value}" ${config.footer_style === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
           <label><input type="checkbox" id="pdfTemplatePageNumber" ${config.footer_page_number ? 'checked' : ''}> Show page numbers</label>
           <label>Custom Text<textarea class="form-control" id="pdfTemplateCustomText" maxlength="2000" rows="3">${esc(config.custom_text)}</textarea></label>
           <h3>Totals</h3>

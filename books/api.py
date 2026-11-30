@@ -11,6 +11,7 @@ import logging
 import re
 import uuid
 from smtplib import SMTPException
+from types import SimpleNamespace
 from html import escape
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache, wraps
@@ -55,7 +56,7 @@ from .models import (
     GSTRReturn, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem, LockDate,
     ManagedDocument, MODES, Organization, CommunicationEvent, PaymentMade, PaymentReceived, PaymentTermSetting, PaymentTransaction,
     PriceList, Project, ProjectMilestone, ProjectStaff, ProjectTask, ProjectTaskAssignment,
-    PDFTemplate, PurchaseOrder, PurchaseOrderLine, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
+    PDFTemplate, PDFTemplateTheme, PurchaseOrder, PurchaseOrderLine, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
     RetainerInvoice, RetainerInvoiceAllocation, RetainerInvoiceLine, RetainerPayment, Role, SalesOrder,
     SalesOrderLine, SecurityBackupRecord, Sequence, StockMovement, SubscriptionInvoice, TenantSubscription, TimeLog, UserInvitation, UserProfile, OTPVerification, Vendor, VendorCredit,
     VendorCreditLine, VendorPortalAccess, Warehouse, WebhookConfig, WorkflowRule,
@@ -65,6 +66,7 @@ from .models import (
 from .services import bill_qs, invoice_qs, next_number, paid_expr, retainer_qs
 from .job_queue import enqueue_job
 from . import pdf_templates as pdf_template_engine
+from . import pdf_themes as pdf_theme_catalog
 
 Z = Decimal('0.00')
 MODE_KEYS = [m[0] for m in MODES]
@@ -13334,6 +13336,7 @@ def _validate_communication_recipients(recipients):
 
 def _generic_document_pdf(doc, kind, org):
     if kind in pdf_template_engine.MODULE_LABELS:
+        _ensure_pdf_template_themes()
         template = getattr(doc, 'pdf_template', None) if kind == 'invoices' else None
         if not template or template.organization_id != org.pk or template.module_type != kind:
             template = _default_pdf_template(org, kind)
@@ -13381,6 +13384,7 @@ def _pdf_template_data(template):
         'module_type': template.module_type,
         'template_type': 'system' if template.is_system else 'custom',
         'configuration': template.configuration,
+        'theme': _pdf_theme_data(template.theme) if template.theme_id else None,
         'is_default': template.is_default,
         'is_system': template.is_system,
         'created_by': template.created_by.get_username() if template.created_by else '',
@@ -13388,6 +13392,77 @@ def _pdf_template_data(template):
         'created_at': template.created_at,
         'updated_at': template.updated_at,
     }
+
+def _pdf_theme_data(theme):
+    return {
+        'id': theme.pk,
+        'theme_key': theme.theme_key,
+        'name': theme.name,
+        'category': theme.category,
+        'description': theme.description,
+        'version': theme.version,
+        'configuration': theme.configuration,
+        'module_compatibility': theme.module_compatibility,
+        'is_system': theme.is_system,
+        'is_default': theme.is_default,
+        'is_recommended': theme.is_recommended,
+        'created_at': theme.created_at,
+        'updated_at': theme.updated_at,
+    }
+
+def _ensure_pdf_template_themes():
+    definitions = pdf_theme_catalog.SYSTEM_PDF_THEMES
+    existing_versions = dict(PDFTemplateTheme.objects.filter(
+        theme_key__in=[theme['theme_key'] for theme in definitions],
+        organization__isnull=True,
+        is_system=True,
+    ).values_list('theme_key', 'version'))
+    for theme in pdf_theme_catalog.SYSTEM_PDF_THEMES:
+        if existing_versions.get(theme['theme_key']) == theme['version']:
+            continue
+        PDFTemplateTheme.objects.update_or_create(
+            theme_key=theme['theme_key'],
+            defaults={
+                'organization': None,
+                'name': theme['name'],
+                'category': theme['category'],
+                'description': theme['description'],
+                'version': theme['version'],
+                'configuration': theme['configuration'],
+                'module_compatibility': theme['module_compatibility'],
+                'is_system': True,
+                'is_default': theme['is_default'],
+                'is_recommended': theme['is_recommended'],
+            },
+        )
+
+def _pdf_theme_configuration(value):
+    if not isinstance(value, dict):
+        raise ApiError(400, 'Theme configuration must be an object.')
+    try:
+        validated = pdf_template_engine.validate_configuration({
+            **pdf_template_engine.default_configuration(),
+            **value,
+        })
+    except ValidationError as error:
+        raise ApiError(400, str(error))
+    return {
+        key: validated[key]
+        for key in pdf_template_engine.THEME_STYLE_KEYS
+        if key in value
+    }
+
+def _pdf_template_theme(org, module):
+    theme = PDFTemplateTheme.objects.filter(
+        organization=org, is_system=False, is_default=True,
+    ).first()
+    if theme and module in theme.module_compatibility:
+        return theme
+    return next((candidate for candidate in PDFTemplateTheme.objects.filter(
+        organization__isnull=True,
+        is_system=True,
+        is_default=True,
+    ) if module in candidate.module_compatibility), None)
 
 def _legacy_pdf_template_configuration(org, module):
     legacy_key = module.replace('-', '_')
@@ -13431,13 +13506,20 @@ def _default_pdf_template(org, module):
     label = dict(PDFTemplate.MODULES).get(module)
     if not label:
         raise ApiError(400, 'Unsupported PDF template module.')
+    theme = _pdf_template_theme(org, module)
+    configuration = _legacy_pdf_template_configuration(org, module)
+    if theme:
+        configuration = pdf_template_engine.apply_theme_configuration(
+            configuration, theme.configuration,
+        )
     template, _ = PDFTemplate.objects.get_or_create(
         organization=org,
         module_type=module,
         name=f'{label} Standard',
         defaults={
             'description': f'Standard PDF template for {label.lower()}.',
-            'configuration': _legacy_pdf_template_configuration(org, module),
+            'configuration': configuration,
+            'theme': theme,
             'is_default': True,
             'is_system': True,
         },
@@ -13448,6 +13530,7 @@ def _default_pdf_template(org, module):
     return template
 
 def _ensure_pdf_template_defaults(org):
+    _ensure_pdf_template_themes()
     for module, _label in PDFTemplate.MODULES:
         _default_pdf_template(org, module)
 
@@ -13471,7 +13554,7 @@ def pdf_templates_view(request):
     if request.method == 'GET':
         _ensure_pdf_template_defaults(org)
         module = request.GET.get('module')
-        templates = PDFTemplate.objects.select_related('created_by', 'updated_by').filter(organization=org)
+        templates = PDFTemplate.objects.select_related('theme', 'created_by', 'updated_by').filter(organization=org)
         if module:
             templates = templates.filter(module_type=_pdf_template_module(module))
         return j({'templates': [_pdf_template_data(template) for template in templates]})
@@ -13508,7 +13591,7 @@ def pdf_templates_view(request):
 @api_view
 def pdf_template_detail_view(request, pk):
     org = get_user_org(request.user, request=request)
-    template = PDFTemplate.objects.select_related('created_by', 'updated_by').filter(pk=pk, organization=org).first()
+    template = PDFTemplate.objects.select_related('theme', 'created_by', 'updated_by').filter(pk=pk, organization=org).first()
     if not template:
         raise ApiError(404, 'PDF template not found.')
     if request.method == 'GET':
@@ -13544,6 +13627,21 @@ def pdf_template_detail_view(request, pk):
                 template.description = str(data.get('description', template.description) or '').strip()[:2000]
                 template.module_type = module
                 template.configuration = config
+                if 'theme_id' in data:
+                    theme_id = data.get('theme_id')
+                    if theme_id:
+                        theme = PDFTemplateTheme.objects.filter(
+                            Q(organization__isnull=True, is_system=True)
+                            | Q(organization=org, is_system=False),
+                            pk=theme_id,
+                        ).first()
+                        if not theme or module not in theme.module_compatibility:
+                            raise ApiError(400, 'Choose a compatible PDF theme.')
+                        template.theme = theme
+                    else:
+                        template.theme = None
+                elif template.theme_id and module not in template.theme.module_compatibility:
+                    template.theme = None
                 template.is_default = make_default
                 template.updated_by = request.user
                 template.save()
@@ -13590,6 +13688,7 @@ def pdf_template_duplicate_view(request, pk):
             description=source.description,
             module_type=source.module_type,
             configuration=source.configuration,
+            theme=source.theme,
             created_by=request.user,
             updated_by=request.user,
         )
@@ -13616,6 +13715,371 @@ def pdf_template_default_view(request, pk):
         template.save(update_fields=['is_default', 'updated_by', 'updated_at'])
     services.log_audit(request.user, 'update', 'PDFTemplate', template.pk, f'Set PDF template {template.name} as default', org=org)
     return j({'template': _pdf_template_data(template)})
+
+@api_view
+def pdf_template_themes_view(request):
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    _ensure_pdf_template_themes()
+    if request.method == 'GET':
+        module = request.GET.get('module')
+        if module:
+            module = _pdf_template_module(module)
+        themes = PDFTemplateTheme.objects.filter(
+            Q(organization__isnull=True, is_system=True)
+            | Q(organization=org, is_system=False)
+        )
+        if module:
+            themes = [
+                theme for theme in themes
+                if module in theme.module_compatibility
+            ]
+        return j({'themes': [_pdf_theme_data(theme) for theme in themes]})
+
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    data = body(request)
+    name = str(data.get('name') or '').strip()
+    if not name or len(name) > 100:
+        raise ApiError(400, 'Theme name is required and must be 100 characters or fewer.')
+    category = str(data.get('category') or 'professional')
+    if category not in dict(PDFTemplateTheme.CATEGORIES):
+        raise ApiError(400, 'Choose a supported theme category.')
+    modules = data.get('module_compatibility', pdf_theme_catalog.ALL_MODULES)
+    if (
+        not isinstance(modules, list)
+        or not modules
+        or set(modules) - set(dict(PDFTemplate.MODULES))
+    ):
+        raise ApiError(400, 'Theme module compatibility contains an unsupported module.')
+    configuration = _pdf_theme_configuration(data.get('configuration') or {})
+    try:
+        theme = PDFTemplateTheme.objects.create(
+            theme_key=f'org-{org.pk}-{uuid.uuid4().hex[:16]}',
+            organization=org,
+            name=name,
+            category=category,
+            description=str(data.get('description') or '').strip()[:2000],
+            configuration=configuration,
+            module_compatibility=list(dict.fromkeys(modules)),
+            created_by=request.user,
+            updated_by=request.user,
+        )
+    except IntegrityError:
+        raise ApiError(409, 'A theme with this name already exists for this organization.')
+    services.log_audit(request.user, 'create', 'PDFTemplateTheme', theme.pk, f'Created PDF theme {theme.name}', org=org)
+    return j({'theme': _pdf_theme_data(theme)}, 201)
+
+@api_view
+def pdf_template_theme_detail_view(request, pk):
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    theme = PDFTemplateTheme.objects.filter(
+        Q(organization__isnull=True, is_system=True)
+        | Q(organization=org, is_system=False),
+        pk=pk,
+    ).first()
+    if not theme:
+        raise ApiError(404, 'PDF theme not found.')
+    if request.method == 'GET':
+        return j({'theme': _pdf_theme_data(theme)})
+    if request.method in ('PUT', 'PATCH'):
+        check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+        if theme.is_system:
+            raise ApiError(409, 'System PDF themes cannot be edited.')
+        data = body(request)
+        name = str(data.get('name', theme.name)).strip()
+        if not name or len(name) > 100:
+            raise ApiError(400, 'Theme name is required and must be 100 characters or fewer.')
+        category = str(data.get('category', theme.category))
+        if category not in dict(PDFTemplateTheme.CATEGORIES):
+            raise ApiError(400, 'Choose a supported theme category.')
+        modules = data.get('module_compatibility', theme.module_compatibility)
+        if (
+            not isinstance(modules, list)
+            or not modules
+            or set(modules) - set(dict(PDFTemplate.MODULES))
+        ):
+            raise ApiError(400, 'Theme module compatibility contains an unsupported module.')
+        configuration = _pdf_theme_configuration(
+            data.get('configuration', theme.configuration),
+        )
+        theme.name = name
+        theme.category = category
+        theme.description = str(data.get('description', theme.description) or '').strip()[:2000]
+        theme.module_compatibility = list(dict.fromkeys(modules))
+        theme.configuration = configuration
+        theme.updated_by = request.user
+        try:
+            theme.save()
+        except IntegrityError:
+            raise ApiError(409, 'A theme with this name already exists for this organization.')
+        services.log_audit(request.user, 'update', 'PDFTemplateTheme', theme.pk, f'Updated PDF theme {theme.name}', org=org)
+        return j({'theme': _pdf_theme_data(theme)})
+    if request.method == 'DELETE':
+        check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+        if theme.is_system:
+            raise ApiError(409, 'System PDF themes cannot be deleted.')
+        with transaction.atomic():
+            PDFTemplate.objects.filter(theme=theme).update(theme=None)
+            theme.delete()
+        services.log_audit(request.user, 'delete', 'PDFTemplateTheme', pk, 'Deleted PDF theme', org=org)
+        return j({'status': 'deleted'})
+    raise ApiError(405, 'Method not allowed.')
+
+@api_view
+def pdf_template_theme_duplicate_view(request, pk):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    source = PDFTemplateTheme.objects.filter(
+        Q(organization__isnull=True, is_system=True)
+        | Q(organization=org, is_system=False),
+        pk=pk,
+    ).first()
+    if not source:
+        raise ApiError(404, 'PDF theme not found.')
+    data = body(request)
+    name = str(data.get('name') or f'Copy of {source.name}').strip()
+    if not name or len(name) > 100:
+        raise ApiError(400, 'Theme name is required and must be 100 characters or fewer.')
+    try:
+        theme = PDFTemplateTheme.objects.create(
+            theme_key=f'org-{org.pk}-{uuid.uuid4().hex[:16]}',
+            organization=org,
+            name=name,
+            category=source.category,
+            description=source.description,
+            version=source.version,
+            configuration=source.configuration,
+            module_compatibility=source.module_compatibility,
+            created_by=request.user,
+            updated_by=request.user,
+        )
+    except IntegrityError:
+        raise ApiError(409, 'A theme with this name already exists for this organization.')
+    services.log_audit(request.user, 'create', 'PDFTemplateTheme', theme.pk, f'Duplicated PDF theme {source.name}', org=org)
+    return j({'theme': _pdf_theme_data(theme)}, 201)
+
+@api_view
+def pdf_template_theme_default_view(request, pk):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    source = PDFTemplateTheme.objects.filter(
+        Q(organization__isnull=True, is_system=True)
+        | Q(organization=org, is_system=False),
+        pk=pk,
+    ).first()
+    if not source:
+        raise ApiError(404, 'PDF theme not found.')
+    with transaction.atomic():
+        if source.is_system:
+            theme, _ = PDFTemplateTheme.objects.update_or_create(
+                theme_key=f'org-{org.pk}-{source.theme_key}',
+                defaults={
+                    'organization': org,
+                    'name': f'{source.name} (Organization Default)',
+                    'category': source.category,
+                    'description': source.description,
+                    'version': source.version,
+                    'configuration': source.configuration,
+                    'module_compatibility': source.module_compatibility,
+                    'created_by': request.user,
+                    'updated_by': request.user,
+                },
+            )
+        else:
+            theme = source
+        PDFTemplateTheme.objects.filter(
+            organization=org, is_system=False, is_default=True,
+        ).exclude(pk=theme.pk).update(is_default=False)
+        theme.is_default = True
+        theme.updated_by = request.user
+        theme.save(update_fields=['is_default', 'updated_by', 'updated_at'])
+        for template in PDFTemplate.objects.select_for_update().filter(
+            organization=org,
+            module_type__in=theme.module_compatibility,
+            is_default=True,
+        ):
+            template.configuration = pdf_template_engine.apply_theme_configuration(
+                template.configuration, theme.configuration,
+            )
+            template.theme = theme
+            template.updated_by = request.user
+            template.save(update_fields=['configuration', 'theme', 'updated_by', 'updated_at'])
+    services.log_audit(request.user, 'update', 'PDFTemplateTheme', theme.pk, f'Set PDF theme {theme.name} as organization default', org=org)
+    return j({'theme': _pdf_theme_data(theme)})
+
+@api_view
+def pdf_template_theme_apply_view(request, pk):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    theme = PDFTemplateTheme.objects.filter(
+        Q(organization__isnull=True, is_system=True)
+        | Q(organization=org, is_system=False),
+        pk=pk,
+    ).first()
+    if not theme:
+        raise ApiError(404, 'PDF theme not found.')
+    data = body(request)
+    module = _pdf_template_module(data.get('module_type'))
+    if module not in theme.module_compatibility:
+        raise ApiError(400, 'This theme is not compatible with the selected document type.')
+    apply_as_new = bool(data.get('apply_as_new', False))
+    template = None
+    if apply_as_new:
+        source_id = data.get('source_template_id')
+        if source_id:
+            source = PDFTemplate.objects.filter(
+                pk=source_id, organization=org, module_type=module,
+            ).first()
+            if not source:
+                raise ApiError(404, 'Source PDF template not found for this module.')
+            configuration = source.configuration
+        else:
+            configuration = _legacy_pdf_template_configuration(org, module)
+        name = str(data.get('name') or f'{theme.name} - {dict(PDFTemplate.MODULES)[module]}').strip()
+        if not name or len(name) > 120:
+            raise ApiError(400, 'Template name is required and must be 120 characters or fewer.')
+        try:
+            template = PDFTemplate.objects.create(
+                organization=org,
+                name=name,
+                description=f'Created from the {theme.name} PDF theme.',
+                module_type=module,
+                configuration=pdf_template_engine.apply_theme_configuration(
+                    configuration, theme.configuration,
+                ),
+                theme=theme,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+        except IntegrityError:
+            raise ApiError(409, 'A template with this name already exists for this module.')
+        services.log_audit(request.user, 'create', 'PDFTemplate', template.pk, f'Created PDF template from theme {theme.name}', org=org)
+        return j({'template': _pdf_template_data(template)}, 201)
+
+    template_id = data.get('template_id')
+    if not template_id:
+        raise ApiError(400, 'Choose a template to apply the theme to.')
+    template = PDFTemplate.objects.filter(
+        pk=template_id, organization=org, module_type=module,
+    ).first()
+    if not template:
+        raise ApiError(404, 'PDF template not found for this module.')
+    template.configuration = pdf_template_engine.apply_theme_configuration(
+        template.configuration, theme.configuration,
+    )
+    template.theme = theme
+    template.updated_by = request.user
+    template.save(update_fields=['configuration', 'theme', 'updated_by', 'updated_at'])
+    services.log_audit(request.user, 'update', 'PDFTemplate', template.pk, f'Applied PDF theme {theme.name}', org=org)
+    return j({'template': _pdf_template_data(template)})
+
+def _pdf_theme_sample_document(org, module):
+    from datetime import date
+
+    party = SimpleNamespace(
+        name='Northwind Atelier',
+        email='accounts@example.test',
+        phone='+1 555 0100',
+        gstin='',
+        billing_address='45 Market Street',
+        shipping_address='45 Market Street',
+    )
+    is_purchase = module in ('purchase-orders', 'bills')
+    return SimpleNamespace(
+        pk=0,
+        number=f'SAMPLE-{module[:3].upper()}-001',
+        profile_name='Sample recurring profile',
+        date=date(2026, 1, 15),
+        start_date=date(2026, 1, 15),
+        due_date=date(2026, 2, 14),
+        next_date=date(2026, 2, 15),
+        order_number='ORDER-001',
+        status='Draft',
+        customer=None if is_purchase else party,
+        customer_id=None if is_purchase else 1,
+        vendor=party if is_purchase else None,
+        vendor_id=1 if is_purchase else None,
+        currency=org.base_currency or 'INR',
+        lines_data=[{
+            'description': 'Professional services',
+            'hsn_sac': '9983',
+            'quantity': '2',
+            'unit': 'hours',
+            'rate': '500.00',
+            'discount_percent': '0',
+            'discount_amount': '0',
+            'tax_amount': '180.00',
+            'line_total': '1180.00',
+        }],
+        subtotal=Decimal('1000.00'),
+        cgst=Decimal('90.00'),
+        sgst=Decimal('90.00'),
+        igst=Decimal('0.00'),
+        tds_amount=Decimal('0.00'),
+        total=Decimal('1180.00'),
+        balance_due=Decimal('1180.00'),
+        notes='Sample document preview',
+        terms='Payment due within 30 days.',
+        custom_fields_data={'Reference': 'SAMPLE-001'},
+        billing_address_data={},
+        shipping_address_data={},
+        signature_data='',
+        signature_title='Authorized Signature',
+        signed_by='',
+    )
+
+@api_view
+def pdf_template_theme_preview_view(request, pk):
+    if request.method != 'GET':
+        raise ApiError(405, 'Method not allowed.')
+    org = get_user_org(request.user, request=request)
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    theme = PDFTemplateTheme.objects.filter(
+        Q(organization__isnull=True, is_system=True)
+        | Q(organization=org, is_system=False),
+        pk=pk,
+    ).first()
+    if not theme:
+        raise ApiError(404, 'PDF theme not found.')
+    module = _pdf_template_module(request.GET.get('module'))
+    if module not in theme.module_compatibility:
+        raise ApiError(400, 'This theme is not compatible with the selected document type.')
+    resource_permissions = {
+        'quotes': 'quotes', 'sales-orders': 'sales-orders', 'invoices': 'invoices',
+        'recurring-invoices': 'recurring-invoices', 'purchase-orders': 'purchase-orders',
+        'bills': 'bills',
+    }
+    check_permission(request, resource_name=resource_permissions[module], action_name='view')
+    template = SimpleNamespace(
+        configuration=pdf_template_engine.apply_theme_configuration(
+            pdf_template_engine.default_configuration(), theme.configuration,
+        ),
+    )
+    content = pdf_template_engine.render_document_pdf(
+        _pdf_theme_sample_document(org, module), module, org, template,
+    )
+    response = HttpResponse(content, content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="theme-{theme.theme_key}-sample.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 @api_view
 def pdf_template_render_view(request, module, document_id):

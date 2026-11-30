@@ -59,6 +59,15 @@ FONT_BOLD_NAMES = {
     'Times-Roman': 'Times-Bold',
     'Courier': 'Courier-Bold',
 }
+THEME_STYLE_KEYS = (
+    'primary_color', 'secondary_color', 'accent_color', 'body_color', 'heading_color',
+    'header_background', 'header_text_color', 'table_header_background',
+    'table_header_text_color', 'table_border_color', 'alternate_row_background',
+    'page_background', 'page_border_enabled', 'page_border_color', 'font_family',
+    'font_size', 'heading_size', 'table_padding', 'section_spacing_mm',
+    'header_alignment', 'logo_width_mm', 'logo_position', 'footer_style',
+    'document_title',
+)
 LANGUAGE_FONT_FILES = {
     'hi': ('NotoSansDevanagari-Regular.ttf', 'NotoSansDevanagari-Bold.ttf'),
     'ml': ('NotoSansMalayalam-Regular.ttf', 'NotoSansMalayalam-Bold.ttf'),
@@ -157,20 +166,31 @@ def default_configuration():
         'table_padding': 5,
         'section_spacing_mm': 8,
         'primary_color': '#1a56db',
+        'secondary_color': '#475569',
+        'accent_color': '#0ea5e9',
         'body_color': '#1e293b',
         'heading_color': '#1a56db',
+        'header_background': '#ffffff',
+        'header_text_color': '#1e293b',
+        'table_header_background': '#1a56db',
+        'table_header_text_color': '#ffffff',
+        'table_border_color': '#cbd5e1',
+        'alternate_row_background': '#f8fafc',
         'page_background': '#ffffff',
         'page_border_enabled': False,
         'page_border_color': '#e2e8f0',
         'header_alignment': 'left',
         'show_logo': True,
         'logo_width_mm': 35,
+        'logo_position': 'left',
         'show_company_name': True,
         'show_company_details': True,
         'language': 'en',
         'header_text': '',
         'footer_text': 'Thank you for your business.',
+        'footer_style': 'line',
         'footer_page_number': True,
+        'document_title': '',
         'section_order': DEFAULT_SECTIONS[:],
         'visibility': {section: True for section in DEFAULT_SECTIONS},
         'columns': DEFAULT_COLUMNS[:],
@@ -256,7 +276,12 @@ def validate_configuration(value):
     if not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
         raise ValidationError('Primary color must be a six-digit hex color.')
     config['primary_color'] = color
-    for key in ('body_color', 'heading_color', 'page_background', 'page_border_color'):
+    for key in (
+        'secondary_color', 'accent_color', 'body_color', 'heading_color',
+        'header_background', 'header_text_color', 'table_header_background',
+        'table_header_text_color', 'table_border_color', 'alternate_row_background',
+        'page_background', 'page_border_color',
+    ):
         color = str(value.get(key, config[key]))
         if not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
             raise ValidationError(f'{key.replace("_", " ").title()} must be a six-digit hex color.')
@@ -266,6 +291,14 @@ def validate_configuration(value):
     if alignment not in ('left', 'center', 'right'):
         raise ValidationError('Header alignment must be left, center, or right.')
     config['header_alignment'] = alignment
+    logo_position = value.get('logo_position', config['logo_position'])
+    if logo_position not in ('left', 'right'):
+        raise ValidationError('Logo position must be left or right.')
+    config['logo_position'] = logo_position
+    footer_style = value.get('footer_style', config['footer_style'])
+    if footer_style not in ('minimal', 'line', 'band'):
+        raise ValidationError('Choose a supported footer style.')
+    config['footer_style'] = footer_style
     language = value.get('language', config['language'])
     if language not in ('en', 'hi', 'ml', 'ta', 'kn'):
         raise ValidationError('Choose a supported template language.')
@@ -362,12 +395,24 @@ def validate_configuration(value):
         if key in COLUMN_LABELS and str(label).strip()
     }
 
-    for key, max_length in (('header_text', 240), ('footer_text', 500), ('custom_text', 2000)):
+    for key, max_length in (
+        ('header_text', 240), ('footer_text', 500), ('custom_text', 2000),
+        ('document_title', 120),
+    ):
         text = value.get(key, config[key])
         if not isinstance(text, str):
             raise ValidationError(f'{key.replace("_", " ").title()} must be text.')
         config[key] = text.strip()[:max_length]
     return config
+
+
+def apply_theme_configuration(template_configuration, theme_configuration):
+    template = validate_configuration(template_configuration or {})
+    theme = validate_configuration({**default_configuration(), **(theme_configuration or {})})
+    for key in THEME_STYLE_KEYS:
+        if key in (theme_configuration or {}):
+            template[key] = theme[key]
+    return validate_configuration(template)
 
 
 def _pdf_font(name, language='en'):
@@ -464,15 +509,25 @@ def render_document_pdf(doc, kind, organization, template):
     regular_font, bold_font = _pdf_font(config['font_family'], language)
     script_shaping = language != 'en'
     primary = colors.HexColor(config['primary_color'])
+    secondary = colors.HexColor(config['secondary_color'])
+    accent = colors.HexColor(config['accent_color'])
     body_color = colors.HexColor(config['body_color'])
     heading_color = colors.HexColor(config['heading_color'])
+    header_background = colors.HexColor(config['header_background'])
+    header_text_color = colors.HexColor(config['header_text_color'])
+    table_header_background = colors.HexColor(config['table_header_background'])
+    table_header_text_color = colors.HexColor(config['table_header_text_color'])
+    table_border_color = colors.HexColor(config['table_border_color'])
+    alternate_row_background = colors.HexColor(config['alternate_row_background'])
     page_background = colors.HexColor(config['page_background'])
     page_border_color = colors.HexColor(config['page_border_color'])
     currency = (getattr(organization, 'base_currency', '') or 'INR').upper()
     label = _label(language, MODULE_LABELS[kind])
     section_spacing = config['section_spacing_mm'] * mm
     number = getattr(doc, 'number', '') or getattr(doc, 'profile_name', str(doc.pk))
-    title = f'{label} {number}'
+    document_title = config['document_title'].replace('{document}', label).replace('{number}', str(number))
+    display_title = document_title or label
+    title = document_title or f'{label} {number}'
     margins = config['margins']
     output = io.BytesIO()
     document = SimpleDocTemplate(
@@ -502,7 +557,15 @@ def render_document_pdf(doc, kind, organization, template):
     )
     table_heading_style = ParagraphStyle(
         'PdfTemplateTableHeading', parent=small_style, fontName=bold_font,
-        textColor=colors.white,
+        textColor=table_header_text_color,
+    )
+    company_heading_style = ParagraphStyle(
+        'PdfTemplateCompanyHeading', parent=heading_style,
+        textColor=header_text_color,
+    )
+    company_details_style = ParagraphStyle(
+        'PdfTemplateCompanyDetails', parent=small_style,
+        textColor=header_text_color,
     )
     right_style = ParagraphStyle('PdfTemplateRight', parent=body_style, alignment=TA_RIGHT)
     sections = {
@@ -549,13 +612,19 @@ def render_document_pdf(doc, kind, organization, template):
         ]
         company_lines = []
         if config['show_company_name']:
-            company_lines.append(paragraph(organization.name or organization.display_name or 'ConvosisBooks', heading_style))
+            company_lines.append(paragraph(organization.name or organization.display_name or 'ConvosisBooks', company_heading_style))
         if config['show_company_details']:
-            company_lines.extend(paragraph(line, small_style) for line in company_details if line)
+            company_lines.extend(paragraph(line, company_details_style) for line in company_details if line)
         logo_column = min(config['logo_width_mm'] + 7, document.width * 0.35) if logo else 0
-        header_cells = [[logo or '', company_lines]]
-        header_table = Table(header_cells, colWidths=[logo_column, document.width - logo_column])
+        if config['logo_position'] == 'right':
+            header_cells = [[company_lines, logo or '']]
+            header_widths = [document.width - logo_column, logo_column]
+        else:
+            header_cells = [[logo or '', company_lines]]
+            header_widths = [logo_column, document.width - logo_column]
+        header_table = Table(header_cells, colWidths=header_widths)
         header_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), header_background),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('ALIGN', (0, 0), (-1, -1), config['header_alignment'].upper()),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
@@ -564,11 +633,11 @@ def render_document_pdf(doc, kind, organization, template):
         ]))
         sections['company'].append(header_table)
         if config['header_text']:
-            sections['company'].append(paragraph(config['header_text'], small_style))
+            sections['company'].append(paragraph(config['header_text'], company_details_style))
 
     if config['visibility']['document']:
         document_rows = [
-            [paragraph(label.upper(), heading_style), paragraph(number, body_style)],
+            [paragraph(display_title.upper(), heading_style), paragraph(number, body_style)],
             [paragraph(_label(language, 'Date'), small_style), paragraph(getattr(doc, 'date', '') or getattr(doc, 'start_date', ''), body_style)],
         ]
         for attr, row_label in (('due_date', 'Due Date'), ('order_number', 'Order Number'), ('status', 'Status')):
@@ -620,10 +689,10 @@ def render_document_pdf(doc, kind, organization, template):
                 party_rows.append([paragraph(_label(language, heading), small_style), paragraph(value, body_style)])
         party_table = Table(party_rows, colWidths=[35 * mm, document.width - 35 * mm])
         party_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+            ('BACKGROUND', (0, 0), (-1, 0), alternate_row_background),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('BOX', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
-            ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#e2e8f0')),
+            ('BOX', (0, 0), (-1, -1), 0.35, table_border_color),
+            ('INNERGRID', (0, 0), (-1, -1), 0.25, table_border_color),
             ('LEFTPADDING', (0, 0), (-1, -1), 6),
             ('RIGHTPADDING', (0, 0), (-1, -1), 6),
             ('TOPPADDING', (0, 0), (-1, -1), 5),
@@ -689,9 +758,10 @@ def render_document_pdf(doc, kind, organization, template):
             hAlign='LEFT',
         )
         item_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), primary),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
+            ('BACKGROUND', (0, 0), (-1, 0), table_header_background),
+            ('TEXTCOLOR', (0, 0), (-1, 0), table_header_text_color),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, alternate_row_background]),
+            ('GRID', (0, 0), (-1, -1), 0.35, table_border_color),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('LEFTPADDING', (0, 0), (-1, -1), config['table_padding']),
             ('RIGHTPADDING', (0, 0), (-1, -1), config['table_padding']),
@@ -725,7 +795,7 @@ def render_document_pdf(doc, kind, organization, template):
         totals = Table(total_rows, colWidths=[document.width * 0.55, document.width * 0.45], hAlign='RIGHT')
         totals.setStyle(TableStyle([
             ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-            ('LINEABOVE', (0, -1), (-1, -1), 0.6, primary),
+            ('LINEABOVE', (0, -1), (-1, -1), 0.6, accent),
             ('FONTNAME', (0, -1), (-1, -1), bold_font),
             ('LEFTPADDING', (0, 0), (-1, -1), 6),
             ('RIGHTPADDING', (0, 0), (-1, -1), 6),
@@ -782,8 +852,17 @@ def render_document_pdf(doc, kind, organization, template):
             canvas.setStrokeColor(page_border_color)
             canvas.setLineWidth(0.7)
             canvas.rect(5 * mm, 5 * mm, page_size[0] - 10 * mm, page_size[1] - 10 * mm, stroke=1, fill=0)
+        if config['footer_style'] == 'band':
+            canvas.setFillColor(header_background)
+            canvas.rect(0, 0, page_size[0], 15 * mm, stroke=0, fill=1)
+            canvas.setFillColor(header_text_color)
+        else:
+            if config['footer_style'] == 'line':
+                canvas.setStrokeColor(secondary)
+                canvas.setLineWidth(0.5)
+                canvas.line(_doc.leftMargin, 13 * mm, page_size[0] - _doc.rightMargin, 13 * mm)
+            canvas.setFillColor(colors.HexColor('#64748b'))
         canvas.setFont(regular_font, 8)
-        canvas.setFillColor(colors.HexColor('#64748b'))
         if footer_text:
             canvas.drawString(
                 _doc.leftMargin,

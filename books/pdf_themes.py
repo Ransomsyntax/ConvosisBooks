@@ -1,8 +1,12 @@
 ALL_MODULES = [
     'quotes', 'sales-orders', 'invoices', 'recurring-invoices',
-    'purchase-orders', 'bills',
+    'retainer-invoices', 'delivery-challans', 'credit-notes',
+    'purchase-orders', 'bills', 'expenses', 'payments-received',
+    'payments-made', 'vendor-credits',
 ]
-PURCHASE_MODULES = ['purchase-orders', 'bills']
+PURCHASE_MODULES = [
+    'purchase-orders', 'bills', 'expenses', 'payments-made', 'vendor-credits',
+]
 
 
 def _theme(
@@ -74,3 +78,64 @@ SYSTEM_PDF_THEMES = [
     _theme('minimal-sales-order', 'Minimal Sales Order', 'simple', 'A compact sales-order design that keeps fulfillment details easy to scan.', '#334155', '#475569', '#3B82F6', '#F8FAFC', '#1E293B', '#334155', '#FFFFFF', '#CBD5E1', '#F8FAFC', modules=['quotes', 'sales-orders', 'invoices', 'recurring-invoices']),
     _theme('standard-bill', 'Standard Bill', 'simple', 'A practical bill design with vendor details and a simple payment summary.', '#475569', '#64748B', '#16A34A', '#F8FAFC', '#1F2937', '#475569', '#FFFFFF', '#D1D5DB', '#F0FDF4', modules=['bills']),
 ]
+
+CONVOSIS_TEMPLATE = _theme(
+    'convosis-template',
+    'Convosis Template',
+    'accounting',
+    'A clean blue GST invoice with compact transaction details and a balanced tax summary.',
+    '#1677F2',
+    '#344B68',
+    '#1684F8',
+    '#FFFFFF',
+    '#16365C',
+    '#FFFFFF',
+    '#334155',
+    '#D6E2F0',
+    '#FFFFFF',
+    body='#1F3B5B',
+    heading='#126FE5',
+    recommended=True,
+    footer='minimal',
+)
+CONVOSIS_TEMPLATE['configuration'].update({
+    'layout_variant': 'convosis_invoice',
+    'watermark_text': 'AUTO',
+    'document_title': '{document}',
+    'footer_text': '{website}',
+    'font_size': 8,
+    'heading_size': 12,
+    'table_padding': 3,
+    'section_spacing_mm': 5,
+    'logo_width_mm': 28,
+    'columns': ['item_number', 'description', 'hsn_sac', 'quantity', 'rate', 'total'],
+    'column_labels': {
+        'item_number': '#',
+        'description': 'ITEM & DESCRIPTION',
+        'hsn_sac': 'HSN/SAC',
+        'quantity': 'QTY',
+        'rate': 'RATE',
+        'total': 'AMOUNT',
+    },
+    'column_widths': {
+        'item_number': 5,
+        'description': 39,
+        'hsn_sac': 13,
+        'quantity': 8,
+        'rate': 15,
+        'total': 20,
+    },
+    'column_alignments': {
+        'item_number': 'center',
+        'description': 'left',
+        'hsn_sac': 'center',
+        'quantity': 'center',
+        'rate': 'right',
+        'total': 'right',
+    },
+    'section_order': [
+        'company', 'document', 'party', 'items', 'totals', 'signature',
+        'payment', 'custom_fields', 'custom_text', 'notes', 'terms',
+    ],
+})
+SYSTEM_PDF_THEMES.append(CONVOSIS_TEMPLATE)

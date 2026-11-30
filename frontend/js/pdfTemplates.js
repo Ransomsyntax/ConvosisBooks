@@ -3,8 +3,15 @@ const PDF_TEMPLATE_MODULES = [
   { key: 'sales-orders', label: 'Sales Orders' },
   { key: 'invoices', label: 'Invoices' },
   { key: 'recurring-invoices', label: 'Recurring Invoices' },
+  { key: 'retainer-invoices', label: 'Retainer Invoices' },
+  { key: 'delivery-challans', label: 'Delivery Challans' },
+  { key: 'credit-notes', label: 'Credit Notes' },
   { key: 'purchase-orders', label: 'Purchase Orders' },
-  { key: 'bills', label: 'Bills' }
+  { key: 'bills', label: 'Bills' },
+  { key: 'expenses', label: 'Expenses' },
+  { key: 'payments-received', label: 'Payments Received' },
+  { key: 'payments-made', label: 'Payments Made' },
+  { key: 'vendor-credits', label: 'Vendor Credits' }
 ];
 
 const PDF_TEMPLATE_CATEGORIES = [
@@ -28,6 +35,7 @@ const PDF_TEMPLATE_SECTIONS = [
 ];
 
 const PDF_TEMPLATE_COLUMNS = [
+  ['item_number', 'Item Number'],
   ['description', 'Description'],
   ['hsn_sac', 'HSN/SAC'],
   ['quantity', 'Quantity'],
@@ -64,6 +72,8 @@ const PDF_TEMPLATE_DEFAULT_CONFIG = {
   page_border_color: '#e2e8f0',
   header_alignment: 'left',
   show_logo: true,
+  logo_source: 'organization',
+  logo_data: '',
   logo_width_mm: 35,
   logo_position: 'left',
   show_company_name: true,
@@ -74,6 +84,8 @@ const PDF_TEMPLATE_DEFAULT_CONFIG = {
   footer_style: 'line',
   footer_page_number: true,
   document_title: '',
+  layout_variant: 'standard',
+  watermark_text: '',
   section_order: PDF_TEMPLATE_SECTIONS.map(([key]) => key),
   visibility: Object.fromEntries(PDF_TEMPLATE_SECTIONS.map(([key]) => [key, true])),
   columns: PDF_TEMPLATE_COLUMNS.map(([key]) => key),
@@ -951,6 +963,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       page_border_color: container.querySelector('#pdfTemplateBorderColor').value,
       header_alignment: container.querySelector('#pdfTemplateHeaderAlignment').value,
       show_logo: container.querySelector('#pdfTemplateShowLogo').checked,
+      logo_source: container.querySelector('#pdfTemplateLogoSource')?.value || 'organization',
+      logo_data: container.querySelector('#pdfTemplateLogoData')?.value || '',
       logo_width_mm: Number(container.querySelector('#pdfTemplateLogoWidth').value),
       logo_position: container.querySelector('#pdfTemplateLogoPosition').value,
       show_company_name: container.querySelector('#pdfTemplateShowCompanyName').checked,
@@ -961,6 +975,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       footer_style: container.querySelector('#pdfTemplateFooterStyle').value,
       footer_page_number: container.querySelector('#pdfTemplatePageNumber').checked,
       document_title: container.querySelector('#pdfTemplateDocumentTitle').value,
+      layout_variant: container.querySelector('#pdfTemplateLayoutVariant')?.value || 'standard',
+      watermark_text: container.querySelector('#pdfTemplateWatermark')?.value || '',
       custom_text: container.querySelector('#pdfTemplateCustomText').value,
       section_order: Array.from(sectionList.querySelectorAll('[data-sort-section]')).map(row => row.dataset.sortSection),
       visibility,
@@ -1011,8 +1027,16 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     status.textContent = 'Loading generated PDF preview…';
     status.classList.remove('is-hidden', 'is-error');
     try {
+      const unsavedConfiguration = readConfiguration();
       const response = await fetch(pdfTemplateRenderUrl(editor.module_type, record.value, editor.id), {
+        method: 'POST',
         credentials: 'same-origin',
+        headers: {
+          'Accept': 'application/pdf',
+          'Content-Type': 'application/json',
+          'X-CSRFToken': csrf()
+        },
+        body: JSON.stringify({ configuration: unsavedConfiguration }),
         signal: inlinePreviewController.signal
       });
       if (!response.ok) throw new Error(`Preview request failed (${response.status}).`);
@@ -1148,10 +1172,22 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
           <label><input type="checkbox" id="pdfTemplateBorderEnabled" ${config.page_border_enabled ? 'checked' : ''}> Show page border</label>
           <div class="pdf-template-property-grid">
             <label><input type="checkbox" id="pdfTemplateShowLogo" ${config.show_logo ? 'checked' : ''}> Show company logo</label>
+            <label>Logo Source<select class="form-control" id="pdfTemplateLogoSource">${[['organization', 'Organization Logo'], ['custom', 'Template Logo'], ['none', 'No Logo']].map(([value, label]) => `<option value="${value}" ${config.logo_source === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
             <label>Logo Width (mm)<input type="number" class="form-control" id="pdfTemplateLogoWidth" min="10" max="80" value="${config.logo_width_mm}"></label>
             <label>Logo Position<select class="form-control" id="pdfTemplateLogoPosition">${['left', 'right'].map(value => `<option value="${value}" ${config.logo_position === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
             <label><input type="checkbox" id="pdfTemplateShowCompanyName" ${config.show_company_name ? 'checked' : ''}> Show company name</label>
             <label><input type="checkbox" id="pdfTemplateShowCompanyDetails" ${config.show_company_details ? 'checked' : ''}> Show company details</label>
+          </div>
+          <div class="pdf-template-property-grid">
+            <label>Template Layout<select class="form-control" id="pdfTemplateLayoutVariant">${[['standard', 'Standard Layout'], ['convosis_invoice', 'Convosis Template']].map(([value, label]) => `<option value="${value}" ${config.layout_variant === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+            <label>Watermark Text<input class="form-control" id="pdfTemplateWatermark" maxlength="80" value="${esc(config.watermark_text)}" placeholder="PARTIAL"></label>
+          </div>
+          <div class="pdf-template-logo-controls">
+            <input type="hidden" id="pdfTemplateLogoData" value="${esc(config.logo_data)}">
+            <input type="file" id="pdfTemplateLogoUpload" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
+            <button type="button" class="btn" id="pdfTemplateAddLogo">Add / Replace Logo</button>
+            <button type="button" class="btn" id="pdfTemplateRemoveLogo">Remove Template Logo</button>
+            <span id="pdfTemplateLogoPreview"></span>
           </div>
           <label>Document Title<input class="form-control" id="pdfTemplateDocumentTitle" maxlength="120" value="${esc(config.document_title)}" placeholder="{document} {number}"></label>
           <label>Header Text<input class="form-control" id="pdfTemplateHeader" maxlength="240" value="${esc(config.header_text)}"></label>
@@ -1216,6 +1252,49 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
         toast(error.message || 'Failed to load transactions for preview.', 'error');
       }
     }
+
+    const logoUpload = container.querySelector('#pdfTemplateLogoUpload');
+    const logoDataInput = container.querySelector('#pdfTemplateLogoData');
+    const logoPreview = container.querySelector('#pdfTemplateLogoPreview');
+    const logoSource = container.querySelector('#pdfTemplateLogoSource');
+    if (logoDataInput?.value) {
+      logoPreview.innerHTML = `<img src="${esc(logoDataInput.value)}" alt="Template logo preview" style="max-height:48px;max-width:180px;object-fit:contain;">`;
+    }
+    container.querySelector('#pdfTemplateAddLogo')?.addEventListener('click', () => logoUpload?.click());
+    logoUpload?.addEventListener('change', () => {
+      const file = logoUpload.files?.[0];
+      if (!file) return;
+      if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+        toast('Logo must be PNG, JPEG, WebP, or GIF.', 'error');
+        logoUpload.value = '';
+        return;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        toast('Template logo must be 2 MB or smaller.', 'error');
+        logoUpload.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        logoDataInput.value = String(reader.result || '');
+        logoSource.value = 'custom';
+        logoPreview.innerHTML = `<img src="${esc(logoDataInput.value)}" alt="Template logo preview" style="max-height:48px;max-width:180px;object-fit:contain;">`;
+        updateInlinePreview();
+      };
+      reader.onerror = () => toast('The template logo could not be read.', 'error');
+      reader.readAsDataURL(file);
+    });
+    container.querySelector('#pdfTemplateRemoveLogo')?.addEventListener('click', () => {
+      if (!window.confirm('Remove the template-specific logo? The organization logo will remain unchanged.')) return;
+      logoDataInput.value = '';
+      logoUpload.value = '';
+      logoPreview.innerHTML = '';
+      logoSource.value = 'organization';
+      updateInlinePreview();
+    });
+    container.querySelectorAll('.pdf-template-properties input, .pdf-template-properties select, .pdf-template-properties textarea').forEach(control => {
+      control.addEventListener('change', () => updateInlinePreview());
+    });
 
     if (editor.id) {
       await refreshDocumentOptions();

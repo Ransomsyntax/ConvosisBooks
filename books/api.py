@@ -13991,27 +13991,40 @@ def pdf_template_theme_apply_view(request, pk):
     return j({'template': _pdf_template_data(template)})
 
 def _pdf_theme_sample_document(org, module):
-    from datetime import date
+    from datetime import date, datetime
 
     party = SimpleNamespace(
         name='Northwind Atelier',
         email='accounts@example.test',
         phone='+1 555 0100',
         gstin='',
+        state='Kerala',
         billing_address='45 Market Street',
         shipping_address='45 Market Street',
     )
-    is_purchase = module in ('purchase-orders', 'bills')
+    is_purchase = module in (
+        'purchase-orders', 'bills', 'expenses', 'payments-made', 'vendor-credits',
+    )
     return SimpleNamespace(
         pk=0,
         number=f'SAMPLE-{module[:3].upper()}-001',
         profile_name='Sample recurring profile',
         date=date(2026, 1, 15),
+        created_at=datetime(2026, 1, 15, 12, 0),
         start_date=date(2026, 1, 15),
         due_date=date(2026, 2, 14),
         next_date=date(2026, 2, 15),
         order_number='ORDER-001',
         status='Draft',
+        place_of_supply='Kerala',
+        tax_pricing_type='tax_exclusive',
+        customer_type='b2b',
+        branch='H O Kottayam',
+        location='H O Kottayam',
+        transaction_series='Standard',
+        reference_number='REF-001',
+        amount=Decimal('1180.00'),
+        paid_amount=Decimal('600.00'),
         customer=None if is_purchase else party,
         customer_id=None if is_purchase else 1,
         vendor=party if is_purchase else None,
@@ -14064,8 +14077,11 @@ def pdf_template_theme_preview_view(request, pk):
         raise ApiError(400, 'This theme is not compatible with the selected document type.')
     resource_permissions = {
         'quotes': 'quotes', 'sales-orders': 'sales-orders', 'invoices': 'invoices',
-        'recurring-invoices': 'recurring-invoices', 'purchase-orders': 'purchase-orders',
-        'bills': 'bills',
+        'recurring-invoices': 'recurring-invoices', 'retainer-invoices': 'retainer-invoices',
+        'delivery-challans': 'delivery-challans', 'credit-notes': 'credit-notes',
+        'purchase-orders': 'purchase-orders', 'bills': 'bills', 'expenses': 'expenses',
+        'payments-received': 'payments-received', 'payments-made': 'payments-made',
+        'vendor-credits': 'vendor-credits',
     }
     check_permission(request, resource_name=resource_permissions[module], action_name='view')
     template = SimpleNamespace(
@@ -14084,15 +14100,26 @@ def pdf_template_theme_preview_view(request, pk):
 @api_view
 def pdf_template_render_view(request, module, document_id):
     module = _pdf_template_module(module)
+    if request.method not in ('GET', 'POST'):
+        raise ApiError(405, 'Method not allowed.')
     resource_permissions = {
         'quotes': 'quotes',
         'sales-orders': 'sales-orders',
         'invoices': 'invoices',
         'recurring-invoices': 'recurring-invoices',
+        'retainer-invoices': 'retainer-invoices',
+        'delivery-challans': 'delivery-challans',
+        'credit-notes': 'credit-notes',
         'purchase-orders': 'purchase-orders',
         'bills': 'bills',
+        'expenses': 'expenses',
+        'payments-received': 'payments-received',
+        'payments-made': 'payments-made',
+        'vendor-credits': 'vendor-credits',
     }
     check_permission(request, resource_name=resource_permissions[module], action_name='view')
+    if request.method == 'POST':
+        check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
     org = get_user_org(request.user, request=request)
     model = COMMUNICATION_MODELS[module]
     doc = model.objects.filter(pk=document_id, organization=org).first()
@@ -14114,6 +14141,11 @@ def pdf_template_render_view(request, module, document_id):
         template = getattr(doc, 'pdf_template', None) if module == 'invoices' else None
         if not template or template.organization_id != org.pk or template.module_type != module:
             template = _default_pdf_template(org, module)
+    if request.method == 'POST':
+        data = body(request)
+        template = SimpleNamespace(
+            configuration=_pdf_template_config(data.get('configuration') or {}),
+        )
     pdf_bytes = pdf_template_engine.render_document_pdf(doc, module, org, template)
     filename = slugify(f'{module}-{getattr(doc, "number", "") or getattr(doc, "profile_name", doc.pk)}') or 'document'
     response = HttpResponse(pdf_bytes, content_type='application/pdf')

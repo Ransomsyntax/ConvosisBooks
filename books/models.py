@@ -2946,8 +2946,15 @@ class PDFTemplate(models.Model):
         ('sales-orders', 'Sales Orders'),
         ('invoices', 'Invoices'),
         ('recurring-invoices', 'Recurring Invoices'),
+        ('retainer-invoices', 'Retainer Invoices'),
+        ('delivery-challans', 'Delivery Challans'),
+        ('credit-notes', 'Credit Notes'),
         ('purchase-orders', 'Purchase Orders'),
         ('bills', 'Bills'),
+        ('expenses', 'Expenses'),
+        ('payments-received', 'Payments Received'),
+        ('payments-made', 'Payments Made'),
+        ('vendor-credits', 'Vendor Credits'),
     ]
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='pdf_template_records')

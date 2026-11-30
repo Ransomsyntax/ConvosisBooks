@@ -54,9 +54,12 @@ class PDFTemplateTests(TestCase):
         response = self.client.get('/api/pdf-templates/')
         self.assertEqual(response.status_code, 200)
         templates = response.json()['templates']
-        self.assertEqual(len(templates), 6)
+        self.assertEqual(len(templates), 13)
         self.assertEqual({template['module_type'] for template in templates}, {
-            'quotes', 'sales-orders', 'invoices', 'recurring-invoices', 'purchase-orders', 'bills',
+            'quotes', 'sales-orders', 'invoices', 'recurring-invoices',
+            'retainer-invoices', 'delivery-challans', 'credit-notes',
+            'purchase-orders', 'bills', 'expenses', 'payments-received',
+            'payments-made', 'vendor-credits',
         })
         self.assertTrue(all(template['is_default'] for template in templates))
 
@@ -202,7 +205,7 @@ class PDFTemplateTests(TestCase):
         response = self.client.get('/api/pdf-template-themes/')
         self.assertEqual(response.status_code, 200)
         themes = response.json()['themes']
-        self.assertEqual(len(themes), 28)
+        self.assertEqual(len(themes), 29)
         self.assertTrue(all(theme['is_system'] for theme in themes))
         theme = next(item for item in themes if item['theme_key'] == 'corporate-blue')
         self.assertEqual(theme['category'], 'professional')
@@ -257,6 +260,39 @@ class PDFTemplateTests(TestCase):
             )
             self.assertEqual(response.status_code, 200, module)
             self.assertTrue(response.content.startswith(b'%PDF-'), module)
+
+    def test_convosis_template_and_template_logo_visibility(self):
+        themes = self.client.get('/api/pdf-template-themes/').json()['themes']
+        convosis = next(theme for theme in themes if theme['theme_key'] == 'convosis-template')
+        self.assertEqual(convosis['name'], 'Convosis Template')
+        self.assertEqual(convosis['configuration']['layout_variant'], 'convosis_invoice')
+
+        preview = self.client.get(
+            f'/api/pdf-template-themes/{convosis["id"]}/preview/?module=invoices',
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertTrue(preview.content.startswith(b'%PDF-'))
+
+        self.client.get('/api/pdf-templates/')
+        template = PDFTemplate.objects.get(
+            organization=self.organization,
+            module_type='quotes',
+        )
+        template.configuration = pdf_templates.validate_configuration({
+            **template.configuration,
+            'layout_variant': 'convosis_invoice',
+            'logo_source': 'organization',
+            'show_logo': False,
+            'watermark_text': 'PARTIAL',
+        })
+        template.save(update_fields=['configuration', 'updated_at'])
+        live_preview = self.client.post(
+            f'/api/pdf-templates/quotes/{self.quote.pk}/render/',
+            data={'configuration': template.configuration},
+            content_type='application/json',
+        )
+        self.assertEqual(live_preview.status_code, 200)
+        self.assertTrue(live_preview.content.startswith(b'%PDF-'))
 
     def test_custom_theme_crud_default_and_organization_isolation(self):
         system = next(

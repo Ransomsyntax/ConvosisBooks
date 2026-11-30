@@ -2856,6 +2856,7 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
         organization=org,
         customer=profile.customer,
         recurring_invoice=profile,
+        pdf_template=profile.invoice_pdf_template,
         business_location=profile.business_location,
         number=inv_num,
         date=target_date,

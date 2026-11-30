@@ -4,7 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
-from django.db.models import ProtectedError
+from django.db.models import ProtectedError, Q
 from django.utils import timezone
 
 MONEY = {'max_digits': 14, 'decimal_places': 2}
@@ -347,6 +347,7 @@ class Invoice(Document):
     source_sales_order = models.ForeignKey('SalesOrder', null=True, blank=True, on_delete=models.SET_NULL, related_name='derived_invoices')
     source_delivery_challan = models.ForeignKey('DeliveryChallan', null=True, blank=True, on_delete=models.SET_NULL, related_name='invoices')
     recurring_invoice = models.ForeignKey('RecurringInvoice', null=True, blank=True, on_delete=models.SET_NULL, related_name='generated_invoices')
+    pdf_template = models.ForeignKey('PDFTemplate', null=True, blank=True, on_delete=models.SET_NULL, related_name='invoices')
     project = models.ForeignKey('Project', null=True, blank=True, on_delete=models.SET_NULL, related_name='invoices')
     accounts_receivable = models.CharField(max_length=120, default='Accounts Receivable', blank=True)
     custom_fields_data = models.JSONField(default=dict, blank=True)
@@ -1054,6 +1055,7 @@ class RecurringInvoice(models.Model):
     FREQUENCIES = [('weekly', 'Weekly'), ('monthly', 'Monthly'), ('quarterly', 'Quarterly'), ('yearly', 'Yearly')]
     profile_name = models.CharField(max_length=150)
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name='recurring_invoices')
+    invoice_pdf_template = models.ForeignKey('PDFTemplate', null=True, blank=True, on_delete=models.SET_NULL, related_name='recurring_invoice_profiles')
     frequency = models.CharField(max_length=20, choices=FREQUENCIES, default='monthly')
     branch = models.CharField(max_length=120, blank=True, default='')
     location = models.CharField(max_length=120, default='HO Kottayam', blank=True)
@@ -2884,6 +2886,42 @@ class BillOfEntry(models.Model):
     class Meta:
         ordering = ['-import_date', '-id']
         constraints = [models.UniqueConstraint(fields=['organization', 'boe_number'], name='uniq_org_boe_number')]
+
+class PDFTemplate(models.Model):
+    MODULES = [
+        ('quotes', 'Quotes'),
+        ('sales-orders', 'Sales Orders'),
+        ('invoices', 'Invoices'),
+        ('recurring-invoices', 'Recurring Invoices'),
+        ('purchase-orders', 'Purchase Orders'),
+        ('bills', 'Bills'),
+    ]
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='pdf_template_records')
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default='')
+    module_type = models.CharField(max_length=30, choices=MODULES)
+    configuration = models.JSONField(default=dict, blank=True)
+    is_default = models.BooleanField(default=False)
+    is_system = models.BooleanField(default=False)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['module_type', '-is_default', 'name']
+        constraints = [
+            models.UniqueConstraint(fields=['organization', 'module_type', 'name'], name='uniq_pdf_template_org_module_name'),
+            models.UniqueConstraint(
+                fields=['organization', 'module_type'],
+                condition=Q(is_default=True),
+                name='uniq_default_pdf_template_org_module',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.get_module_type_display()})'
 
 
 from django.db.models.signals import pre_save, post_save

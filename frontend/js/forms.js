@@ -12272,14 +12272,15 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     id = null;
   }
 
-  const [parties, items, whList, rec, salespersons, customFieldResponse, businessLocations] = await Promise.all([
+  const [parties, items, whList, rec, salespersons, customFieldResponse, businessLocations, invoicePdfTemplateResponse] = await Promise.all([
     api('lookup/customers/').catch(() => []),
     api('lookup/items/').catch(() => []),
     api('lookup/warehouses/').catch(() => []),
     id ? api(`recurring-invoices/${id}/`).catch(() => null) : Promise.resolve(initialData),
     api('lookup/salespersons/').catch(() => []),
     api('custom-fields/?module=recurring_invoices&page_size=100').catch(() => []),
-    api('lookup/branches/').catch(() => [])
+    api('lookup/branches/').catch(() => []),
+    api('pdf-templates/?module=invoices').catch(() => ({ templates: [] }))
   ]);
 
   const recCustomFields = Array.isArray(customFieldResponse)
@@ -12287,6 +12288,10 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     : (customFieldResponse && Array.isArray(customFieldResponse.results) ? customFieldResponse.results : []);
   const recLocations = Array.isArray(businessLocations) ? businessLocations : [];
   const recBusinessLocationId = defaultBusinessLocationId(recLocations, rec?.business_location_id, !rec);
+  const invoicePdfTemplates = Array.isArray(invoicePdfTemplateResponse?.templates)
+    ? invoicePdfTemplateResponse.templates
+    : [];
+  const rInvoicePdfTemplate = rec?.invoice_pdf_template_id || '';
   const rCustomer = rec ? (rec.customer_id || rec.customer) : (extraOpts.customerId || '');
   const rProfileName = rec ? (rec.profile_name || rec.name || '') : '';
   const rOrderNum = rec ? (rec.order_number || '') : '';
@@ -12465,6 +12470,15 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
             <div class="transaction-card-field">
               <label class="transaction-card-label" for="rec-subject">Subject</label>
               <input class="in" id="rec-subject" name="subject" value="${esc(rSubject)}" placeholder="Let your customer know what this Recurring Invoice is for" style="width:100%;">
+            </div>
+
+            <div class="transaction-card-field">
+              <label class="transaction-card-label" for="rec-invoice-pdf-template">PDF Template for Generated Invoices</label>
+              <select class="in" id="rec-invoice-pdf-template" name="invoice_pdf_template_id" style="width:100%;">
+                <option value="">Use the organization default</option>
+                ${invoicePdfTemplates.map(template => `<option value="${esc(template.id)}" ${String(rInvoicePdfTemplate) === String(template.id) ? 'selected' : ''}>${esc(template.name)}</option>`).join('')}
+              </select>
+              <span style="font-size:11.5px;color:#64748b;display:block;margin-top:4px;">Applied to invoices generated from this profile.</span>
             </div>
           </div>
 
@@ -13100,6 +13114,7 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     const payload = {
       customer: Number(custId),
       customer_id: Number(custId),
+      invoice_pdf_template_id: $('#rec-invoice-pdf-template', form)?.value || null,
       ...recAddrMgr.getAddressPayload(),
       custom_fields_data: collectCustomFieldsData(form),
       profile_name: profName,

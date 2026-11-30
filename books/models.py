@@ -1241,6 +1241,9 @@ class Expense(models.Model):
     tax_amount = models.DecimalField(default=Decimal('0.00'), **MONEY)
     total = models.DecimalField(**MONEY)
     paid_through = models.CharField(max_length=80, default='Bank Account')
+    bank_account = models.ForeignKey(
+        BankAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name='expenses'
+    )
     reference = models.CharField(max_length=80, blank=True)
     notes = models.TextField(blank=True)
     is_tax_deductible = models.BooleanField(default=True)

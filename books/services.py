@@ -3817,10 +3817,51 @@ def post_payment_made_journal(pay, user):
         items, user, org=org, business_location=pay.business_location,
     )
 
+@transaction.atomic
+def reverse_expense_bank_transaction(exp):
+    transactions = BankTransaction.objects.filter(
+        matched_entity_type='expense', matched_entity_id=exp.pk
+    ).select_related('bank_account')
+    for bank_txn in transactions:
+        bank_account = BankAccount.objects.select_for_update().filter(pk=bank_txn.bank_account_id).first()
+        if bank_account:
+            adjustment = bank_txn.withdrawal - bank_txn.deposit
+            bank_account.current_balance += adjustment
+            bank_account.bank_balance += adjustment
+            bank_account.save(update_fields=['current_balance', 'bank_balance'])
+        bank_txn.delete()
+
+@transaction.atomic
 def post_expense_journal(exp, user):
     """Debit Expense Account, Debit Input Taxes (if any), Credit Bank/Cash."""
     org = getattr(exp, 'organization', None)
+    bank_account = exp.bank_account
     acc_code = '1000' if 'cash' in (exp.paid_through or '').lower() else '1010'
+    if bank_account:
+        bank_account = BankAccount.objects.select_for_update().get(pk=bank_account.pk)
+        if bank_account.gl_account_id:
+            acc_code = bank_account.gl_account
+        bank_account.current_balance -= exp.total
+        bank_account.bank_balance -= exp.total
+        bank_account.save(update_fields=['current_balance', 'bank_balance'])
+        BankTransaction.objects.create(
+            organization=org,
+            business_location=exp.business_location,
+            bank_account=bank_account,
+            date=exp.date,
+            description=f'Expense {exp.number} - {exp.notes or exp.expense_account.name}',
+            reference=exp.reference or exp.number,
+            transaction_type='Expense',
+            payee=exp.vendor.name if exp.vendor_id else '',
+            location=exp.location or bank_account.branch_name,
+            withdrawal=exp.total,
+            deposit=Decimal('0.00'),
+            balance=bank_account.current_balance,
+            category_account=exp.expense_account,
+            status='categorized',
+            matched_entity_type='expense',
+            matched_entity_id=exp.pk,
+        )
     items = [
         (exp.expense_account, exp.amount, Decimal('0.00'), f'Expense {exp.number} - {exp.notes or exp.expense_account.name}'),
         (acc_code, Decimal('0.00'), exp.total, f'Expense {exp.number} payment')

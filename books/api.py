@@ -8291,7 +8291,10 @@ class ExpenseResource(Resource):
             'expense_account_name': o.expense_account.name if o.expense_account else '',
             'vendor_id': o.vendor_id, 'vendor_name': o.vendor.name if o.vendor else 'Direct Expense',
             'amount': o.amount, 'gst_rate': o.gst_rate, 'tax_amount': o.tax_amount,
-            'total': o.total, 'paid_through': o.paid_through, 'reference': o.reference,
+            'total': o.total, 'paid_through': o.bank_account.name if o.bank_account_id else o.paid_through,
+            'paid_through_mode': o.paid_through, 'bank_account_id': o.bank_account_id,
+            'bank_account_name': o.bank_account.name if o.bank_account_id else '',
+            'reference': o.reference,
             'notes': o.notes, 'has_receipt': bool(o.receipt_id),
             'project_id': o.project_id, 'project_name': o.project.name if o.project_id else '',
             'billable_to_customer': o.billable_to_customer, 'invoice_id': o.invoice_id,
@@ -8304,6 +8307,7 @@ class ExpenseResource(Resource):
     def create_for_request(self, data, user, request):
         return self._create(data, user, get_user_org(user, request))
 
+    @transaction.atomic
     def _create(self, data, user, user_org):
         if not user_org:
             raise ApiError(403, 'An active organization is required to create an expense.')
@@ -8327,6 +8331,16 @@ class ExpenseResource(Resource):
         ven = Vendor.objects.filter(pk=ven_id, organization=user_org).first() if ven_id else None
         if ven_id and not ven:
             c.err('vendor', 'Select a vendor from your organization.')
+        bank_account_id = c.integer('bank_account_id', lo=1)
+        bank_account = BankAccount.objects.filter(
+            pk=bank_account_id, organization=user_org, active=True, is_archived=False
+        ).first() if bank_account_id else None
+        if bank_account_id and not bank_account:
+            c.err('bank_account_id', 'Select an active, unarchived bank account from your organization.')
+        elif bank_account and bank_account.gl_account_id and not Account.objects.filter(
+            pk=bank_account.gl_account_id, organization=user_org, active=True
+        ).exists():
+            c.err('bank_account_id', 'The bank account must be linked to an active ledger in your organization.')
         project_id = c.integer('project_id', lo=1, default=None)
         if not project_id:
             project_id = c.integer('project', lo=1, default=None)
@@ -8351,6 +8365,8 @@ class ExpenseResource(Resource):
         )
         notes = c.text('notes', max_len=1000)
         c.done()
+        if bank_account:
+            paid_via = 'Bank Account'
         if business_location:
             location = business_location.name
 
@@ -8370,7 +8386,7 @@ class ExpenseResource(Resource):
             organization=user_org,
             business_location=business_location,
             number=num, date=dt, branch=branch, location=location,
-            expense_account=acc, vendor=ven, project=project,
+            expense_account=acc, vendor=ven, bank_account=bank_account, project=project,
             billable_to_customer=billable,
             amount=amt, gst_rate=gst_r, tax_amount=tax_amt, total=tot,
             paid_through=paid_via, reference=ref, notes=notes,
@@ -8380,6 +8396,7 @@ class ExpenseResource(Resource):
         services.log_audit(user, 'create', 'Expense', exp.number, f"Recorded expense {exp.number} for ₹{exp.total}")
         return exp
 
+    @transaction.atomic
     def update(self, obj, data, user):
         if obj.invoice_id:
             raise ApiError(409, 'An expense already included on an invoice cannot be edited.')
@@ -8417,6 +8434,18 @@ class ExpenseResource(Resource):
             if ven_id and not vendor:
                 c.err('vendor', 'Select a vendor from your organization.')
             obj.vendor = vendor
+        if 'bank_account_id' in data:
+            bank_account_id = c.integer('bank_account_id', lo=1)
+            bank_account = BankAccount.objects.filter(
+                pk=bank_account_id, organization=user_org, active=True, is_archived=False
+            ).first() if bank_account_id else None
+            if bank_account_id and not bank_account:
+                c.err('bank_account_id', 'Select an active, unarchived bank account from your organization.')
+            elif bank_account and bank_account.gl_account_id and not Account.objects.filter(
+                pk=bank_account.gl_account_id, organization=user_org, active=True
+            ).exists():
+                c.err('bank_account_id', 'The bank account must be linked to an active ledger in your organization.')
+            obj.bank_account = bank_account
         if 'project' in data or 'project_id' in data:
             project_id = c.integer('project_id', lo=1, default=None)
             if not project_id:
@@ -8444,6 +8473,8 @@ class ExpenseResource(Resource):
             obj.total = amt + tax_amt
         if 'paid_through' in data:
             obj.paid_through = c.text('paid_through', max_len=80)
+        if obj.bank_account_id:
+            obj.paid_through = 'Bank Account'
         if 'reference' in data:
             obj.reference = c.text(
                 'reference',
@@ -8454,6 +8485,7 @@ class ExpenseResource(Resource):
         if 'notes' in data:
             obj.notes = c.text('notes', max_len=1000)
         c.done()
+        services.reverse_expense_bank_transaction(obj)
         obj.save()
 
         Journal.objects.filter(reference=obj.number, entry_type='expense').delete()
@@ -8461,9 +8493,11 @@ class ExpenseResource(Resource):
         services.log_audit(user, 'update', 'Expense', obj.number, f"Updated expense {obj.number} for ₹{obj.total}")
         return obj
 
+    @transaction.atomic
     def destroy(self, obj):
         if obj.invoice_id:
             raise ApiError(409, 'An expense included on a project invoice cannot be deleted.')
+        services.reverse_expense_bank_transaction(obj)
         Journal.objects.filter(reference=obj.number, entry_type='expense').delete()
         obj.delete()
 
@@ -12754,7 +12788,7 @@ def lookup(request, name):
         data = [{'id': o.pk, 'name': o.name, 'bank_name': o.bank_name, 'account_number': o.account_number,
                  'account_type': o.account_type, 'balance': o.current_balance,
                  'display_name': f"{o.name} - {o.bank_name} (••••{o.account_number[-4:] if len(o.account_number) >= 4 else o.account_number}) [₹{o.current_balance:,.2f}]"}
-                for o in org_filter(BankAccount.objects.filter(active=True)).order_by('name')]
+                for o in org_filter(BankAccount.objects.filter(active=True, is_archived=False)).order_by('name')]
     elif name == 'folders':
         data = [{'id': o.pk, 'name': o.name, 'color': o.color}
                 for o in org_filter(DocumentFolder.objects.all()).order_by('name')]

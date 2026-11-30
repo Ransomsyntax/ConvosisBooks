@@ -9433,13 +9433,14 @@ async function journalForm(id) {
 async function expenseForm(id) {
   const referencePattern = /^[A-Za-z0-9 #\/().:_-]{0,80}$/;
   const referenceError = 'Use letters, numbers, spaces, and # / - _ . ( ) or : only.';
-  const [vendors, accounts, projects, txSeriesList, existing, businessLocations] = await Promise.all([
+  const [vendors, accounts, projects, txSeriesList, existing, businessLocations, bankAccounts] = await Promise.all([
     api('lookup/vendors/').catch(() => []),
     api('lookup/accounts/').catch(() => []),
     api('lookup/projects/').catch(() => []),
     api('lookup/transaction-series/').catch(() => []),
     id ? api(`expenses/${id}/`).catch(() => null) : Promise.resolve(null),
-    api('lookup/branches/').catch(() => [])
+    api('lookup/branches/').catch(() => []),
+    api('lookup/bank-accounts/')
   ]);
   const expLocations = Array.isArray(businessLocations) ? businessLocations : [];
   const expBusinessLocationId = defaultBusinessLocationId(
@@ -9452,7 +9453,7 @@ async function expenseForm(id) {
   const activeSeries = Array.isArray(txSeriesList) ? txSeriesList : [];
   const o = existing || {
     date: APP.today, expense_account: expAccounts[0]?.id || '', vendor: '',
-    amount: '', gst_rate: '18', paid_through: 'Bank Account', reference: '', notes: '',
+    amount: '', gst_rate: '18', paid_through: 'Bank Account', bank_account_id: '', reference: '', notes: '',
     branch: '', location: 'HO Kottayam', project_id: '', billable_to_customer: false
   };
   const expLocationText = expLocations.find(item => String(item.id) === expBusinessLocationId)?.name
@@ -9638,7 +9639,8 @@ async function expenseForm(id) {
           <div class="exp-card-field">
             <label class="exp-card-label required" for="exp-paid-through">Paid Through</label>
             <select class="in" id="exp-paid-through" name="paid_through" style="width:100%;box-sizing:border-box;padding:0 10px;">
-              ${[['Bank Account', 'Bank Account'], ['Petty Cash', 'Petty Cash'], ['Credit Card', 'Credit Card']].map(([v, l]) => `<option value="${v}" ${(o.paid_through || 'Bank Account') === v ? 'selected' : ''}>${l}</option>`).join('')}
+              ${[['Bank Account', 'Bank Account'], ['Petty Cash', 'Petty Cash'], ['Credit Card', 'Credit Card']].map(([v, l]) => `<option value="${v}" ${!o.bank_account_id && (o.paid_through || 'Bank Account') === v ? 'selected' : ''}>${l}</option>`).join('')}
+              ${bankAccounts.map(b => `<option value="bank:${b.id}" ${String(o.bank_account_id || '') === String(b.id) ? 'selected' : ''}>${esc(b.display_name || `${b.name} - ${b.bank_name}`)}</option>`).join('')}
             </select>
           </div>
 
@@ -9714,6 +9716,9 @@ async function expenseForm(id) {
       d.billable_to_customer = Boolean(d.billable_to_customer);
       d.business_location_id = d.business_location_id ? Number(d.business_location_id) : null;
       if (d.project_id) d.project_id = Number(d.project_id);
+      const bankMatch = /^bank:(\d+)$/.exec(String(d.paid_through || ''));
+      d.bank_account_id = bankMatch ? Number(bankMatch[1]) : null;
+      if (bankMatch) d.paid_through = 'Bank Account';
       if (id) await api(`expenses/${id}/`, { method: 'PUT', body: d });
       else await api('expenses/', { method: 'POST', body: d });
       toast(id ? 'Expense updated' : 'Expense recorded and journal posted');

@@ -108,6 +108,11 @@ CONVOSIS_TEMPLATE['configuration'].update({
     'table_padding': 3,
     'section_spacing_mm': 5,
     'logo_width_mm': 28,
+    'logo_height_mm': 18,
+    'logo_position': 'top-left',
+    'logo_alignment': 'left',
+    'logo_offset_x_mm': 0,
+    'logo_offset_y_mm': 0,
     'columns': ['item_number', 'description', 'hsn_sac', 'quantity', 'rate', 'total'],
     'column_labels': {
         'item_number': '#',

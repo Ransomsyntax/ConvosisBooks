@@ -283,6 +283,12 @@ class PDFTemplateTests(TestCase):
             'layout_variant': 'convosis_invoice',
             'logo_source': 'organization',
             'show_logo': False,
+            'logo_width_mm': 32,
+            'logo_height_mm': 18,
+            'logo_position': 'top-right',
+            'logo_alignment': 'right',
+            'logo_offset_x_mm': 5,
+            'logo_offset_y_mm': -3,
             'watermark_text': 'PARTIAL',
         })
         template.save(update_fields=['configuration', 'updated_at'])
@@ -293,6 +299,14 @@ class PDFTemplateTests(TestCase):
         )
         self.assertEqual(live_preview.status_code, 200)
         self.assertTrue(live_preview.content.startswith(b'%PDF-'))
+        template.refresh_from_db()
+        self.assertFalse(template.configuration['show_logo'])
+        self.assertEqual(template.configuration['logo_position'], 'top-right')
+        self.assertEqual(template.configuration['logo_alignment'], 'right')
+        self.assertEqual(template.configuration['logo_width_mm'], 32)
+        self.assertEqual(template.configuration['logo_height_mm'], 18)
+        self.assertEqual(template.configuration['logo_offset_x_mm'], 5)
+        self.assertEqual(template.configuration['logo_offset_y_mm'], -3)
 
     def test_custom_theme_crud_default_and_organization_isolation(self):
         system = next(

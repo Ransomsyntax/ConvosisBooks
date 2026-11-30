@@ -73,7 +73,8 @@ THEME_STYLE_KEYS = (
     'table_header_text_color', 'table_border_color', 'alternate_row_background',
     'page_background', 'page_border_enabled', 'page_border_color', 'font_family',
     'font_size', 'heading_size', 'table_padding', 'section_spacing_mm',
-    'header_alignment', 'logo_width_mm', 'logo_position', 'footer_style',
+    'header_alignment', 'logo_width_mm', 'logo_height_mm', 'logo_position',
+    'logo_alignment', 'logo_offset_x_mm', 'logo_offset_y_mm', 'footer_style',
     'document_title', 'layout_variant', 'watermark_text', 'footer_text',
     'columns', 'column_labels', 'column_widths', 'column_alignments',
     'section_order',
@@ -194,7 +195,11 @@ def default_configuration():
         'logo_source': 'organization',
         'logo_data': '',
         'logo_width_mm': 35,
-        'logo_position': 'left',
+        'logo_height_mm': 22,
+        'logo_position': 'top-left',
+        'logo_alignment': 'left',
+        'logo_offset_x_mm': 0,
+        'logo_offset_y_mm': 0,
         'show_company_name': True,
         'show_company_details': True,
         'language': 'en',
@@ -308,9 +313,17 @@ def validate_configuration(value):
         raise ValidationError('Header alignment must be left, center, or right.')
     config['header_alignment'] = alignment
     logo_position = value.get('logo_position', config['logo_position'])
-    if logo_position not in ('left', 'right'):
-        raise ValidationError('Logo position must be left or right.')
+    if logo_position not in (
+        'left', 'right', 'center',
+        'top-left', 'top-center', 'top-right',
+        'header-left', 'header-center', 'header-right',
+    ):
+        raise ValidationError('Choose a supported logo position.')
     config['logo_position'] = logo_position
+    logo_alignment = value.get('logo_alignment', config['logo_alignment'])
+    if logo_alignment not in ('left', 'center', 'right'):
+        raise ValidationError('Logo alignment must be left, center, or right.')
+    config['logo_alignment'] = logo_alignment
     logo_source = value.get('logo_source', config['logo_source'])
     if logo_source not in ('organization', 'custom', 'none'):
         raise ValidationError('Choose an organization, uploaded, or no logo source.')
@@ -341,6 +354,24 @@ def validate_configuration(value):
     if not 10 <= logo_width <= 80:
         raise ValidationError('Logo width must be between 10 and 80 mm.')
     config['logo_width_mm'] = logo_width
+    try:
+        logo_height = float(value.get('logo_height_mm', config['logo_height_mm']))
+    except (TypeError, ValueError):
+        raise ValidationError('Logo height must be a number.')
+    if not 5 <= logo_height <= 60:
+        raise ValidationError('Logo height must be between 5 and 60 mm.')
+    config['logo_height_mm'] = logo_height
+    for key, minimum, maximum, message in (
+        ('logo_offset_x_mm', -100, 100, 'Logo horizontal offset must be between -100 and 100 mm.'),
+        ('logo_offset_y_mm', -100, 100, 'Logo vertical offset must be between -100 and 100 mm.'),
+    ):
+        try:
+            offset = float(value.get(key, config[key]))
+        except (TypeError, ValueError):
+            raise ValidationError(f'{key.replace("_", " ").title()} must be a number.')
+        if not minimum <= offset <= maximum:
+            raise ValidationError(message)
+        config[key] = offset
     for key in ('page_border_enabled', 'show_logo', 'show_company_name', 'show_company_details', 'footer_page_number'):
         config[key] = bool(value.get(key, config[key]))
 
@@ -797,7 +828,7 @@ def render_document_pdf(doc, kind, organization, template):
                 from reportlab.lib.utils import ImageReader
                 image_width, image_height = ImageReader(io.BytesIO(raw)).getSize()
                 max_width = config['logo_width_mm'] * mm
-                max_height = config['logo_width_mm'] * 0.63 * mm
+                max_height = config['logo_height_mm'] * mm
                 scale = min(max_width / image_width, max_height / image_height)
                 logo = Image(
                     io.BytesIO(raw),
@@ -832,18 +863,38 @@ def render_document_pdf(doc, kind, organization, template):
             time_value = getattr(doc, 'created_at', None)
             time_text = time_value.strftime('%d/%m/%y, %I:%M %p').lstrip('0') if time_value else ''
             series_text = getattr(doc, 'transaction_series', '') or ''
-            left_company = Table(
-                [[logo or '', company_lines]],
+            logo_position = config['logo_position']
+            logo_alignment = config['logo_alignment']
+            if logo_position in ('right', 'top-right', 'header-right'):
+                left_company = Table(
+                    [[company_lines, logo or '']],
+                    colWidths=[
+                        document.width * 0.54 - (min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0),
+                        min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0,
+                    ],
+                )
+            elif logo_position in ('center', 'top-center', 'header-center') or logo_alignment == 'center':
+                left_company = Table(
+                    [['', logo or '', ''], ['', company_lines, '']],
+                    colWidths=[
+                        document.width * 0.12,
+                        document.width * 0.30,
+                        document.width * 0.12,
+                    ],
+                )
+            else:
+                left_company = Table(
+                    [[logo or '', company_lines]],
                 colWidths=[
                     min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0,
                     document.width * 0.54 - (min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0),
                 ],
-            )
+                )
             left_company.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('LEFTPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_x_mm']) * mm),
+                ('RIGHTPADDING', (0, 0), (-1, -1), max(0, -config['logo_offset_x_mm']) * mm),
+                ('TOPPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_y_mm']) * mm),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
             ]))
             detail_rows = [
@@ -900,9 +951,18 @@ def render_document_pdf(doc, kind, organization, template):
             convosis_header_rendered = bool(config['visibility']['document'])
         else:
             logo_column = min(config['logo_width_mm'] + 7, document.width * 0.35) if logo else 0
-            if config['logo_position'] == 'right':
+            position = config['logo_position']
+            alignment = config['logo_alignment']
+            if position in ('right', 'top-right', 'header-right') or alignment == 'right':
                 header_cells = [[company_lines, logo or '']]
                 header_widths = [document.width - logo_column, logo_column]
+            elif position in ('center', 'top-center', 'header-center') or alignment == 'center':
+                header_cells = [['', logo or '', company_lines]]
+                header_widths = [
+                    document.width * 0.20,
+                    logo_column,
+                    document.width - document.width * 0.20 - logo_column,
+                ]
             else:
                 header_cells = [[logo or '', company_lines]]
                 header_widths = [logo_column, document.width - logo_column]
@@ -911,8 +971,9 @@ def render_document_pdf(doc, kind, organization, template):
                 ('BACKGROUND', (0, 0), (-1, -1), header_background),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('ALIGN', (0, 0), (-1, -1), config['header_alignment'].upper()),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('LEFTPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_x_mm']) * mm),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_y_mm']) * mm),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
             ]))
             sections['company'].append(header_table)

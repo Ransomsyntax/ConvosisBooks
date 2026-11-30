@@ -75,7 +75,11 @@ const PDF_TEMPLATE_DEFAULT_CONFIG = {
   logo_source: 'organization',
   logo_data: '',
   logo_width_mm: 35,
-  logo_position: 'left',
+  logo_height_mm: 22,
+  logo_position: 'top-left',
+  logo_alignment: 'left',
+  logo_offset_x_mm: 0,
+  logo_offset_y_mm: 0,
   show_company_name: true,
   show_company_details: true,
   language: 'en',
@@ -147,6 +151,29 @@ function loadPdfJs() {
   return pdfJsPromise;
 }
 
+async function safeDisposePdfLoadingTask(task) {
+  if (!task) return;
+  if (typeof task.destroy === 'function') {
+    try {
+      await task.destroy();
+    } catch (error) {
+      if (error?.name !== 'ObjectDisposedException') throw error;
+    }
+  }
+}
+
+async function safeDisposePdfDocument(documentProxy, loadingTask) {
+  if (documentProxy && typeof documentProxy.destroy === 'function') {
+    try {
+      await documentProxy.destroy();
+      return;
+    } catch (error) {
+      if (error?.name !== 'ObjectDisposedException') throw error;
+    }
+  }
+  await safeDisposePdfLoadingTask(loadingTask);
+}
+
 function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', getUrl, onCustomize }) {
   const overlay = document.createElement('div');
   overlay.className = 'pdf-template-preview-overlay';
@@ -207,8 +234,11 @@ function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', g
     requestId++;
     if (controller) controller.abort();
     if (renderTask) renderTask.cancel();
-    if (loadingTask) loadingTask.destroy();
+    safeDisposePdfLoadingTask(loadingTask);
+    loadingTask = null;
+    pageDocument = null;
     if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    currentObjectUrl = null;
     overlay.remove();
     if (escapeHandler) document.removeEventListener('keydown', escapeHandler);
   };
@@ -230,6 +260,75 @@ function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', g
     canvas.height = Math.ceil(viewport.height * pixelRatio);
     canvas.style.width = `${Math.ceil(viewport.width)}px`;
     canvas.style.height = `${Math.ceil(viewport.height)}px`;
+    const logoOverlay = holder.querySelector('#pdfTemplateInlineLogo');
+    const dragLayer = holder.querySelector('.pdf-template-logo-drag-layer');
+    if (logoOverlay && dragLayer) {
+      const unsaved = readConfiguration();
+      const logoSource = unsaved.logo_source === 'custom'
+        ? unsaved.logo_data
+        : unsaved.logo_source === 'organization'
+          ? (window.APP?.org?.logo_data || '')
+          : '';
+      if (!unsaved.show_logo || !logoSource) {
+        logoOverlay.classList.remove('is-visible');
+        logoOverlay.removeAttribute('src');
+      } else {
+        logoOverlay.src = logoSource;
+        logoOverlay.classList.add('is-visible');
+        const mmWidth = Math.max(10, unsaved.logo_width_mm);
+        const mmHeight = Math.max(5, unsaved.logo_height_mm);
+        logoOverlay.style.width = `${Math.max(24, (mmWidth / 210) * canvas.clientWidth)}px`;
+        logoOverlay.style.height = `${Math.max(16, (mmHeight / 297) * canvas.clientHeight)}px`;
+        const position = unsaved.logo_position || 'top-left';
+        logoOverlay.style.left = position.includes('right') || position === 'right'
+          ? 'calc(100% - var(--pdf-logo-width) - 12px)'
+          : position.includes('center') || position === 'center'
+            ? 'calc(50% - var(--pdf-logo-width) / 2)'
+            : '12px';
+        logoOverlay.style.top = position.includes('top') ? '12px' : '56px';
+        logoOverlay.style.setProperty('--pdf-logo-width', logoOverlay.style.width);
+        logoOverlay.style.left = position.includes('right') || position === 'right'
+          ? `calc(100% - ${logoOverlay.style.width} - 12px)`
+          : position.includes('center') || position === 'center'
+            ? `calc(50% - ${logoOverlay.style.width} / 2)`
+            : '12px';
+        logoOverlay.style.transform = `translate(${unsaved.logo_offset_x_mm * canvas.clientWidth / 210}px, ${-unsaved.logo_offset_y_mm * canvas.clientHeight / 297}px)`;
+        logoOverlay.dataset.dragging = '';
+        if (!logoOverlay.dataset.dragBound) {
+          logoOverlay.dataset.dragBound = '1';
+          let dragStart = null;
+          logoOverlay.addEventListener('pointerdown', event => {
+            if (!logoOverlay.classList.contains('is-visible')) return;
+            event.preventDefault();
+            dragStart = {
+              pointerX: event.clientX,
+              pointerY: event.clientY,
+              offsetX: unsaved.logo_offset_x_mm,
+              offsetY: unsaved.logo_offset_y_mm,
+            };
+            logoOverlay.setPointerCapture(event.pointerId);
+          });
+          logoOverlay.addEventListener('pointermove', event => {
+            if (!dragStart) return;
+            const xInput = container.querySelector('#pdfTemplateLogoOffsetX');
+            const yInput = container.querySelector('#pdfTemplateLogoOffsetY');
+            const deltaX = (event.clientX - dragStart.pointerX) * 210 / canvas.clientWidth;
+            const deltaY = (event.clientY - dragStart.pointerY) * 297 / canvas.clientHeight;
+            const offsetX = Math.max(-100, Math.min(100, Math.round((dragStart.offsetX + deltaX) * 10) / 10));
+            const offsetY = Math.max(-100, Math.min(100, Math.round((dragStart.offsetY - deltaY) * 10) / 10));
+            xInput.value = String(offsetX);
+            yInput.value = String(offsetY);
+            logoOverlay.style.transform = `translate(${offsetX * canvas.clientWidth / 210}px, ${-offsetY * canvas.clientHeight / 297}px)`;
+          });
+          logoOverlay.addEventListener('pointerup', event => {
+            if (!dragStart) return;
+            dragStart = null;
+            logoOverlay.releasePointerCapture(event.pointerId);
+            updateInlinePreview();
+          });
+        }
+      }
+    }
     context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     renderTask = page.render({ canvasContext: context, viewport });
     try {
@@ -247,7 +346,7 @@ function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', g
     if (controller) controller.abort();
     if (renderTask) renderTask.cancel();
     if (loadingTask) {
-      await loadingTask.destroy();
+      await safeDisposePdfLoadingTask(loadingTask);
       loadingTask = null;
     }
     pageDocument = null;
@@ -605,6 +704,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
 
   async function loadThemeThumbnail(theme, module, holder, canvas) {
     const cacheKey = `${theme.id}:${module}`;
+    let task = null;
+    let documentPreview = null;
     try {
       const response = await fetch(`/api/pdf-template-themes/${theme.id}/preview/?module=${encodeURIComponent(module)}`, {
         credentials: 'same-origin'
@@ -615,7 +716,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       const bytes = await response.arrayBuffer();
       if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('Invalid sample PDF.');
       const pdfjs = await loadPdfJs();
-      const task = pdfjs.getDocument({
+      task = pdfjs.getDocument({
         data: new Uint8Array(bytes),
         cMapUrl: '/static/books/vendor/pdfjs/cmaps/',
         cMapPacked: true,
@@ -623,7 +724,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
         wasmUrl: '/static/books/vendor/pdfjs/wasm/',
         isEvalSupported: false
       });
-      const documentPreview = await task.promise;
+      documentPreview = await task.promise;
       const page = await documentPreview.getPage(1);
       const initial = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: Math.min(280 / initial.width, 190 / initial.height) });
@@ -636,10 +737,11 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       await page.render({ canvasContext: context, viewport }).promise;
       themeThumbnailCache.set(cacheKey, canvas.toDataURL('image/png'));
       holder.querySelector('span').textContent = 'Sample PDF';
-      await documentPreview.destroy();
+      await safeDisposePdfDocument(documentPreview, task);
     } catch (error) {
       holder.classList.add('is-error');
       holder.querySelector('span').textContent = error.message || 'Preview unavailable';
+      await safeDisposePdfDocument(documentPreview, task);
     }
   }
 
@@ -736,7 +838,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       'page_background', 'page_border_enabled', 'page_border_color', 'font_family',
       'font_size', 'heading_size', 'table_padding', 'section_spacing_mm',
       'header_alignment', 'logo_width_mm', 'logo_position', 'footer_style',
-      'document_title'
+      'logo_height_mm', 'logo_alignment', 'logo_offset_x_mm',
+      'logo_offset_y_mm', 'document_title'
     ];
     const configuration = Object.fromEntries(keys
       .filter(key => key in source.configuration)
@@ -966,7 +1069,11 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       logo_source: container.querySelector('#pdfTemplateLogoSource')?.value || 'organization',
       logo_data: container.querySelector('#pdfTemplateLogoData')?.value || '',
       logo_width_mm: Number(container.querySelector('#pdfTemplateLogoWidth').value),
+      logo_height_mm: Number(container.querySelector('#pdfTemplateLogoHeight')?.value || 22),
       logo_position: container.querySelector('#pdfTemplateLogoPosition').value,
+      logo_alignment: container.querySelector('#pdfTemplateLogoAlignment')?.value || 'left',
+      logo_offset_x_mm: Number(container.querySelector('#pdfTemplateLogoOffsetX')?.value || 0),
+      logo_offset_y_mm: Number(container.querySelector('#pdfTemplateLogoOffsetY')?.value || 0),
       show_company_name: container.querySelector('#pdfTemplateShowCompanyName').checked,
       show_company_details: container.querySelector('#pdfTemplateShowCompanyDetails').checked,
       language: container.querySelector('#pdfTemplateLanguage').value,
@@ -1011,7 +1118,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     if (inlinePreviewController) inlinePreviewController.abort();
     if (inlinePreviewRenderTask) inlinePreviewRenderTask.cancel();
     if (inlinePreviewLoadingTask) {
-      inlinePreviewLoadingTask.destroy();
+      await safeDisposePdfLoadingTask(inlinePreviewLoadingTask);
       inlinePreviewLoadingTask = null;
     }
     if (!holder) return;
@@ -1072,7 +1179,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       inlinePreviewRenderTask = page.render({ canvasContext: context, viewport });
       await inlinePreviewRenderTask.promise;
       if (requestId === inlinePreviewRequest) status.classList.add('is-hidden');
-      await pdf.destroy();
+      await safeDisposePdfDocument(pdf, inlinePreviewLoadingTask);
       inlinePreviewLoadingTask = null;
     } catch (error) {
       if (error?.name === 'AbortError' || requestId !== inlinePreviewRequest) return;
@@ -1087,7 +1194,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     if (inlinePreviewController) inlinePreviewController.abort();
     if (inlinePreviewRenderTask) inlinePreviewRenderTask.cancel();
     if (inlinePreviewLoadingTask) {
-      inlinePreviewLoadingTask.destroy();
+      await safeDisposePdfLoadingTask(inlinePreviewLoadingTask);
       inlinePreviewLoadingTask = null;
     }
     const config = pdfTemplateConfig(editor.configuration);
@@ -1101,6 +1208,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
         </div>
         <div class="settings-page-header-right">
           <button type="button" class="btn" id="pdfTemplateBack">Back to Templates</button>
+          <button type="button" class="btn" id="pdfTemplateReset">Reset to Default</button>
           <button type="button" class="btn-primary" id="pdfTemplateSave">Save Template</button>
         </div>
       </div>
@@ -1129,7 +1237,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
             <button type="button" class="btn" id="pdfTemplatePreview" ${editor.id ? '' : 'disabled'}>Open PDF Preview</button>
             ${editor.id ? `<a class="btn" id="pdfTemplateDownload">Download PDF</a>` : ''}
           </div>
-          ${editor.id ? '<div id="pdfTemplateInlinePreview" class="pdf-template-inline-preview"><div data-inline-preview-status role="status">Choose a saved transaction to preview the generated PDF.</div><canvas aria-label="Generated PDF page preview"></canvas></div>' : '<div class="pdf-template-preview-empty">Save this template, then choose a saved transaction to preview the generated PDF.</div>'}
+          ${editor.id ? '<div id="pdfTemplateInlinePreview" class="pdf-template-inline-preview"><div data-inline-preview-status role="status">Choose a saved transaction to preview the generated PDF.</div><div class="pdf-template-logo-drag-layer"><canvas aria-label="Generated PDF page preview"></canvas><img id="pdfTemplateInlineLogo" alt="Movable PDF logo" draggable="false"></div></div>' : '<div class="pdf-template-preview-empty">Save this template, then choose a saved transaction to preview the generated PDF.</div>'}
         </section>
         <section class="pdf-template-editor-panel pdf-template-properties">
           <h2>Properties</h2>
@@ -1174,7 +1282,11 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
             <label><input type="checkbox" id="pdfTemplateShowLogo" ${config.show_logo ? 'checked' : ''}> Show company logo</label>
             <label>Logo Source<select class="form-control" id="pdfTemplateLogoSource">${[['organization', 'Organization Logo'], ['custom', 'Template Logo'], ['none', 'No Logo']].map(([value, label]) => `<option value="${value}" ${config.logo_source === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
             <label>Logo Width (mm)<input type="number" class="form-control" id="pdfTemplateLogoWidth" min="10" max="80" value="${config.logo_width_mm}"></label>
-            <label>Logo Position<select class="form-control" id="pdfTemplateLogoPosition">${['left', 'right'].map(value => `<option value="${value}" ${config.logo_position === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+            <label>Logo Height (mm)<input type="number" class="form-control" id="pdfTemplateLogoHeight" min="5" max="60" value="${config.logo_height_mm}"></label>
+            <label>Logo Position<select class="form-control" id="pdfTemplateLogoPosition">${['top-left', 'top-center', 'top-right', 'header-left', 'header-center', 'header-right', 'left', 'center', 'right'].map(value => `<option value="${value}" ${config.logo_position === value ? 'selected' : ''}>${value.replace('-', ' ').replace(/\b\w/g, char => char.toUpperCase())}</option>`).join('')}</select></label>
+            <label>Logo Alignment<select class="form-control" id="pdfTemplateLogoAlignment">${['left', 'center', 'right'].map(value => `<option value="${value}" ${config.logo_alignment === value ? 'selected' : ''}>${value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
+            <label>Horizontal Offset (mm)<input type="number" class="form-control" id="pdfTemplateLogoOffsetX" min="-100" max="100" value="${config.logo_offset_x_mm}"></label>
+            <label>Vertical Offset (mm)<input type="number" class="form-control" id="pdfTemplateLogoOffsetY" min="-100" max="100" value="${config.logo_offset_y_mm}"></label>
             <label><input type="checkbox" id="pdfTemplateShowCompanyName" ${config.show_company_name ? 'checked' : ''}> Show company name</label>
             <label><input type="checkbox" id="pdfTemplateShowCompanyDetails" ${config.show_company_details ? 'checked' : ''}> Show company details</label>
           </div>
@@ -1187,6 +1299,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
             <input type="file" id="pdfTemplateLogoUpload" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
             <button type="button" class="btn" id="pdfTemplateAddLogo">Add / Replace Logo</button>
             <button type="button" class="btn" id="pdfTemplateRemoveLogo">Remove Template Logo</button>
+            <button type="button" class="btn" id="pdfTemplateResetLogoPosition">Reset Logo Position</button>
             <span id="pdfTemplateLogoPreview"></span>
           </div>
           <label>Document Title<input class="form-control" id="pdfTemplateDocumentTitle" maxlength="120" value="${esc(config.document_title)}" placeholder="{document} {number}"></label>
@@ -1212,6 +1325,11 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     `;
 
     container.querySelector('#pdfTemplateBack').addEventListener('click', () => { editor = null; renderList(); });
+    container.querySelector('#pdfTemplateReset')?.addEventListener('click', () => {
+      if (!window.confirm('Reset this template to the default configuration?')) return;
+      editor.configuration = pdfTemplateConfig(PDF_TEMPLATE_DEFAULT_CONFIG);
+      renderEditor();
+    });
     container.querySelector('#pdfTemplateModule').addEventListener('change', async event => {
       editor.module_type = event.target.value;
       previewDocuments = [];
@@ -1290,6 +1408,13 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       logoUpload.value = '';
       logoPreview.innerHTML = '';
       logoSource.value = 'organization';
+      updateInlinePreview();
+    });
+    container.querySelector('#pdfTemplateResetLogoPosition')?.addEventListener('click', () => {
+      container.querySelector('#pdfTemplateLogoPosition').value = 'top-left';
+      container.querySelector('#pdfTemplateLogoAlignment').value = 'left';
+      container.querySelector('#pdfTemplateLogoOffsetX').value = '0';
+      container.querySelector('#pdfTemplateLogoOffsetY').value = '0';
       updateInlinePreview();
     });
     container.querySelectorAll('.pdf-template-properties input, .pdf-template-properties select, .pdf-template-properties textarea').forEach(control => {

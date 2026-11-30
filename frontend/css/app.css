@@ -800,7 +800,8 @@ body.modal-open {
 }
 .customer-master-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0 4px;
   table-layout: fixed;
 }
 .customer-master-table th,
@@ -824,15 +825,22 @@ body.modal-open {
 .customer-master-table th:nth-child(1) { width: 52%; }
 .customer-master-table th:nth-child(2) { width: 29%; }
 .customer-master-table th:nth-child(3) { width: 19%; }
-.customer-master-table tr {
+.customer-master-table tbody tr {
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
-.customer-master-table tr:hover,
-.customer-master-table tr.active {
-  background: rgba(var(--accent-rgb, 24, 119, 242), 0.08);
+.customer-master-table tbody tr:hover td {
+  background: rgba(var(--accent-rgb, 24, 119, 242), 0.055);
 }
-.customer-master-table tr.active td:first-child {
+.customer-master-table tbody tr.active td {
+  background: rgba(var(--accent-rgb, 24, 119, 242), 0.12);
+}
+.customer-master-table tbody tr.active td:first-child {
+  border-radius: 8px 0 0 8px;
   box-shadow: inset 3px 0 0 var(--accent);
+}
+.customer-master-table tbody tr.active td:last-child {
+  border-radius: 0 8px 8px 0;
 }
 .customer-master-name {
   display: block;
@@ -842,10 +850,13 @@ body.modal-open {
   white-space: nowrap;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--tx);
   font-weight: 700;
   padding: 0;
   cursor: pointer;
+}
+.customer-master-table tbody tr.active .customer-master-name {
+  color: var(--accent);
 }
 .customer-master-contact {
   display: block;
@@ -893,6 +904,16 @@ body.modal-open {
 }
 .customer-full-table-body tbody tr:hover td {
   background: rgba(var(--accent-rgb, 2, 132, 199), 0.09);
+}
+.customer-full-table-body tbody tr.active td {
+  background: rgba(var(--accent-rgb, 2, 132, 199), 0.12);
+}
+.customer-full-table-body tbody tr.active td:first-child {
+  border-radius: 8px 0 0 8px;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.customer-full-table-body tbody tr.active td:last-child {
+  border-radius: 0 8px 8px 0;
 }
 @media (max-width: 900px) {
   .customer-split-page .customer-master-col {

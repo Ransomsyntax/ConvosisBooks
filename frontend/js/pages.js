@@ -1295,7 +1295,7 @@ function listPage(root, cfg) {
                   <th>Customer Name</th><th>Company Name</th><th>Email</th><th>Phone</th>
                   <th>Customer Type</th><th>GST Treatment</th><th class="r">Receivables</th><th>Status</th>
                 </tr></thead>
-                <tbody>${rows.length ? rows.map(row => `<tr data-split-detail="${row.id}" style="cursor:pointer;">
+                <tbody>${rows.length ? rows.map(row => `<tr class="${String(row.id) === String(splitSelectedId) ? 'active' : ''}" data-split-detail="${row.id}" style="cursor:pointer;">
                   <td><input type="checkbox" class="cb-row" data-id="${row.id}" ${selectedIds.has(String(row.id)) ? 'checked' : ''} onclick="event.stopPropagation()"></td>
                   <td><b>${esc(row.name)}</b></td><td>${esc(row.company || '—')}</td><td>${esc(row.email || '—')}</td><td>${esc(row.phone || '—')}</td>
                   <td>${esc(row.customer_type === 'individual' ? 'Individual' : 'Business')}</td><td>${esc(row.gst_treatment || '—')}</td>
@@ -6244,6 +6244,12 @@ async function customerMasterDetail(root, id, splitMode = false) {
     { key: 'expenses', label: 'Billable Expenses', api: 'expenses' },
   ];
   const transactionState = {};
+  const getTransactionState = section => {
+    if (!transactionState[section.key]) {
+      transactionState[section.key] = { rows: [], page: 0, pages: 1, loading: false, loaded: false };
+    }
+    return transactionState[section.key];
+  };
   let activeTab = 'overview';
   let statementData = null;
   let statementRange = null;
@@ -6415,7 +6421,7 @@ async function customerMasterDetail(root, id, splitMode = false) {
   };
 
   const renderTransactionSection = section => {
-    const state = transactionState[section.key] || { rows: [], page: 0, pages: 1, loading: false };
+    const state = getTransactionState(section);
     const target = content.querySelector(`[data-customer-section-content="${section.key}"]`);
     if (!target) return;
     if (state.loading && !state.rows.length) {
@@ -6448,24 +6454,27 @@ async function customerMasterDetail(root, id, splitMode = false) {
   };
 
   const loadTransactionSection = async (section, page, append) => {
-    const state = transactionState[section.key] || { rows: [], page: 0, pages: 1, loading: false };
+    const state = getTransactionState(section);
     state.loading = true;
     state.error = '';
-    transactionState[section.key] = state;
     renderTransactionSection(section);
     try {
       const response = await api(`${section.api}/?` + qs({
-        customer: id, page, page_size: 25, ordering: '-date',
+        customer: id,
+        ...(section.key === 'expenses' ? { billable: 'true' } : {}),
+        page, page_size: 25, ordering: '-date',
       }));
       if (!isCurrent()) return;
       state.rows = append ? state.rows.concat(response.results || []) : (response.results || []);
       state.page = response.page || page;
       state.pages = response.pages || (response.pagination && response.pagination.pages) || 1;
       state.loading = false;
+      state.loaded = true;
       renderTransactionSection(section);
     } catch (error) {
       if (!isCurrent()) return;
       state.loading = false;
+      state.loaded = false;
       state.error = error.message || 'Could not load transactions.';
       renderTransactionSection(section);
     }
@@ -6478,12 +6487,17 @@ async function customerMasterDetail(root, id, splitMode = false) {
         <div class="customer-transaction-section-content" data-customer-section-content="${section.key}"><div class="sub">Transactions load when opened.</div></div>
       </details>`).join('')}
     </div>`;
+    transactionSections.forEach(section => {
+      if (transactionState[section.key] && transactionState[section.key].loaded) {
+        renderTransactionSection(section);
+      }
+    });
     content.querySelectorAll('details[data-customer-section]').forEach(details => {
       details.addEventListener('toggle', () => {
         if (!details.open) return;
         const section = transactionSections.find(item => item.key === details.dataset.customerSection);
-        const state = transactionState[details.dataset.customerSection];
-        if (section && (!state || (!state.rows.length && !state.error))) {
+        const state = section && getTransactionState(section);
+        if (section && !state.loaded && !state.loading) {
           loadTransactionSection(section, 1, false);
         }
       });

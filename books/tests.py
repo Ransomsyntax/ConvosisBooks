@@ -4856,6 +4856,43 @@ class TestTimeTrackingWorkflows(BaseAccountingTestCase):
         expense.refresh_from_db()
         self.assertEqual(expense.invoice, invoice)
 
+    def test_billable_expense_list_is_filtered_by_customer_and_billable_flag(self):
+        project = self.create_project(name='Selected Customer Project')
+        other_customer = Customer.objects.create(
+            organization=self.org, name='Other Expense Customer'
+        )
+        other_project = self.create_project(
+            name='Other Customer Project', customer=other_customer.pk
+        )
+        expense_ids = {}
+        for key, expense_project, billable in (
+            ('selected', project, True),
+            ('other_customer', other_project, True),
+            ('not_billable', project, False),
+        ):
+            response = self.client.post(
+                '/api/expenses/',
+                data=json.dumps({
+                    'date': str(timezone.localdate()),
+                    'expense_account': self.gl_exp.pk,
+                    'amount': '500.00', 'gst_rate': '18.00',
+                    'paid_through': 'Cash', 'notes': key,
+                    'project_id': expense_project.pk,
+                    'billable_to_customer': billable,
+                }),
+                content_type='application/json',
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+            expense_ids[key] = response.json()['id']
+
+        response = self.client.get(
+            f'/api/expenses/?customer={self.customer.pk}&billable=true&page_size=100'
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        rows = response.json()['results']
+        self.assertEqual([row['id'] for row in rows], [expense_ids['selected']])
+        self.assertEqual(Decimal(str(rows[0]['total'])), Decimal('590.00'))
+
     def test_time_entries_are_tenant_scoped_and_only_accountants_can_approve(self):
         other_org = Organization.objects.create(name='Other Time Tracking Org')
         foreign_project = Project.objects.create(

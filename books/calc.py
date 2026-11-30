@@ -93,20 +93,19 @@ def compute(lines, intra, is_tax_inclusive=False, tds_mode='none', tds_tax_rate=
         if tds_mode_val == 'line':
             raw_tds_r = ln.get('tds_rate')
             ln_tds_rate = Decimal(str(raw_tds_r or 0)) if raw_tds_r is not None else ZERO
+            ln_section = str(ln.get('tds_section') or '')
             if is_line_eligible and ln_tds_rate > ZERO:
                 ln_tds_amt = q2(taxable * ln_tds_rate / Decimal('100'))
-                ln_applicable = True
                 eligible_tds_base += taxable
             else:
                 ln_tds_amt = ZERO
-                ln_applicable = False
-                ln_tds_rate = ZERO
-            ln_section = str(ln.get('tds_section') or '')
+            ln_applicable = is_line_eligible
             total_line_tds += ln_tds_amt
         else:
             ln_applicable = is_line_eligible
-            ln_tds_rate = ZERO
-            ln_section = ''
+            raw_tds_r = ln.get('tds_rate')
+            ln_tds_rate = Decimal(str(raw_tds_r or 0)) if raw_tds_r is not None else ZERO
+            ln_section = str(ln.get('tds_section') or '')
             ln_tds_amt = ZERO
             if is_line_eligible:
                 eligible_tds_base += taxable

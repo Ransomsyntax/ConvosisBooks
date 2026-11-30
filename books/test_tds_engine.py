@@ -7,9 +7,10 @@ from books.models import (
     Organization, Customer, Vendor, Item, BankAccount, Account,
     Invoice, InvoiceLine, Quote, QuoteLine, SalesOrder, SalesOrderLine,
     Bill, BillLine, PurchaseOrder, PurchaseOrderLine, CreditNote, CreditNoteLine,
-    VendorCredit, VendorCreditLine, RetainerInvoice, RetainerInvoiceLine, UserProfile
+    VendorCredit, VendorCreditLine, RetainerInvoice, RetainerInvoiceLine, RecurringInvoice, UserProfile
 )
 from books.calc import compute, q2
+from books import services
 
 User = get_user_model()
 
@@ -72,6 +73,22 @@ class TdsEngineCalculationTestCase(TestCase):
         self.assertEqual(comp[0]['tds_amount'], Decimal('0.00'))
         self.assertEqual(tot['total'], Decimal('1180.00'))
 
+    def test_explicitly_disabled_line_keeps_configuration_without_deducting(self):
+        lines = [{
+            'quantity': Decimal('1'), 'rate': Decimal('1000.00'),
+            'discount_percent': Decimal('0'), 'gst_rate': Decimal('18'),
+            'tds_applicable': False, 'tds_rate': Decimal('10.00'),
+            'tds_section': '194J', 'position': 1,
+        }]
+
+        comp, totals = compute(lines, intra=True, tds_mode='line')
+
+        self.assertFalse(comp[0]['tds_applicable'])
+        self.assertEqual(comp[0]['tds_rate'], Decimal('10.00'))
+        self.assertEqual(comp[0]['tds_section'], '194J')
+        self.assertEqual(comp[0]['tds_amount'], Decimal('0.00'))
+        self.assertEqual(totals['tds_amount'], Decimal('0.00'))
+
 
 class TdsTransactionApiIntegrationTestCase(TestCase):
     def setUp(self):
@@ -100,6 +117,14 @@ class TdsTransactionApiIntegrationTestCase(TestCase):
             name='Tech Consulting', selling_price=Decimal('5000.00'), purchase_price=Decimal('3000.00'),
             gst_rate=Decimal('18.00'), organization=self.org
         )
+
+    def test_tax_settings_expose_machine_readable_tds_rates(self):
+        response = self.client.get('/api/settings/taxes/')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        sections = {section['section']: section for section in response.json()['tds_sections']}
+        self.assertEqual(sections['194C']['rates'], [1, 2])
+        self.assertEqual(sections['194Q']['rates'], [0.1])
 
     def test_sales_invoice_line_tds_persistence(self):
         payload = {
@@ -144,6 +169,117 @@ class TdsTransactionApiIntegrationTestCase(TestCase):
         self.assertEqual(Decimal(str(ddata['tds_amount'])), Decimal('1000.00'))
         self.assertEqual(Decimal(str(ddata['lines'][0]['tds_rate'])), Decimal('10.00'))
         self.assertEqual(Decimal(str(ddata['lines'][0]['tds_amount'])), Decimal('1000.00'))
+
+    def test_disabled_invoice_line_preserves_tds_selection_without_deduction(self):
+        payload = {
+            'customer': self.customer.id,
+            'date': str(timezone.localdate()),
+            'due_date': str(timezone.localdate()),
+            'place_of_supply': 'Kerala',
+            'tds_mode': 'line',
+            'lines': [{
+                'item': self.item.id,
+                'description': 'Non-eligible item',
+                'quantity': 1,
+                'rate': '1000.00',
+                'gst_rate': '18.00',
+                'tds_applicable': False,
+                'tds_rate': '10.00',
+                'tds_section': '194J',
+            }],
+        }
+
+        response = self.client.post(
+            '/api/invoices/', data=json.dumps(payload), content_type='application/json'
+        )
+
+        self.assertIn(response.status_code, (200, 201), response.content)
+        invoice = Invoice.objects.get(pk=response.json()['id'])
+        line = invoice.lines.get()
+        self.assertFalse(line.tds_applicable)
+        self.assertEqual(line.tds_rate, Decimal('10.00'))
+        self.assertEqual(line.tds_section, '194J')
+        self.assertEqual(line.tds_amount, Decimal('0.00'))
+        self.assertEqual(invoice.tds_amount, Decimal('0.00'))
+
+    def test_recurring_invoice_preserves_line_tds_when_generating_invoice(self):
+        scheduled = timezone.localdate()
+        profile = RecurringInvoice.objects.create(
+            organization=self.org,
+            customer=self.customer,
+            profile_name='TDS Recurring Profile',
+            start_date=scheduled,
+            next_date=scheduled,
+            never_ends=True,
+            lines_data={
+                'tds_mode': 'line',
+                'lines': [{
+                    'description': 'Professional services',
+                    'quantity': 1,
+                    'rate': '1000.00',
+                    'gst_rate': '18.00',
+                    'tds_applicable': True,
+                    'tds_rate': '10.00',
+                    'tds_section': '194J',
+                }],
+            },
+        )
+
+        invoice = services.generate_invoice_from_recurring_profile(
+            profile, scheduled_date=scheduled, user=self.user
+        )
+
+        self.assertEqual(invoice.tds_mode, 'line')
+        self.assertEqual(invoice.tds_amount, Decimal('100.00'))
+        generated_line = invoice.lines.get()
+        self.assertTrue(generated_line.tds_applicable)
+        self.assertEqual(generated_line.tds_rate, Decimal('10.00'))
+        self.assertEqual(generated_line.tds_section, '194J')
+        self.assertEqual(generated_line.tds_amount, Decimal('100.00'))
+
+    def test_recurring_invoice_api_persists_tds_profile_settings(self):
+        scheduled = timezone.localdate()
+        payload = {
+            'customer': self.customer.id,
+            'profile_name': 'API TDS Recurring Profile',
+            'frequency': 'monthly',
+            'repeat_every': 1,
+            'start_date': str(scheduled),
+            'next_date': str(scheduled),
+            'never_ends': True,
+            'status': 'active',
+            'total': '1080.00',
+            'tds_mode': 'line',
+            'lines': [{
+                'description': 'Professional services',
+                'quantity': 1,
+                'rate': '1000.00',
+                'gst_rate': '18.00',
+                'tds_applicable': True,
+                'tds_rate': '10.00',
+                'tds_section': '194J',
+            }],
+        }
+
+        response = self.client.post(
+            '/api/recurring-invoices/', data=json.dumps(payload), content_type='application/json'
+        )
+
+        self.assertIn(response.status_code, (200, 201), response.content)
+        profile_id = response.json()['id']
+        detail = self.client.get(f'/api/recurring-invoices/{profile_id}/')
+        self.assertEqual(detail.status_code, 200, detail.content)
+        profile_data = detail.json()
+        self.assertEqual(profile_data['tds_mode'], 'line')
+        self.assertEqual(Decimal(str(profile_data['lines'][0]['tds_rate'])), Decimal('10.00'))
+
+        invoice = services.generate_invoice_from_recurring_profile(
+            RecurringInvoice.objects.get(pk=profile_id),
+            scheduled_date=scheduled,
+            user=self.user,
+        )
+        self.assertEqual(invoice.tds_amount, Decimal('100.00'))
+        self.assertEqual(invoice.lines.get().tds_section, '194J')
 
     def test_purchase_bill_transaction_tds_persistence(self):
         payload = {

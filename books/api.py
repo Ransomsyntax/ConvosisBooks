@@ -2011,7 +2011,7 @@ def parse_lines(raw, org=None):
         if raw_tds_app is None:
             tds_applicable = None
         else:
-            tds_applicable = bool(c.boolean('tds_applicable', default=False) or tds_rate > Decimal('0'))
+            tds_applicable = c.boolean('tds_applicable', default=False)
         tds_section = c.text('tds_section', max_len=50) or ''
         raw_tds_amt = c.number('tds_amount', lo=Decimal('0'), default=Decimal('0.00'))
         tds_amount = raw_tds_amt if raw_tds_amt is not None else Decimal('0.00')
@@ -9501,6 +9501,9 @@ class RecurringInvoiceResource(Resource):
             'create_as_draft': getattr(o, 'create_as_draft', True),
             'tax_pricing_type': getattr(o, 'tax_pricing_type', 'tax_exclusive') or 'tax_exclusive',
             'customer_type': getattr(o, 'customer_type', 'b2b') or 'b2b',
+            'tds_mode': meta.get('tds_mode', 'none'),
+            'tds_tax_rate': meta.get('tds_tax_rate', '0'),
+            'tds_section': meta.get('tds_section', ''),
             'repeat_every': repeat_every,
             'start_date': o.start_date, 'end_date': o.end_date, 'next_date': o.next_date,
             'never_ends': getattr(o, 'never_ends', not bool(o.end_date)),
@@ -9657,6 +9660,9 @@ class RecurringInvoiceResource(Resource):
                         'discount_amount': d_amt,
                         'discount': d_amt if d_type == 'amount' else d_pct,
                         'gst_rate': float(rl.get('gst_rate') or 0),
+                        'tds_applicable': bool(rl.get('tds_applicable', True)),
+                        'tds_rate': float(rl.get('tds_rate') or 0),
+                        'tds_section': str(rl.get('tds_section') or '')[:50],
                         'line_total': float(rl.get('line_total') or 0)
                     })
             if lines_data_clean:
@@ -9672,8 +9678,16 @@ class RecurringInvoiceResource(Resource):
         if tot <= Decimal('0.00'):
             tot = Decimal('100.00')
 
+        tds_mode = str(data.get('tds_mode') or 'none').strip().lower()
+        if tds_mode not in ('none', 'line', 'transaction'):
+            tds_mode = 'none'
+        tds_tax_rate = _parse_tds_tax_rate(data.get('tds_tax_rate') or 0)
+        tds_section = str(data.get('tds_section') or '').strip()[:50]
         meta_dict = {
             'lines': lines_data_clean,
+            'tds_mode': tds_mode,
+            'tds_tax_rate': str(tds_tax_rate if tds_mode == 'transaction' else Decimal('0.00')),
+            'tds_section': tds_section if tds_mode == 'transaction' else '',
             'repeat_every': repeat_every,
             'payment_terms': payment_terms,
             'auto_send': auto_send,
@@ -9863,8 +9877,20 @@ class RecurringInvoiceResource(Resource):
                     rl_copy['discount_percent'] = d_pct
                     rl_copy['discount_amount'] = d_amt
                     rl_copy['discount'] = d_amt if d_type == 'amount' else d_pct
+                    rl_copy['tds_applicable'] = bool(rl.get('tds_applicable', True))
+                    rl_copy['tds_rate'] = float(rl.get('tds_rate') or 0)
+                    rl_copy['tds_section'] = str(rl.get('tds_section') or '')[:50]
                     clean_lines.append(rl_copy)
             meta['lines'] = clean_lines
+        if 'tds_mode' in data or 'tds_tax_rate' in data or 'tds_section' in data:
+            tds_mode = str(data.get('tds_mode', meta.get('tds_mode', 'none')) or 'none').strip().lower()
+            if tds_mode not in ('none', 'line', 'transaction'):
+                tds_mode = 'none'
+            tds_tax_rate = _parse_tds_tax_rate(data.get('tds_tax_rate', meta.get('tds_tax_rate', 0)) or 0)
+            tds_section = str(data.get('tds_section', meta.get('tds_section', '')) or '').strip()[:50]
+            meta['tds_mode'] = tds_mode
+            meta['tds_tax_rate'] = str(tds_tax_rate if tds_mode == 'transaction' else Decimal('0.00'))
+            meta['tds_section'] = tds_section if tds_mode == 'transaction' else ''
 
         obj.lines_data = meta
         obj.save()
@@ -19445,12 +19471,12 @@ def settings_taxes_view(request):
     ]
 
     tds_sections = [
-        {'section': '194C', 'name': 'Payment to Contractors', 'rate': '1% / 2%', 'threshold': '₹30,000 / ₹1,00,000'},
-        {'section': '194J', 'name': 'Fees for Professional / Technical Services', 'rate': '2% / 10%', 'threshold': '₹30,000'},
-        {'section': '194I', 'name': 'Rent on Land, Building, or Furniture', 'rate': '10%', 'threshold': '₹2,40,000'},
-        {'section': '194H', 'name': 'Commission or Brokerage', 'rate': '5%', 'threshold': '₹15,000'},
-        {'section': '194Q', 'name': 'Purchase of Goods', 'rate': '0.1%', 'threshold': '₹50,00,000'},
-        {'section': '194A', 'name': 'Interest other than Interest on Securities', 'rate': '10%', 'threshold': '₹40,000'},
+        {'section': '194C', 'name': 'Payment to Contractors', 'rate': '1% / 2%', 'rates': [1, 2], 'threshold': '₹30,000 / ₹1,00,000'},
+        {'section': '194J', 'name': 'Fees for Professional / Technical Services', 'rate': '2% / 10%', 'rates': [2, 10], 'threshold': '₹30,000'},
+        {'section': '194I', 'name': 'Rent on Land, Building, or Furniture', 'rate': '10%', 'rates': [10], 'threshold': '₹2,40,000'},
+        {'section': '194H', 'name': 'Commission or Brokerage', 'rate': '5%', 'rates': [5], 'threshold': '₹15,000'},
+        {'section': '194Q', 'name': 'Purchase of Goods', 'rate': '0.1%', 'rates': [0.1], 'threshold': '₹50,00,000'},
+        {'section': '194A', 'name': 'Interest other than Interest on Securities', 'rate': '10%', 'rates': [10], 'threshold': '₹40,000'},
     ]
 
     tcs_sections = [

@@ -2827,6 +2827,9 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
                 'discount_percent': disc_val,
                 'discount_amount': disc_amt,
                 'gst_rate': gst_val,
+                'tds_applicable': bool(rl.get('tds_applicable', True)),
+                'tds_rate': Decimal(str(rl.get('tds_rate') or 0)),
+                'tds_section': str(rl.get('tds_section') or ''),
                 'position': idx
             })
     else:
@@ -2838,11 +2841,22 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
             'rate': profile.total,
             'discount_percent': Decimal('0.00'),
             'gst_rate': Decimal('0.00'),
+            'tds_applicable': True,
+            'tds_rate': Decimal('0.00'),
+            'tds_section': '',
             'position': 1
         })
 
     is_tax_inclusive = (getattr(profile, 'tax_pricing_type', 'tax_exclusive') == 'tax_inclusive')
-    comp, tot = compute(parsed_lines, intra, is_tax_inclusive=is_tax_inclusive)
+    tds_mode = str(meta.get('tds_mode') or 'none').strip().lower()
+    if tds_mode not in ('none', 'line', 'transaction'):
+        tds_mode = 'none'
+    tds_tax_rate = Decimal(str(meta.get('tds_tax_rate') or 0))
+    tds_section = str(meta.get('tds_section') or '')
+    comp, tot = compute(
+        parsed_lines, intra, is_tax_inclusive=is_tax_inclusive,
+        tds_mode=tds_mode, tds_tax_rate=tds_tax_rate, tds_section=tds_section,
+    )
     inv_num = next_document_number(
         'REC', org=org, date=target_date,
         customer_type=getattr(profile, 'customer_type', 'b2b') or 'b2b',
@@ -2884,6 +2898,10 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
         sgst=tot['sgst'],
         igst=tot['igst'],
         total=tot['total'],
+        tds_mode=tot['tds_mode'],
+        tds_tax_rate=tot['tds_tax_rate'],
+        tds_amount=tot['tds_amount'],
+        tds_section=tot['tds_section'],
         status='draft'
     )
 
@@ -2900,6 +2918,10 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
             gst_rate=l['gst_rate'],
             taxable=l['taxable'],
             tax_amount=l['tax_amount'],
+            tds_applicable=l['tds_applicable'],
+            tds_rate=l['tds_rate'],
+            tds_section=l['tds_section'],
+            tds_amount=l['tds_amount'],
             line_total=l['line_total'],
             position=l['position']
         )

@@ -48,16 +48,36 @@ class TestTcCb168To177(TestCase):
             app_css = f.read()
 
         # TC_CB_169: Dropdown width min 320px, height comfortable, search visible when availableSeries > 0
-        self.assertIn("minWidth = '320px'", settings_js)
+        self.assertIn("seriesDropdown.style.minWidth = `${Math.min(320, width)}px`;", settings_js)
         self.assertIn("seriesSearchInput.hidden = !availableSeries.length", settings_js)
         self.assertIn(".settings-location-series-option", app_css)
         self.assertIn("word-break: break-word;", app_css)
+        series_control_css = app_css.split(".settings-location-series-control {", 1)[1].split("}", 1)[0]
+        self.assertIn("height: auto;", series_control_css)
+        self.assertIn("flex-wrap: wrap;", app_css.split(".settings-location-series-selected {", 1)[1].split("}", 1)[0])
 
         # TC_CB_170: z-index of footer is 10, modal is 100050, and newly saved series is added to selectedSeriesIdSet
         self.assertIn(".transaction-series-modal {\n  z-index: 100050 !important;", app_css)
         self.assertIn("z-index: 10;", app_css)  # footer lowered from 100001
         self.assertIn("selectedSeriesIdSet.add(Number(savedSeriesId));", settings_js)
         self.assertIn("refreshSeriesPicker(savedSeriesId || previousDefaultId);", settings_js)
+
+    def test_account_type_dropdown_is_portaled_and_viewport_positioned(self):
+        with open(self.forms_js_path, 'r', encoding='utf-8') as f:
+            forms_js = f.read()
+        with open(self.app_css_path, 'r', encoding='utf-8') as f:
+            app_css = f.read()
+
+        self.assertIn('class="account-type-dropdown"', forms_js)
+        self.assertIn('document.body.appendChild(dropdown);', forms_js)
+        self.assertIn('positionAccountTypeDropdown', forms_js)
+        self.assertIn('cleanupAccountTypeDropdown = () => {', forms_js)
+        self.assertIn('.account-type-dropdown {', app_css)
+        account_dropdown_css = app_css.split(".account-type-dropdown {", 1)[1].split("}", 1)[0]
+        self.assertIn("position: fixed;", account_dropdown_css)
+        self.assertIn("background: #ffffff;", account_dropdown_css)
+        self.assertIn(".account-type-list {", app_css)
+        self.assertIn("overflow-y: auto;", app_css.split(".account-type-list {", 1)[1].split("}", 1)[0])
 
     def test_tc_cb_171_and_172_custom_domain_and_networking_navigation(self):
         """TC_CB_171 & TC_CB_172: Custom Domain & Networking navigate to dedicated views, not #/settings/profile."""

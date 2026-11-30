@@ -1291,12 +1291,12 @@ function listPage(root, cfg) {
             <div class="tw customer-full-table-body">
               <table>
                 <thead><tr>
-                  <th><input type="checkbox" aria-label="Select all"></th>
+                  <th><input type="checkbox" id="cb-all" aria-label="Select all customers"></th>
                   <th>Customer Name</th><th>Company Name</th><th>Email</th><th>Phone</th>
                   <th>Customer Type</th><th>GST Treatment</th><th class="r">Receivables</th><th>Status</th>
                 </tr></thead>
                 <tbody>${rows.length ? rows.map(row => `<tr data-split-detail="${row.id}" style="cursor:pointer;">
-                  <td><input type="checkbox" class="cb-row" data-id="${row.id}" onclick="event.stopPropagation()"></td>
+                  <td><input type="checkbox" class="cb-row" data-id="${row.id}" ${selectedIds.has(String(row.id)) ? 'checked' : ''} onclick="event.stopPropagation()"></td>
                   <td><b>${esc(row.name)}</b></td><td>${esc(row.company || '—')}</td><td>${esc(row.email || '—')}</td><td>${esc(row.phone || '—')}</td>
                   <td>${esc(row.customer_type === 'individual' ? 'Individual' : 'Business')}</td><td>${esc(row.gst_treatment || '—')}</td>
                   <td class="r">${inr(row.outstanding)}</td><td>${row.active ? badge('Active','up') : badge('Inactive')}</td>

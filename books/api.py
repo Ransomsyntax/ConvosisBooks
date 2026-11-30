@@ -1121,6 +1121,15 @@ class Resource:
             if not deleted_count and errors:
                 raise ApiError(400, errors[0]['error'] or 'Failed to delete selected records.')
 
+            if deleted_count:
+                services.log_audit(
+                    request.user,
+                    'bulk-delete',
+                    self.name,
+                    ','.join(str(item_id) for item_id in ids),
+                    f'Deleted {deleted_count} {self.name.replace("-", " ")} record(s)',
+                )
+
             return j({
                 'status': 'ok' if not errors else 'partial',
                 'deleted': deleted_count,
@@ -1493,9 +1502,6 @@ class PartyResource(Resource):
 
     def update(self, obj, data, user):
         cleaned = self.clean(data)
-        user_org = get_user_org(user)
-        if cleaned['is_primary'] and user_org:
-            BankAccount.objects.filter(organization=user_org).exclude(pk=obj.pk).update(is_primary=False)
         for k, v in cleaned.items():
             setattr(obj, k, v)
         obj.save()
@@ -1837,8 +1843,13 @@ class ItemResource(Resource):
         if out['gst_rate'] < Decimal('0') or out['gst_rate'] > Decimal('100'):
             c.err('gst_rate', 'GST rate must be between 0% and 100%.')
 
-        if not out['sku']:
+        generate_sku = c.boolean('generate_sku', default=False)
+        if generate_sku and not instance:
             out['sku'] = next_number('SKU', org=user_org)
+        elif not out['sku']:
+            out['sku'] = next_number('SKU', org=user_org)
+        elif generate_sku and instance:
+            out['sku'] = instance.sku
         else:
             dup = Item.objects.filter(sku__iexact=out['sku'])
             if user_org:
@@ -20420,8 +20431,15 @@ def api_register_with_otp_view(request):
             raise ApiError(400, 'Please enter a valid email address.', {'email': 'Please enter a valid email address.'})
         if not username or not password:
             raise ApiError(400, 'Username and password are required.')
+        if not re.fullmatch(r'[A-Za-z0-9_]+', username):
+            raise ApiError(400, 'Username can contain only letters, numbers and underscores.',
+                           {'username': 'Username can contain only letters, numbers and underscores.'})
         if len(username) < 3:
             raise ApiError(400, 'Username must be at least 3 characters long.')
+        if not mobile:
+            raise ApiError(400, 'Mobile Number is required.', {'mobile': 'Mobile Number is required.'})
+        if len(re.sub(r'\D', '', mobile)) < 7 or len(re.sub(r'\D', '', mobile)) > 15:
+            raise ApiError(400, 'Please enter a valid mobile number.', {'mobile': 'Please enter a valid mobile number.'})
 
         if ('confirm_password' in data or 'signup_confirm_password' in data) and password != confirm_password:
             raise ApiError(400, 'Passwords do not match.', {'confirm_password': 'Passwords do not match.'})

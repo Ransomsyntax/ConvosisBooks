@@ -3835,7 +3835,8 @@ async function itemForm(id, onDone, onCancel) {
       <div class="zb-form-row">
         <label for="item_sku" class="zb-form-label">SKU <span class="zb-info-tip" title="Stock Keeping Unit (Optional - auto-generated if left blank)"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span></label>
         <div class="zb-form-ctrl">
-          <input class="in" type="text" id="item_sku" name="sku" value="${esc(r.sku || '')}" placeholder="Optional (e.g. PROD-001 or auto)" maxlength="60" style="text-transform:uppercase;max-width:260px;">
+          ${id ? '' : `<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:6px;"><input type="checkbox" id="item_generate_sku" name="generate_sku" checked> Generate SKU automatically</label>`}
+          <input class="in" type="text" id="item_sku" name="sku" value="${esc(r.sku || '')}" placeholder="Optional (e.g. PROD-001 or auto)" maxlength="60" ${id ? '' : 'readonly aria-readonly="true"'} style="text-transform:uppercase;max-width:260px;${id ? '' : 'background:var(--surface-glass-subtle);'}">
           <div class="er" data-err="sku" role="alert"></div>
         </div>
       </div>
@@ -4551,6 +4552,20 @@ async function itemForm(id, onDone, onCancel) {
         });
       }
       syncType();
+      const generateSku = $('#item_generate_sku', form);
+      const skuInput = $('#item_sku', form);
+      if (generateSku && skuInput) {
+        const syncSkuMode = () => {
+          skuInput.readOnly = generateSku.checked;
+          skuInput.setAttribute('aria-readonly', generateSku.checked ? 'true' : 'false');
+          skuInput.style.background = generateSku.checked ? 'var(--surface-glass-subtle)' : '';
+          if (generateSku.checked) {
+            skuInput.value = (nextSku && nextSku.next_number) ? nextSku.next_number : (r.sku || skuInput.value);
+          }
+        };
+        generateSku.addEventListener('change', syncSkuMode);
+        syncSkuMode();
+      }
     },
     onSubmit: async d => {
       // DEF_CB_013: Validate Item Name
@@ -4564,6 +4579,9 @@ async function itemForm(id, onDone, onCancel) {
 
       // DEF_CB_015: Validate SKU
       const skuVal = (d.sku || '').trim();
+      if (!id && d.generate_sku) {
+        d.sku = '';
+      }
       if (skuVal && !/^[A-Za-z0-9_\-\.\/]+$/.test(skuVal)) {
         throw new ApiErr(400, { sku: 'SKU can only contain letters, numbers, hyphens, slashes, and dots.' }, 'SKU contains invalid special characters.');
       }
@@ -9229,18 +9247,18 @@ async function journalForm(id) {
     credit: num(l.credit) > 0 ? l.credit : '',
     description: l.description || ''
   })) : [
-    { account: accounts[0]?.id || '', debit: '', credit: '', description: '' },
-    { account: accounts[1]?.id || '', debit: '', credit: '', description: '' }
+    { account: '', debit: '', credit: '', description: '' },
+    { account: '', debit: '', credit: '', description: '' }
   ];
 
   function renderLines() {
     return lines.map((l, i) => `
       <div class="journal-line-row" data-idx="${i}" style="display:grid;grid-template-columns:2.2fr 2fr 1.8fr 1.3fr 1.3fr 36px;gap:8px;margin-bottom:8px;align-items:center;">
         <select class="in line-acc" name="line_acc_${i}">${opts([...accounts.map(a => [a.id, `${a.code} - ${a.name}`]), ['__new_account__', '+ Add New Account…']], l.account)}</select>
-        <input class="in line-deb r" type="number" step="0.01" min="0" placeholder="Debit ₹" value="${esc(l.debit)}" data-idx="${i}">
-        <input class="in line-cred r" type="number" step="0.01" min="0" placeholder="Credit ₹" value="${esc(l.credit)}" data-idx="${i}">
         <input class="in line-desc" type="text" placeholder="Description" value="${esc(l.description)}">
         <select class="in line-contact" name="line_contact_${i}"><option value="">Contact</option></select>
+        <input class="in line-deb r" type="number" step="0.01" min="0" placeholder="Debit ₹" value="${esc(l.debit)}" data-idx="${i}">
+        <input class="in line-cred r" type="number" step="0.01" min="0" placeholder="Credit ₹" value="${esc(l.credit)}" data-idx="${i}">
         <button type="button" class="btn d icon-btn remove-line-btn" data-idx="${i}" style="padding:4px 8px;font-size:16px;">×</button>
       </div>
     `).join('');
@@ -9320,13 +9338,13 @@ async function journalForm(id) {
           });
           e.target.value = newAcc.id;
         } else {
-          e.target.value = accounts[0]?.id || '';
+          e.target.value = '';
         }
       });
     }
   });
   $('#add-jrn-line', form).addEventListener('click', () => {
-    lines.push({ account: accounts[0]?.id || '', debit: '', credit: '', description: '' });
+    lines.push({ account: '', debit: '', credit: '', description: '' });
     $('#jrn-lines', form).innerHTML = renderLines();
     updateTotals();
   });

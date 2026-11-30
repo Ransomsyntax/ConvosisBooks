@@ -245,10 +245,6 @@
   <div id="paneSignIn" style="display:block;">
     <div class="login-pane-header">
       <h1 class="login-pane-title">Sign in to Workspace</h1>
-      <button type="button" class="login-prefill-btn" id="btnPrefillSignIn" title="Prefill form" aria-label="Prefill Sign In form">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-        <span>Prefill</span>
-      </button>
     </div>
 
     <form action="index.html" method="get" id="formSignIn" novalidate>
@@ -284,10 +280,6 @@
   <div id="paneSignUp" style="display:none;">
     <div class="login-pane-header">
       <h1 class="login-pane-title">Create Your Account</h1>
-      <button type="button" class="login-prefill-btn" id="btnPrefillSignUp" title="Prefill form" aria-label="Prefill Sign Up form">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-        <span>Prefill</span>
-      </button>
     </div>
 
     <div id="signupAlertBanner" class="auth-msg-banner error" style="display:none;" role="alert"></div>
@@ -305,7 +297,7 @@
 
       <div class="login-field-group">
         <label for="id_signup_username" class="login-label">Choose Username<span class="rq">*</span></label>
-        <input class="login-input in" type="text" name="signup_username" id="id_signup_username" placeholder="Enter username…" autocomplete="username" required>
+        <input class="login-input in" type="text" name="signup_username" id="id_signup_username" placeholder="Enter username…" autocomplete="username" pattern="[A-Za-z0-9_]+" title="Username can contain only letters, numbers and underscores." required>
       </div>
 
       <div class="login-field-group">
@@ -611,52 +603,6 @@
   const btnForgotTrigger = document.getElementById('btnForgotPwdTrigger');
   if (btnForgotTrigger) {
     btnForgotTrigger.addEventListener('click', () => switchPane('forgot'));
-  }
-
-  // Single Minimal Prefill Option
-  const btnPrefillIn = document.getElementById('btnPrefillSignIn');
-  const btnPrefillUp = document.getElementById('btnPrefillSignUp');
-
-  function flashInput(el) {
-    if (!el) return;
-    el.classList.add('prefill-flash');
-    setTimeout(() => el.classList.remove('prefill-flash'), 600);
-  }
-
-  if (btnPrefillIn) {
-    btnPrefillIn.addEventListener('click', () => {
-      const u = document.getElementById('id_username');
-      const p = document.getElementById('id_password');
-      if (u) { u.value = 'Convoadmin'; flashInput(u); }
-      if (p) { p.value = 'admin123'; flashInput(p); }
-      const btn = document.getElementById('submitLoginBtn');
-      if (btn) btn.focus();
-    });
-  }
-
-  if (btnPrefillUp) {
-    btnPrefillUp.addEventListener('click', () => {
-      const name = document.getElementById('id_signup_name');
-      const org = document.getElementById('id_signup_org');
-      const user = document.getElementById('id_signup_username');
-      const email = document.getElementById('id_signup_email');
-      const mobile = document.getElementById('id_signup_mobile');
-      const pass = document.getElementById('id_signup_password');
-      const conf = document.getElementById('id_signup_confirm_password');
-
-      const randNum = Math.floor(100 + Math.random() * 900);
-      if (name) { name.value = 'John Doe'; flashInput(name); }
-      if (org) { org.value = 'Acme Global Corp'; flashInput(org); }
-      if (user) { user.value = 'user_' + randNum; flashInput(user); }
-      if (email) { email.value = 'user' + randNum + '@example.com'; flashInput(email); }
-      if (mobile) { mobile.value = '+91 98765 ' + randNum + '10'; flashInput(mobile); }
-      if (pass) { pass.value = 'Surya@123'; flashInput(pass); }
-      if (conf) { conf.value = 'Surya@123'; flashInput(conf); }
-      updateStrengthUI('signup', 'Surya@123');
-      checkPasswordMatch('id_signup_password', 'id_signup_confirm_password', 'signupMatchNotice');
-      const btn = document.getElementById('submitSignupBtn');
-      if (btn) btn.focus();
-    });
   }
 
   // Password evaluation & strength indicator logic
@@ -1032,6 +978,21 @@
       const name = document.getElementById('id_signup_name').value.trim();
       const org = document.getElementById('id_signup_org').value.trim();
 
+      if (!/^[A-Za-z0-9_]+$/.test(username)) {
+        signupAlertBanner.textContent = 'Username can contain only letters, numbers and underscores.';
+        signupAlertBanner.style.display = 'block';
+        return;
+      }
+      if (!mobile) {
+        signupAlertBanner.textContent = 'Mobile Number is required.';
+        signupAlertBanner.style.display = 'block';
+        return;
+      }
+      if (!/^\+?[0-9][0-9 ()-]{6,24}[0-9]$/.test(mobile)) {
+        signupAlertBanner.textContent = 'Please enter a valid mobile number.';
+        signupAlertBanner.style.display = 'block';
+        return;
+      }
       if (!email || !username || !pass) {
         if (signupAlertBanner) {
           signupAlertBanner.textContent = 'Please fill in all required fields.';

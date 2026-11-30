@@ -14,6 +14,26 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
     def tearDown(self):
         connection.close()
 
+    def test_username_and_mobile_registration_validation(self):
+        invalid_username = self.client.post('/api/auth/register-with-otp/', {
+            'username': 'surya@example.com',
+            'email': 'username-validation@example.com',
+            'mobile': '+91 9876543220',
+            'password': 'Password123!',
+            'confirm_password': 'Password123!',
+        }, content_type='application/json')
+        self.assertEqual(invalid_username.status_code, 400)
+        self.assertIn('Username can contain only letters, numbers and underscores.', invalid_username.json()['message'])
+
+        missing_mobile = self.client.post('/api/auth/register-with-otp/', {
+            'username': 'mobile_required',
+            'email': 'mobile-validation@example.com',
+            'password': 'Password123!',
+            'confirm_password': 'Password123!',
+        }, content_type='application/json')
+        self.assertEqual(missing_mobile.status_code, 400)
+        self.assertIn('Mobile Number is required.', missing_mobile.json()['message'])
+
     def test_01_register_new_email_success(self):
         """Registering with a new valid email succeeds and creates a user and organization."""
         resp = self.client.post('/accounts/signup/', {
@@ -22,6 +42,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'John Doe',
             'signup_email': 'john.doe@company.com',
             'signup_org': 'John Doe Corp',
+            'signup_mobile': '+91 9876543210',
             'signup_password': 'SecurePassword123!',
             'signup_confirm_password': 'SecurePassword123!',
         })
@@ -41,6 +62,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Alice First',
             'signup_email': 'alice@domain.com',
             'signup_org': 'Alice Corp',
+            'signup_mobile': '+91 9876543211',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -53,6 +75,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Alice Second',
             'signup_email': 'alice@domain.com',
             'signup_org': 'Alice Second Corp',
+            'signup_mobile': '+91 9876543212',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -71,6 +94,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Case User',
             'signup_email': 'case.test@example.com',
             'signup_org': 'Case Org 1',
+            'signup_mobile': '+91 9876543213',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -83,6 +107,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Case User 2',
             'signup_email': 'CASE.TEST@EXAMPLE.COM',
             'signup_org': 'Case Org 2',
+            'signup_mobile': '+91 9876543214',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -97,6 +122,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Case User 3',
             'signup_email': 'Case.Test@Example.Com',
             'signup_org': 'Case Org 3',
+            'signup_mobile': '+91 9876543215',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -115,7 +141,8 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
                 'email': 'APIUSER@corp.com',  # uppercase variation
                 'password': 'Password123!',
                 'name': 'API Attempt',
-                'org_name': 'API Corp'
+                'org_name': 'API Corp',
+                'mobile': '+91 9876543216'
             }, content_type='application/json')
             self.assertEqual(resp.status_code, 400)
             data = resp.json()
@@ -138,6 +165,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Racer 1',
             'signup_email': email,
             'signup_org': 'Org Racer 1',
+            'signup_mobile': '+91 9876543217',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -160,6 +188,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Racer 2',
             'signup_email': email.upper(),
             'signup_org': 'Org Racer 2',
+            'signup_mobile': '+91 9876543218',
             'signup_password': 'Password123!',
             'signup_confirm_password': 'Password123!',
         })
@@ -181,6 +210,7 @@ class DuplicateEmailRegistrationTestCase(TransactionTestCase):
             'signup_name': 'Login Tester',
             'signup_email': 'login.tester@convosis.com',
             'signup_org': 'Login Tester Inc',
+            'signup_mobile': '+91 9876543219',
             'signup_password': 'CorrectPassword123!',
             'signup_confirm_password': 'CorrectPassword123!',
         })

@@ -1,21 +1,16 @@
 'use strict';
 
 const DASH = { period: pref.get('period', 'fy'), hidden: pref.get('hidden', []), custom: pref.get('custom', null), charts: {} };
-const WID = [['kpi', 'KPI cards'], ['recpay', 'Receivables & payables'], ['cash', 'Cash flow'], ['mix', 'Revenue by category'], ['revexp', 'Revenue vs expenses'], ['aging', 'Aging'], ['sales', 'Sales performance'], ['inv', 'Inventory overview'], ['top', 'Top customers'], ['act', 'Recent activity']];
+const WID = [['kpi', 'KPI cards'], ['cash', 'Cash flow'], ['mix', 'Revenue by category'], ['revexp', 'Revenue vs expenses'], ['aging', 'Aging'], ['sales', 'Sales performance'], ['inv', 'Inventory overview'], ['top', 'Top customers'], ['act', 'Recent activity']];
 const PERIODS = [['today', 'Today'], ['week', 'This Week'], ['month', 'This Month'], ['lastm', 'Last Month'], ['quarter', 'This Quarter'], ['fy', 'This Financial Year'], ['pfy', 'Previous Financial Year'], ['custom', 'Custom Range']];
 const KP = [
   ['revenue', 'Total Revenue', inr, 'sales/invoices', 'Taxable value of sent invoices dated in the period (excl. GST)', 0, 1],
   ['expenses', 'Total Expenses', inr, 'purchases/bills', 'Taxable value of approved bills dated in the period (excl. GST)', 1, 1],
   ['profit', 'Net Profit', inr, 'purchases/bills', 'Revenue minus expenses for the period', 0, 1],
-  ['receivables', 'Total Receivables', inr, 'sales/invoices', 'Unpaid balance of all sent invoices, as of today', 1, 0],
-  ['payables', 'Total Payables', inr, 'purchases/bills', 'Unpaid balance of all approved bills, as of today', 1, 0],
   ['cash', 'Cash and Bank Balance', inr, 'sales/payments-received', 'Opening balance + payments received − payments made', 0, 0],
-  ['outstanding_invoices', 'Outstanding Invoices', v => String(v), 'sales/invoices', 'Sent invoices that still have a balance due', 1, 0],
-  ['outstanding_bills', 'Outstanding Bills', v => String(v), 'purchases/bills', 'Approved bills that still have a balance due', 1, 0],
   ['sales_growth', 'Sales Growth', v => v == null ? '—' : v.toFixed(1) + '%', 'sales/invoices', 'Revenue change vs the previous period of equal length', 0, 0],
   ['inventory_value', 'Inventory Value', inr, 'inventory/inventory-summary', 'Stock on hand × purchase price for tracked goods', 0, 0],
   ['gst_payable', 'GST Payable (est.)', inr, 'filing/gst-filing', 'Output GST on invoices less input GST on bills in the period. Estimate only.', 1, 1],
-  ['overdue_receivables', 'Overdue Receivables', inr, 'sales/invoices', 'Unpaid invoice balance past its due date', 1, 0],
 ];
 const pct = (c, p) => (p == null || num(p) === 0) ? null : (num(c) - num(p)) / Math.abs(num(p)) * 100;
 
@@ -126,15 +121,10 @@ ${DASH.period === 'custom' ? `<input class="btn" type="date" id="d1" aria-label=
     const good = (p >= 0) !== !!k[5];
     return `<span class="${good ? 'up' : 'dn'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}%</span> <span class="nu">vs previous period</span>`;
   };
-  const pb = (title, route, label, o, cls) => {
-    const t = num(o.total), ov = num(o.overdue), cur = t - ov;
-    return `<div class="card s6${H('recpay')}" data-w="recpay"><h3>${title}<a href="#/${route}">View all</a></h3><div class="cb"><div class="sub">Total unpaid ${label}</div><div class="big">${inr(t)}</div><div class="bar" role="img" aria-label="${inr(cur)} current, ${inr(ov)} overdue"><i style="width:${t ? cur / t * 100 : 0}%;background:var(--blue)"></i><i style="width:${t ? ov / t * 100 : 0}%;background:var(--warn)"></i></div><div class="lg"><span><span class="dot" style="background:var(--blue)"></span>Current: ${inr(cur)}</span><span><span class="dot" style="background:var(--warn)"></span>Overdue: ${inr(ov)}</span></div></div></div>`;
-  };
   const topMax = D.top_customers.length ? num(D.top_customers[0].value) : 0;
   const AB = ['Current', '1–30 days', '31–60 days', '61–90 days', '90+ days'];
   $('#dbody', root).innerHTML = `${total === 0 ? '<div class="note">No records yet. Open <a href="#/home/getting-started">Getting Started</a> to add your customers, items and first invoice.</div>' : ''}
 <div class="g"><div class="s12${H('kpi')}" data-w="kpi"><div class="g">${KP.map(k => { const c = D.kpis[k[0]]; return `<a class="card kpi s3" href="#/${k[3]}" title="${esc(k[4])}"><div class="l">${esc(k[1])}</div><div class="v">${k[0] === 'sales_growth' ? k[2](c.value) : k[2](k[2] === inr ? c.value : num(c.value))}</div><div class="d">${dl(k, c)}</div></a>`; }).join('')}</div></div>
-${pb('Total Receivables', 'sales/invoices', 'invoices', D.receivables)}${pb('Total Payables', 'purchases/bills', 'bills', D.payables)}
 <div class="card s8${H('cash')}" data-w="cash"><h3>Cash Flow</h3><div class="cb"><div class="cs"><div><span>Cash as on ${fd(addDays(s, -1))}</span><b>${inr(D.cash.opening)}</b></div><div><span>Incoming</span><b class="up">${inr(D.cash.incoming)}</b></div><div><span>Outgoing</span><b class="dn">${inr(D.cash.outgoing)}</b></div><div><span>Cash as on ${fd(e)}</span><b>${inr(D.cash.closing)}</b></div></div><div class="cv"><canvas id="c1" role="img" aria-label="Monthly cash incoming, outgoing and net"></canvas></div></div></div>
 <div class="card s4${H('mix')}" data-w="mix"><h3>Revenue by Category</h3><div class="cb"><div class="cv"><canvas id="c3" role="img" aria-label="Revenue by item category"></canvas></div></div></div>
 <div class="card s6${H('revexp')}" data-w="revexp"><h3>Revenue vs Expenses</h3><div class="cb"><div class="cv sm"><canvas id="c2" role="img" aria-label="Revenue, expenses and profit by month"></canvas></div></div></div>
@@ -146,7 +136,7 @@ ${pb('Total Receivables', 'sales/invoices', 'invoices', D.receivables)}${pb('Tot
   const col = { b: '#3579E8', g: '#16865C', r: '#D64550', o: '#D97706' }, N = a => a.map(num);
   const cin = N(D.cash.in), cout = N(D.cash.out), rv = N(D.monthly.revenue), ex = N(D.monthly.expenses), ar = N(D.aging.receivable), ap = N(D.aging.payable), mix = D.mix;
   mkChart(root, 'c1', { type: 'bar', data: { labels: D.cash.labels, datasets: [{ label: 'Incoming', data: cin, backgroundColor: col.g }, { label: 'Outgoing', data: cout, backgroundColor: col.r }, { type: 'line', label: 'Net', data: cin.map((v, i) => v - cout[i]), borderColor: col.b, tension: .3 }] } }, cin.concat(cout).some(Boolean));
-  mkChart(root, 'c2', { type: 'bar', data: { labels: D.monthly.labels, datasets: [{ label: 'Revenue', data: rv, backgroundColor: col.b }, { label: 'Expenses', data: ex, backgroundColor: col.o }, { type: 'line', label: 'Net profit', data: rv.map((v, i) => v - ex[i]), borderColor: col.g, tension: .3 }] } }, rv.concat(ex).some(Boolean));
+  mkChart(root, 'c2', { type: 'bar', data: { labels: D.monthly.labels, datasets: [{ label: 'Revenue', data: rv, backgroundColor: col.b }, { label: 'Expenses', data: ex, backgroundColor: col.o }, { type: 'line', label: 'Net profit', data: rv.map((v, i) => v - ex[i]), borderColor: col.g, tension: .3 }] } }, D.monthly.has_data);
   mkChart(root, 'c3', { type: 'doughnut', data: { labels: mix.map(m => m.label), datasets: [{ data: mix.map(m => num(m.value)), backgroundColor: ['#3579E8', '#20263D', '#16865C', '#D97706', '#98A2B8', '#D64550', '#7A5AF8'] }] } }, mix.length > 0);
   mkChart(root, 'c4', { type: 'bar', data: { labels: AB, datasets: [{ label: 'Receivables', data: ar, backgroundColor: col.b }, { label: 'Payables', data: ap, backgroundColor: col.o }] } }, ar.concat(ap).some(Boolean));
 }

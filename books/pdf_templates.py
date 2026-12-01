@@ -17,12 +17,12 @@ MODULE_LABELS = {
     'retainer-invoices': 'Retainer Invoice',
     'delivery-challans': 'Delivery Challan',
     'credit-notes': 'Credit Note',
-    'payments-received': 'Payment Received',
     'purchase-orders': 'Purchase Order',
     'bills': 'Bill',
     'expenses': 'Expense',
-    'vendor-credits': 'Vendor Credit',
+    'payments-received': 'Payment Received',
     'payments-made': 'Payment Made',
+    'vendor-credits': 'Vendor Credit',
 }
 
 DEFAULT_SECTIONS = [
@@ -31,6 +31,7 @@ DEFAULT_SECTIONS = [
 ]
 DEFAULT_COLUMNS = ['description', 'hsn_sac', 'quantity', 'rate', 'discount', 'tax', 'total']
 COLUMN_LABELS = {
+    'item_number': '#',
     'description': 'Description',
     'hsn_sac': 'HSN/SAC',
     'quantity': 'Qty',
@@ -72,8 +73,11 @@ THEME_STYLE_KEYS = (
     'table_header_text_color', 'table_border_color', 'alternate_row_background',
     'page_background', 'page_border_enabled', 'page_border_color', 'font_family',
     'font_size', 'heading_size', 'table_padding', 'section_spacing_mm',
-    'header_alignment', 'logo_width_mm', 'logo_position', 'footer_style',
-    'document_title',
+    'header_alignment', 'logo_width_mm', 'logo_height_mm', 'logo_position',
+    'logo_alignment', 'logo_offset_x_mm', 'logo_offset_y_mm', 'footer_style',
+    'document_title', 'layout_variant', 'watermark_text', 'footer_text',
+    'columns', 'column_labels', 'column_widths', 'column_alignments',
+    'section_order',
 )
 LANGUAGE_FONT_FILES = {
     'hi': ('NotoSansDevanagari-Regular.ttf', 'NotoSansDevanagari-Bold.ttf'),
@@ -188,17 +192,18 @@ def default_configuration():
         'page_border_color': '#e2e8f0',
         'header_alignment': 'left',
         'show_logo': True,
+        'logo_source': 'organization',
+        'logo_data': '',
         'logo_width_mm': 35,
         'logo_height_mm': 22,
-        'logo_position': 'left',
-        'logo_mode': 'organization',
-        'logo_data': '',
-        'logo_x_mm': 14,
-        'logo_y_mm': 14,
+        'logo_position': 'top-left',
         'logo_alignment': 'left',
-        'logo_aspect_ratio': 35 / 22,
-        'logo_aspect_ratio_locked': True,
+        'logo_offset_x_mm': 0,
+        'logo_offset_y_mm': 0,
         'logo_placement_mode': 'header',
+        'logo_x_mm': 12,
+        'logo_y_mm': 12,
+        'logo_maintain_aspect_ratio': True,
         'show_company_name': True,
         'show_company_details': True,
         'language': 'en',
@@ -207,23 +212,26 @@ def default_configuration():
         'footer_style': 'line',
         'footer_page_number': True,
         'document_title': '',
+        'layout_variant': 'standard',
+        'watermark_text': '',
         'section_order': DEFAULT_SECTIONS[:],
         'visibility': {section: True for section in DEFAULT_SECTIONS},
         'columns': DEFAULT_COLUMNS[:],
         'column_labels': {},
         'column_widths': {
+            'item_number': 5,
             'description': 35, 'hsn_sac': 10, 'quantity': 7, 'unit': 6,
             'rate': 12, 'discount': 10, 'tax': 8, 'total': 12,
         },
         'column_alignments': {
+            'item_number': 'center',
             'description': 'left', 'hsn_sac': 'center', 'quantity': 'right',
             'unit': 'center', 'rate': 'right', 'discount': 'right',
             'tax': 'right', 'total': 'right',
         },
         'totals_visibility': {
             'subtotal': True, 'cgst': True, 'sgst': True, 'igst': True,
-            'tax_amount': True, 'tds_amount': True, 'total': True,
-            'balance_due': True,
+            'tds_amount': True, 'total': True, 'balance_due': True,
         },
         'totals_labels': {},
         'custom_text': '',
@@ -308,113 +316,33 @@ def validate_configuration(value):
     if alignment not in ('left', 'center', 'right'):
         raise ValidationError('Header alignment must be left, center, or right.')
     config['header_alignment'] = alignment
-    legacy_logo_position = value.get('logo_position', config['logo_position'])
-    if legacy_logo_position not in ('left', 'right'):
-        raise ValidationError('Logo position must be left or right.')
-    logo_alignment = value.get('logo_alignment', legacy_logo_position)
+    logo_position = value.get('logo_position', config['logo_position'])
+    if logo_position not in (
+        'left', 'right', 'center',
+        'top-left', 'top-center', 'top-right',
+        'header-left', 'header-center', 'header-right',
+    ):
+        raise ValidationError('Choose a supported logo position.')
+    config['logo_position'] = logo_position
+    logo_alignment = value.get('logo_alignment', config['logo_alignment'])
     if logo_alignment not in ('left', 'center', 'right'):
         raise ValidationError('Logo alignment must be left, center, or right.')
     config['logo_alignment'] = logo_alignment
-    config['logo_position'] = 'right' if logo_alignment == 'right' else 'left'
-    logo_mode = value.get('logo_mode', config['logo_mode'])
-    if logo_mode not in ('organization', 'custom', 'none'):
-        raise ValidationError('Choose an organization, custom, or no logo.')
-    config['logo_mode'] = logo_mode
-    logo_data = value.get('logo_data', config['logo_data'])
+    logo_source = value.get('logo_source', config['logo_source'])
+    if logo_source not in ('organization', 'custom', 'none'):
+        raise ValidationError('Choose an organization, uploaded, or no logo source.')
+    config['logo_source'] = logo_source
+    logo_data = value.get('logo_data', '')
     if not isinstance(logo_data, str):
-        raise ValidationError('Logo image data must be text.')
-    if logo_data:
-        match = re.fullmatch(r'data:image/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})', logo_data)
-        if not match:
-            raise ValidationError('Upload a PNG or JPEG logo image.')
-        try:
-            raw_logo = base64.b64decode(match.group(2), validate=True)
-        except (ValueError, binascii.Error):
-            raise ValidationError('The uploaded logo is not valid base64 image data.')
-        if not raw_logo or len(raw_logo) > 1024 * 1024:
-            raise ValidationError('Logo images must be 1 MB or smaller.')
-        try:
-            from PIL import Image as PillowImage
-        except ImportError:
-            raise ValidationError('Logo image validation is unavailable on this server.')
-        try:
-            with PillowImage.open(io.BytesIO(raw_logo)) as image:
-                image_width, image_height = image.size
-                expected_format = 'PNG' if match.group(1) == 'png' else 'JPEG'
-                if image.format != expected_format:
-                    raise ValidationError('Upload a PNG or JPEG logo image.')
-                if (
-                    image_width < 1 or image_height < 1
-                    or image_width > 5000 or image_height > 5000
-                    or image_width * image_height > 16_000_000
-                ):
-                    raise ValidationError('Logo dimensions must be at most 5000 px per side and 16 megapixels.')
-                image.verify()
-        except ValidationError:
-            raise
-        except (OSError, ValueError, PillowImage.DecompressionBombError):
-            raise ValidationError('The uploaded logo is not a valid image.')
-    if logo_mode == 'custom' and not logo_data:
-        raise ValidationError('Upload a logo before selecting the custom logo.')
-    config['logo_data'] = logo_data
-
-    for key, default, minimum, maximum, label in (
-        ('logo_width_mm', config['logo_width_mm'], 1, 80, 'Logo width'),
-        ('logo_height_mm', config['logo_height_mm'], 1, 80, 'Logo height'),
-    ):
-        try:
-            size = float(value.get(key, default))
-        except (TypeError, ValueError):
-            raise ValidationError(f'{label} must be a number.')
-        if not minimum <= size <= maximum:
-            raise ValidationError(f'{label} must be between {minimum} and {maximum} mm.')
-        config[key] = size
-
-    for key in ('logo_x_mm', 'logo_y_mm'):
-        try:
-            position = float(value.get(key, config[key]))
-        except (TypeError, ValueError):
-            raise ValidationError(f'{key.replace("_", " ").title()} must be a number.')
-        if not 0 <= position <= 500:
-            raise ValidationError(f'{key.replace("_", " ").title()} must be between 0 and 500 mm.')
-        config[key] = position
-
-    try:
-        aspect_ratio = float(value.get('logo_aspect_ratio', config['logo_aspect_ratio']))
-    except (TypeError, ValueError):
-        raise ValidationError('Logo aspect ratio must be a number.')
-    if not 0.1 <= aspect_ratio <= 10:
-        raise ValidationError('Logo aspect ratio must be between 0.1 and 10.')
-    config['logo_aspect_ratio'] = aspect_ratio
-
-    placement_mode = value.get('logo_placement_mode', config['logo_placement_mode'])
-    if placement_mode not in ('header', 'free'):
-        raise ValidationError('Logo placement must be header or free.')
-    config['logo_placement_mode'] = placement_mode
-    for key in ('logo_aspect_ratio_locked',):
-        if key in value and not isinstance(value[key], bool):
-            raise ValidationError('Maintain aspect ratio must be true or false.')
-        config[key] = bool(value.get(key, config[key]))
-
-    page_dimensions_mm = {
-        'A4': (210, 297),
-        'A5': (148, 210),
-        'Letter': (215.9, 279.4),
-        'Legal': (215.9, 355.6),
-        'Custom': (
-            config['custom_page_size']['width'],
-            config['custom_page_size']['height'],
-        ),
-    }[page_size]
-    page_width_mm, page_height_mm = page_dimensions_mm
-    if orientation == 'landscape' and page_height_mm > page_width_mm:
-        page_width_mm, page_height_mm = page_height_mm, page_width_mm
-    if (
-        config['logo_x_mm'] + config['logo_width_mm'] > page_width_mm
-        or config['logo_y_mm'] + config['logo_height_mm'] > page_height_mm
-    ):
-        raise ValidationError('Logo position and size must fit within the selected page.')
-
+        raise ValidationError('Template logo must be image data.')
+    if logo_source == 'custom':
+        config['logo_data'] = _validate_logo_data(logo_data)
+    else:
+        config['logo_data'] = ''
+    layout_variant = value.get('layout_variant', config['layout_variant'])
+    if layout_variant not in ('standard', 'convosis_invoice'):
+        raise ValidationError('Choose a supported PDF layout.')
+    config['layout_variant'] = layout_variant
     footer_style = value.get('footer_style', config['footer_style'])
     if footer_style not in ('minimal', 'line', 'band'):
         raise ValidationError('Choose a supported footer style.')
@@ -423,6 +351,62 @@ def validate_configuration(value):
     if language not in ('en', 'hi', 'ml', 'ta', 'kn'):
         raise ValidationError('Choose a supported template language.')
     config['language'] = language
+    try:
+        logo_width = float(value.get('logo_width_mm', config['logo_width_mm']))
+    except (TypeError, ValueError):
+        raise ValidationError('Logo width must be a number.')
+    if not 10 <= logo_width <= 80:
+        raise ValidationError('Logo width must be between 10 and 80 mm.')
+    config['logo_width_mm'] = logo_width
+    try:
+        logo_height = float(value.get('logo_height_mm', config['logo_height_mm']))
+    except (TypeError, ValueError):
+        raise ValidationError('Logo height must be a number.')
+    if not 5 <= logo_height <= 60:
+        raise ValidationError('Logo height must be between 5 and 60 mm.')
+    config['logo_height_mm'] = logo_height
+    placement_mode = value.get('logo_placement_mode', config['logo_placement_mode'])
+    if placement_mode not in ('header', 'free'):
+        raise ValidationError('Choose header or free logo placement.')
+    config['logo_placement_mode'] = placement_mode
+    page_dimensions = {
+        'A4': (210, 297),
+        'A5': (148, 210),
+        'Letter': (215.9, 279.4),
+        'Legal': (215.9, 355.6),
+        'Custom': (
+            config['custom_page_size']['width'],
+            config['custom_page_size']['height'],
+        ),
+    }[config['page_size']]
+    page_width, page_height = page_dimensions
+    if config['orientation'] == 'landscape':
+        page_width, page_height = page_height, page_width
+    config['logo_maintain_aspect_ratio'] = bool(
+        value.get('logo_maintain_aspect_ratio', config['logo_maintain_aspect_ratio'])
+    )
+    for key, maximum, dimension, message in (
+        ('logo_x_mm', page_width - logo_width if placement_mode == 'free' else 500, 'horizontal', 'Logo horizontal position is outside the page.'),
+        ('logo_y_mm', page_height - logo_height if placement_mode == 'free' else 500, 'vertical', 'Logo vertical position is outside the page.'),
+    ):
+        try:
+            position = float(value.get(key, config[key]))
+        except (TypeError, ValueError):
+            raise ValidationError(f'Logo {dimension} position must be a number.')
+        if not 0 <= position <= maximum:
+            raise ValidationError(message)
+        config[key] = position
+    for key, minimum, maximum, message in (
+        ('logo_offset_x_mm', -100, 100, 'Logo horizontal offset must be between -100 and 100 mm.'),
+        ('logo_offset_y_mm', -100, 100, 'Logo vertical offset must be between -100 and 100 mm.'),
+    ):
+        try:
+            offset = float(value.get(key, config[key]))
+        except (TypeError, ValueError):
+            raise ValidationError(f'{key.replace("_", " ").title()} must be a number.')
+        if not minimum <= offset <= maximum:
+            raise ValidationError(message)
+        config[key] = offset
     for key in ('page_border_enabled', 'show_logo', 'show_company_name', 'show_company_details', 'footer_page_number'):
         config[key] = bool(value.get(key, config[key]))
 
@@ -510,13 +494,48 @@ def validate_configuration(value):
 
     for key, max_length in (
         ('header_text', 240), ('footer_text', 500), ('custom_text', 2000),
-        ('document_title', 120),
+        ('document_title', 120), ('watermark_text', 80),
     ):
         text = value.get(key, config[key])
         if not isinstance(text, str):
             raise ValidationError(f'{key.replace("_", " ").title()} must be text.')
         config[key] = text.strip()[:max_length]
     return config
+
+
+def _validate_logo_data(value):
+    match = re.fullmatch(
+        r'data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})',
+        value,
+        re.IGNORECASE,
+    )
+    if not match:
+        raise ValidationError('Upload a PNG, JPEG, WebP, or GIF logo.')
+    try:
+        raw = base64.b64decode(match.group(2), validate=True)
+    except (ValueError, binascii.Error):
+        raise ValidationError('The template logo is not valid base64 image data.')
+    if not raw or len(raw) > 2 * 1024 * 1024:
+        raise ValidationError('Template logos must be 2 MB or smaller.')
+    try:
+        from PIL import Image as PILImage
+        with PILImage.open(io.BytesIO(raw)) as image:
+            expected_format = {
+                'png': 'PNG',
+                'jpeg': 'JPEG',
+                'webp': 'WEBP',
+                'gif': 'GIF',
+            }[match.group(1).lower()]
+            if image.format != expected_format:
+                raise ValidationError('The template logo content does not match its image type.')
+            if image.width * image.height > 20_000_000:
+                raise ValidationError('Template logo dimensions are too large.')
+            image.verify()
+    except ValidationError:
+        raise
+    except (OSError, ValueError, SyntaxError) as error:
+        raise ValidationError('The template logo is not a valid image.') from error
+    return value
 
 
 def apply_theme_configuration(template_configuration, theme_configuration):
@@ -597,6 +616,61 @@ def _money(value, currency):
     return f'{"-" if negative else ""}{currency} {integer}.{fraction}'
 
 
+def _under_hundred(value):
+    ones = (
+        'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight',
+        'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen',
+        'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
+    )
+    tens = (
+        '', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy',
+        'Eighty', 'Ninety',
+    )
+    if value < 20:
+        return ones[value]
+    return tens[value // 10] + (f' {ones[value % 10]}' if value % 10 else '')
+
+
+def _under_thousand(value):
+    if value < 100:
+        return _under_hundred(value)
+    remainder = value % 100
+    phrase = f'{_under_hundred(value // 100)} Hundred'
+    return f'{phrase} and {_under_hundred(remainder)}' if remainder else phrase
+
+
+def _indian_number_words(value):
+    if value == 0:
+        return 'Zero'
+    scale_names = ('', 'Thousand', 'Lakh', 'Crore', 'Arab', 'Kharab')
+    groups = [value % 1000]
+    value //= 1000
+    while value:
+        groups.append(value % 100)
+        value //= 100
+    if len(groups) > len(scale_names):
+        raise ValidationError('The amount is too large to spell out.')
+    parts = [
+        f'{_under_thousand(group)} {scale_names[index]}'.strip()
+        for index, group in enumerate(groups)
+        if group
+    ]
+    return ' '.join(reversed(parts))
+
+
+def _amount_in_words(value, currency):
+    amount = Decimal(str(value or 0)).quantize(Decimal('0.01'))
+    integer, fraction = f'{abs(amount):.2f}'.split('.')
+    integer_words = _indian_number_words(int(integer.replace(',', '')))
+    currency_name = 'Indian Rupees' if currency == 'INR' else currency
+    words = f'{currency_name} {integer_words}'
+    if int(fraction):
+        words += f' and Paise {_under_hundred(int(fraction))}'
+    if amount < 0:
+        words = f'Minus {words}'
+    return f'{words} Only'
+
+
 def _plain(value):
     return escape(str(value if value is not None else '')).replace('\r\n', '\n').replace('\n', '<br/>')
 
@@ -607,10 +681,10 @@ def render_document_pdf(doc, kind, organization, template):
     from reportlab.lib.pagesizes import A4, A5, LEGAL, LETTER, landscape, portrait
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.lib.utils import ImageReader
     from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     config = validate_configuration(template.configuration or {})
+    convosis_layout = config['layout_variant'] == 'convosis_invoice'
     if config['page_size'] == 'Custom':
         page_size = (
             config['custom_page_size']['width'] * mm,
@@ -619,28 +693,6 @@ def render_document_pdf(doc, kind, organization, template):
     else:
         page_size = {'A4': A4, 'A5': A5, 'Letter': LETTER, 'Legal': LEGAL}[config['page_size']]
     page_size = landscape(page_size) if config['orientation'] == 'landscape' else portrait(page_size)
-    business_location = getattr(doc, 'business_location', None)
-    if config['logo_mode'] == 'custom':
-        logo_data = config['logo_data']
-    elif config['logo_mode'] == 'organization':
-        branch_logo = getattr(business_location, 'logo_data', '') if business_location else ''
-        logo_data = '' if branch_logo == '__no_logo__' else (
-            branch_logo or getattr(organization, 'logo_data', '')
-        )
-    else:
-        logo_data = ''
-    logo_reader = None
-    if config['show_logo'] and logo_data.startswith('data:image/') and ',' in logo_data:
-        try:
-            raw_logo = base64.b64decode(logo_data.split(',', 1)[1], validate=True)
-            if len(raw_logo) > 5 * 1024 * 1024:
-                raise ValidationError('Company logo is too large to include in a PDF.')
-            logo_reader = ImageReader(io.BytesIO(raw_logo))
-            logo_reader.getSize()
-        except ValidationError:
-            raise
-        except (ValueError, OSError, binascii.Error):
-            raise ValidationError('The configured company logo is not a valid image.')
     language = config['language']
     regular_font, bold_font = _pdf_font(config['font_family'], language)
     script_shaping = language != 'en'
@@ -662,6 +714,8 @@ def render_document_pdf(doc, kind, organization, template):
     section_spacing = config['section_spacing_mm'] * mm
     number = getattr(doc, 'number', '') or getattr(doc, 'profile_name', str(doc.pk))
     document_title = config['document_title'].replace('{document}', label).replace('{number}', str(number))
+    if convosis_layout:
+        document_title = 'TAX INVOICE' if kind == 'invoices' else label.upper()
     display_title = document_title or label
     title = document_title or f'{label} {number}'
     margins = config['margins']
@@ -703,6 +757,19 @@ def render_document_pdf(doc, kind, organization, template):
         'PdfTemplateCompanyDetails', parent=small_style,
         textColor=header_text_color,
     )
+    convosis_title_style = ParagraphStyle(
+        'PdfTemplateConvosisTitle', parent=heading_style,
+        fontSize=19, leading=22, textColor=primary, alignment=TA_RIGHT,
+        spaceBefore=0, spaceAfter=2,
+    )
+    convosis_label_style = ParagraphStyle(
+        'PdfTemplateConvosisLabel', parent=small_style, fontSize=7.5,
+        leading=10, textColor=secondary, spaceAfter=0,
+    )
+    convosis_value_style = ParagraphStyle(
+        'PdfTemplateConvosisValue', parent=small_style, fontSize=7.5,
+        leading=10, textColor=body_color, spaceAfter=0,
+    )
     right_style = ParagraphStyle('PdfTemplateRight', parent=body_style, alignment=TA_RIGHT)
     sections = {
         'company': [],
@@ -725,97 +792,275 @@ def render_document_pdf(doc, kind, organization, template):
     def section_heading(text):
         return Paragraph(_plain(_label(language, text)), heading_style)
 
-    if config['visibility']['company']:
-        logo = None
-        if logo_reader and config['logo_placement_mode'] == 'header':
-            logo = Image(
-                io.BytesIO(raw_logo),
-                width=config['logo_width_mm'] * mm,
-                height=config['logo_height_mm'] * mm,
-                kind='proportional' if config['logo_aspect_ratio_locked'] else 'direct',
-            )
-        company_details = [
-            organization.address, ' '.join(filter(None, [organization.city, organization.state, organization.pincode])),
-            organization.country, organization.gstin, organization.phone, organization.email, organization.website,
+    def format_date(value):
+        return value.strftime('%d/%m/%Y') if hasattr(value, 'strftime') else str(value or '')
+
+    def convosis_metadata():
+        party = getattr(doc, 'customer', None) or getattr(doc, 'vendor', None)
+        branch = (
+            getattr(doc, 'branch', '')
+            or getattr(getattr(doc, 'business_location', None), 'name', '')
+            or getattr(doc, 'location', '')
+        )
+        reference = (
+            getattr(doc, 'reference_number', '')
+            or getattr(doc, 'vendor_ref', '')
+            or getattr(doc, 'source_reference', '')
+        )
+        for relation_name in (
+            'source_quote', 'source_sales_order', 'source_delivery_challan',
+            'source_purchase_order', 'invoice',
+        ):
+            relation = getattr(doc, relation_name, None)
+            if relation:
+                reference = getattr(relation, 'number', '') or reference
+                break
+        customer_type = str(getattr(doc, 'customer_type', '') or '').strip()
+        customer_type_label = {
+            'b2b': 'B2B (Registered)',
+            'business': 'B2B (Registered)',
+            'registered': 'B2B (Registered)',
+            'b2c': 'B2C (Unregistered)',
+            'individual': 'B2C (Unregistered)',
+        }.get(customer_type.lower(), customer_type)
+        pricing = str(getattr(doc, 'tax_pricing_type', '') or '').strip().lower()
+        pricing_label = {
+            'tax_exclusive': 'Tax Exclusive',
+            'tax_inclusive': 'Tax Inclusive',
+        }.get(pricing, pricing.replace('_', ' ').title())
+        terms = getattr(doc, 'terms', '') or getattr(organization, 'terms_default', '')
+        rows = [
+            ('Invoice #' if kind == 'invoices' else f'{label} #', number),
+            (f'{label} Date', format_date(getattr(doc, 'date', '') or getattr(doc, 'start_date', ''))),
+            ('Terms', terms),
+            ('Due Date', format_date(getattr(doc, 'due_date', ''))),
+            ('Place of Supply', getattr(doc, 'place_of_supply', '')),
+            ('Branch / Location', branch),
+            ('Order Number', getattr(doc, 'order_number', '')),
+            ('Source / Ref', reference),
+            ('Tax Pricing', pricing_label),
+            ('Customer Type', customer_type_label),
         ]
-        if business_location:
-            company_details.extend([
-                getattr(business_location, 'name', ''),
-                getattr(business_location, 'address', ''),
-                ' '.join(filter(None, [
-                    getattr(business_location, 'city', ''),
-                    getattr(business_location, 'state', ''),
-                    getattr(business_location, 'pincode', ''),
-                ])),
-                f"GSTIN: {business_location.gstin}" if getattr(business_location, 'gstin', '') else '',
-            ])
+        return [(key, value) for key, value in rows if value]
+
+    convosis_header_rendered = False
+    logo_reader = None
+    logo_draw_width = 0
+    logo_draw_height = 0
+    if config['visibility']['company']:
+        logo_data = (
+            config['logo_data'] if config['logo_source'] == 'custom'
+            else getattr(organization, 'logo_data', '') if config['logo_source'] == 'organization'
+            else ''
+        )
+        logo = None
+        if config['show_logo'] and logo_data.startswith('data:image/') and ',' in logo_data:
+            try:
+                mime_type = logo_data.split(';', 1)[0].lower()
+                if mime_type not in ('data:image/png', 'data:image/jpeg', 'data:image/webp', 'data:image/gif'):
+                    raise ValidationError('PDF logos must be PNG, JPEG, WebP, or GIF images.')
+                encoded = logo_data.split(',', 1)[1]
+                raw = base64.b64decode(encoded, validate=True)
+                if len(raw) > 5 * 1024 * 1024:
+                    raise ValidationError('Company logo is too large to include in a PDF.')
+                from reportlab.lib.utils import ImageReader
+                logo_reader = ImageReader(io.BytesIO(raw))
+                image_width, image_height = logo_reader.getSize()
+                max_width = config['logo_width_mm'] * mm
+                max_height = config['logo_height_mm'] * mm
+                scale = min(max_width / image_width, max_height / image_height)
+                if config['logo_placement_mode'] == 'free':
+                    if config['logo_maintain_aspect_ratio']:
+                        logo_draw_width = image_width * scale
+                        logo_draw_height = image_height * scale
+                    else:
+                        logo_draw_width = max_width
+                        logo_draw_height = max_height
+                else:
+                    if not config['logo_maintain_aspect_ratio']:
+                        logo_draw_width = max_width
+                        logo_draw_height = max_height
+                    logo = Image(
+                        io.BytesIO(raw),
+                        width=logo_draw_width or image_width * scale,
+                        height=logo_draw_height or image_height * scale,
+                    )
+            except (OSError, ValueError, binascii.Error, ZeroDivisionError):
+                raise ValidationError('The configured company logo is not a valid image.')
+        if convosis_layout:
+            company_identifier = getattr(organization, 'company_id', '') or getattr(organization, 'organization_id', '')
+            company_details = [
+                f'Company ID : {company_identifier}' if company_identifier else '',
+                organization.address,
+                ' '.join(filter(None, [organization.city, organization.state, organization.pincode])),
+                organization.country,
+                f'GSTIN {organization.gstin}' if organization.gstin else '',
+                organization.phone,
+                organization.email,
+                organization.website,
+            ]
+        else:
+            company_details = [
+                organization.address, ' '.join(filter(None, [organization.city, organization.state, organization.pincode])),
+                organization.country, organization.gstin, organization.phone, organization.email, organization.website,
+            ]
         company_lines = []
         if config['show_company_name']:
             company_lines.append(paragraph(organization.name or organization.display_name or 'ConvosisBooks', company_heading_style))
         if config['show_company_details']:
             company_lines.extend(paragraph(line, company_details_style) for line in company_details if line)
-        logo_column = min(config['logo_width_mm'] + 7, document.width * 0.35) if logo else 0
-        logo_cell = logo
-        if logo:
-            logo_cell = Table([[logo]], colWidths=[logo_column])
-            logo_cell.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), config['logo_alignment'].upper()),
+        if convosis_layout:
+            time_value = getattr(doc, 'created_at', None)
+            time_text = time_value.strftime('%d/%m/%y, %I:%M %p').lstrip('0') if time_value else ''
+            series_text = getattr(doc, 'transaction_series', '') or ''
+            logo_position = config['logo_position']
+            logo_alignment = config['logo_alignment']
+            if logo_position in ('right', 'top-right', 'header-right'):
+                left_company = Table(
+                    [[company_lines, logo or '']],
+                    colWidths=[
+                        document.width * 0.54 - (min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0),
+                        min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0,
+                    ],
+                )
+            elif logo_position in ('center', 'top-center', 'header-center') or logo_alignment == 'center':
+                left_company = Table(
+                    [['', logo or '', ''], ['', company_lines, '']],
+                    colWidths=[
+                        document.width * 0.12,
+                        document.width * 0.30,
+                        document.width * 0.12,
+                    ],
+                )
+            else:
+                left_company = Table(
+                    [[logo or '', company_lines]],
+                colWidths=[
+                    min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0,
+                    document.width * 0.54 - (min(config['logo_width_mm'] + 3, document.width * 0.28) if logo else 0),
+                ],
+                )
+            left_company.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_x_mm']) * mm),
+                ('RIGHTPADDING', (0, 0), (-1, -1), max(0, -config['logo_offset_x_mm']) * mm),
+                ('TOPPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_y_mm']) * mm),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            detail_rows = [
+                [paragraph(key, convosis_label_style), paragraph(value, convosis_value_style)]
+                for key, value in convosis_metadata()
+            ]
+            detail_table = Table(
+                detail_rows,
+                colWidths=[document.width * 0.12, document.width * 0.34],
+            )
+            detail_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 1),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 1),
+                ('TOPPADDING', (0, 0), (-1, -1), 1),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+            ]))
+            right_document = [
+                paragraph(document_title, convosis_title_style),
+                detail_table,
+            ]
+            top_line = Table(
+                [[paragraph(time_text, convosis_label_style), paragraph(series_text, convosis_label_style)]],
+                colWidths=[document.width * 0.5, document.width * 0.5],
+            )
+            top_line.setStyle(TableStyle([
+                ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+                ('LINEBELOW', (0, 0), (-1, -1), 0.35, table_border_color),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 1),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ]))
+            header_cells = []
+            if time_text or series_text:
+                header_cells.append([top_line, ''])
+            if config['visibility']['document']:
+                header_cells.append([left_company, right_document])
+            else:
+                header_cells.append([left_company, ''])
+            header_table = Table(
+                header_cells,
+                colWidths=[document.width * 0.54, document.width * 0.46],
+            )
+            header_table.setStyle(TableStyle([
+                ('SPAN', (0, 0), (-1, 0)) if len(header_cells) > 1 else ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
             ]))
-        if logo and config['logo_alignment'] == 'center':
-            header_cells = [[logo_cell], [company_lines]]
-            header_widths = [document.width]
-        elif config['logo_alignment'] == 'right':
-            header_cells = [[company_lines, logo_cell or '']]
-            header_widths = [document.width - logo_column, logo_column]
+            sections['company'].extend([header_table, Spacer(1, section_spacing)])
+            convosis_header_rendered = bool(config['visibility']['document'])
         else:
-            header_cells = [[logo_cell or '', company_lines]]
-            header_widths = [logo_column, document.width - logo_column]
-        header_table = Table(header_cells, colWidths=header_widths)
-        header_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, -1), header_background),
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('ALIGN', (0, 0), (-1, -1), (
-                'CENTER' if config['logo_alignment'] == 'center'
-                else config['header_alignment'].upper()
-            )),
-            ('LEFTPADDING', (0, 0), (-1, -1), 0),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-        ]))
-        sections['company'].append(header_table)
-        if config['header_text']:
-            sections['company'].append(paragraph(config['header_text'], company_details_style))
+            logo_column = min(config['logo_width_mm'] + 7, document.width * 0.35) if logo else 0
+            position = config['logo_position']
+            alignment = config['logo_alignment']
+            if position in ('right', 'top-right', 'header-right') or alignment == 'right':
+                header_cells = [[company_lines, logo or '']]
+                header_widths = [document.width - logo_column, logo_column]
+            elif position in ('center', 'top-center', 'header-center') or alignment == 'center':
+                header_cells = [['', logo or '', company_lines]]
+                header_widths = [
+                    document.width * 0.20,
+                    logo_column,
+                    document.width - document.width * 0.20 - logo_column,
+                ]
+            else:
+                header_cells = [[logo or '', company_lines]]
+                header_widths = [logo_column, document.width - logo_column]
+            header_table = Table(header_cells, colWidths=header_widths)
+            header_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, -1), header_background),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('ALIGN', (0, 0), (-1, -1), config['header_alignment'].upper()),
+                ('LEFTPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_x_mm']) * mm),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), max(0, config['logo_offset_y_mm']) * mm),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            sections['company'].append(header_table)
+            if config['header_text']:
+                sections['company'].append(paragraph(config['header_text'], company_details_style))
 
-    if config['visibility']['document']:
+    if convosis_layout and config['visibility']['document'] and not config['visibility']['company']:
+        detail_rows = [
+            [paragraph(key, convosis_label_style), paragraph(value, convosis_value_style)]
+            for key, value in convosis_metadata()
+        ]
+        detail_table = Table(
+            detail_rows,
+            colWidths=[document.width * 0.28, document.width * 0.72],
+        )
+        document_header = Table(
+            [[paragraph(document_title, convosis_title_style)], [detail_table]],
+            colWidths=[document.width],
+        )
+        document_header.setStyle(TableStyle([
+            ('ALIGN', (0, 0), (-1, -1), 'RIGHT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+        ]))
+        sections['document'].extend([document_header, Spacer(1, section_spacing)])
+
+    if config['visibility']['document'] and not convosis_header_rendered and not convosis_layout:
         document_rows = [
             [paragraph(display_title.upper(), heading_style), paragraph(number, body_style)],
             [paragraph(_label(language, 'Date'), small_style), paragraph(getattr(doc, 'date', '') or getattr(doc, 'start_date', ''), body_style)],
         ]
-        for attr, row_label in (
-            ('due_date', 'Due Date'), ('order_number', 'Order Number'),
-            ('status', 'Status'), ('frequency', 'Frequency'),
-            ('payment_type', 'Payment Type'), ('mode', 'Payment Mode'),
-            ('reference', 'Reference'), ('reference_number', 'Reference'),
-            ('challan_type', 'Challan Type'), ('vehicle_number', 'Vehicle Number'),
-            ('purpose', 'Purpose'), ('reason', 'Reason'),
-            ('paid_through', 'Paid Through'),
-        ):
+        for attr, row_label in (('due_date', 'Due Date'), ('order_number', 'Order Number'), ('status', 'Status')):
             value = getattr(doc, attr, '')
             if value:
-                value = str(value).replace('_', ' ').title() if attr in (
-                    'status', 'frequency', 'payment_type', 'mode', 'challan_type',
-                ) else value
                 document_rows.append([paragraph(_label(language, row_label), small_style), paragraph(value, body_style)])
-        expense_account = getattr(doc, 'expense_account', None)
-        if expense_account:
-            document_rows.append([
-                paragraph(_label(language, 'Expense Account'), small_style),
-                paragraph(getattr(expense_account, 'name', expense_account), body_style),
-            ])
         details = Table(document_rows, colWidths=[35 * mm, document.width - 35 * mm])
         details.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -850,27 +1095,48 @@ def render_document_pdf(doc, kind, organization, template):
             getattr(doc, 'shipping_address_data', {}) or {},
             getattr(party, 'shipping_address', ''),
         )
-        party_rows = [[paragraph(_label(language, 'CUSTOMER' if getattr(doc, 'customer_id', None) else 'VENDOR'), small_style), paragraph(party_name, body_style)]]
-        if billing_address:
-            party_rows.append([paragraph(_label(language, 'Billing Address'), small_style), paragraph(billing_address, body_style)])
-        if shipping_address:
-            party_rows.append([paragraph(_label(language, 'Shipping Address'), small_style), paragraph(shipping_address, body_style)])
-        for attr, heading in (('email', 'Email'), ('phone', 'Phone'), ('gstin', 'GSTIN')):
-            value = getattr(party, attr, '')
-            if value:
-                party_rows.append([paragraph(_label(language, heading), small_style), paragraph(value, body_style)])
-        party_table = Table(party_rows, colWidths=[35 * mm, document.width - 35 * mm])
-        party_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), alternate_row_background),
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('BOX', (0, 0), (-1, -1), 0.35, table_border_color),
-            ('INNERGRID', (0, 0), (-1, -1), 0.25, table_border_color),
-            ('LEFTPADDING', (0, 0), (-1, -1), 6),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-            ('TOPPADDING', (0, 0), (-1, -1), 5),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-        ]))
-        sections['party'].extend([section_heading('Customer / Vendor'), party_table, Spacer(1, section_spacing)])
+        if convosis_layout:
+            party_heading = 'BILL TO'
+            party_lines = [
+                paragraph(party_name, company_heading_style),
+                paragraph(billing_address, convosis_value_style),
+                paragraph(getattr(party, 'state', '') or getattr(doc, 'place_of_supply', ''), convosis_value_style),
+            ]
+            party_table = Table(
+                [[paragraph(party_heading, convosis_label_style), party_lines]],
+                colWidths=[document.width * 0.18, document.width * 0.82],
+            )
+            party_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LINEBELOW', (0, 0), (-1, -1), 0.35, table_border_color),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            sections['party'].extend([party_table, Spacer(1, section_spacing)])
+        else:
+            party_rows = [[paragraph(_label(language, 'CUSTOMER' if getattr(doc, 'customer_id', None) else 'VENDOR'), small_style), paragraph(party_name, body_style)]]
+            if billing_address:
+                party_rows.append([paragraph(_label(language, 'Billing Address'), small_style), paragraph(billing_address, body_style)])
+            if shipping_address:
+                party_rows.append([paragraph(_label(language, 'Shipping Address'), small_style), paragraph(shipping_address, body_style)])
+            for attr, heading in (('email', 'Email'), ('phone', 'Phone'), ('gstin', 'GSTIN')):
+                value = getattr(party, attr, '')
+                if value:
+                    party_rows.append([paragraph(_label(language, heading), small_style), paragraph(value, body_style)])
+            party_table = Table(party_rows, colWidths=[35 * mm, document.width - 35 * mm])
+            party_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), alternate_row_background),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('BOX', (0, 0), (-1, -1), 0.35, table_border_color),
+                ('INNERGRID', (0, 0), (-1, -1), 0.25, table_border_color),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ]))
+            sections['party'].extend([section_heading('Customer / Vendor'), party_table, Spacer(1, section_spacing)])
 
     line_data = getattr(doc, 'lines_data', None)
     if not isinstance(line_data, list):
@@ -911,6 +1177,7 @@ def render_document_pdf(doc, kind, organization, template):
                 return getattr(line, key, '')
 
             values = {
+                'item_number': str(len(table_rows)),
                 'description': line_value('description'),
                 'hsn_sac': line_value('hsn_sac'),
                 'quantity': line_value('quantity'),
@@ -946,12 +1213,9 @@ def render_document_pdf(doc, kind, organization, template):
         total_rows = []
         for attr, row_label in (
             ('subtotal', 'Subtotal'), ('cgst', 'CGST'), ('sgst', 'SGST'),
-            ('igst', 'IGST'), ('tax_amount', 'Tax'), ('tds_amount', 'TDS'),
-            ('adjustment', 'Adjustment'), ('total', 'Total'),
+            ('igst', 'IGST'), ('tds_amount', 'TDS'), ('adjustment', 'Adjustment'), ('total', 'Total'),
         ):
             value = getattr(doc, attr, None)
-            if attr == 'total' and value is None:
-                value = getattr(doc, 'amount', None)
             if config['totals_visibility'].get(attr, True) and value is not None and (attr in ('subtotal', 'total') or Decimal(str(value or 0)) != 0):
                 total_rows.append([
                     paragraph(config['totals_labels'].get(attr, _label(language, row_label))),
@@ -962,6 +1226,12 @@ def render_document_pdf(doc, kind, organization, template):
         balance = getattr(doc, 'balance_due', None)
         if balance is None:
             balance = getattr(doc, 'total', 0)
+        if kind in ('invoices', 'bills') and convosis_layout:
+            paid_amount = getattr(doc, 'paid_amount', 0) or Decimal('0.00')
+            total_rows.append([
+                paragraph('Payment Made / Credits', convosis_label_style),
+                paragraph(f'(-) {_money(paid_amount, currency)}', right_style),
+            ])
         if kind in ('invoices', 'bills') and config['totals_visibility']['balance_due']:
             total_rows.append([
                 paragraph(config['totals_labels'].get('balance_due', _label(language, 'Balance Due'))),
@@ -977,7 +1247,32 @@ def render_document_pdf(doc, kind, organization, template):
             ('TOPPADDING', (0, 0), (-1, -1), 4),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
         ]))
-        sections['totals'].extend([section_heading('Totals'), totals, Spacer(1, section_spacing)])
+        totals_section = [totals]
+        if convosis_layout:
+            amount = getattr(doc, 'total', getattr(doc, 'amount', 0))
+            paid = getattr(doc, 'paid_amount', 0)
+            if kind in ('invoices', 'bills'):
+                paid = paid or Decimal('0.00')
+            convosis_totals = Table([
+                [
+                    Table([
+                        [paragraph('<b>TOTAL IN WORDS</b>', convosis_label_style)],
+                        [paragraph(_amount_in_words(amount, currency), small_style)],
+                        [paragraph('<b>Terms &amp; Conditions</b>', convosis_label_style)],
+                        [paragraph(getattr(doc, 'terms', '') or getattr(organization, 'terms_default', '') or 'Due on Receipt', small_style)],
+                    ], colWidths=[document.width * 0.50]),
+                    totals,
+                ],
+            ], colWidths=[document.width * 0.55, document.width * 0.45])
+            convosis_totals.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            totals_section = [convosis_totals]
+        sections['totals'].extend(totals_section + [Spacer(1, section_spacing)])
 
     custom_fields = getattr(doc, 'custom_fields_data', {}) or {}
     if config['visibility']['custom_fields'] and isinstance(custom_fields, dict) and custom_fields:
@@ -1008,21 +1303,54 @@ def render_document_pdf(doc, kind, organization, template):
                 sections['signature'].append(Image(io.BytesIO(raw_signature), width=40 * mm, height=20 * mm, kind='proportional'))
             except (ValueError, binascii.Error):
                 raise ValidationError('The configured signature is not a valid image.')
-        sections['signature'].extend([
-            section_heading(getattr(doc, 'signature_title', '') or organization.signature_title or 'Authorized Signature'),
-            paragraph(getattr(doc, 'signed_by', '') or ''),
-        ])
+        signature_title = getattr(doc, 'signature_title', '') or organization.signature_title or 'AUTHORIZED SIGNATURE'
+        if convosis_layout:
+            signed_at = getattr(doc, 'signed_at', None)
+            signature_lines = []
+            if signature:
+                pass
+            if getattr(doc, 'signed_by', ''):
+                signature_lines.append(paragraph(getattr(doc, 'signed_by', ''), convosis_value_style))
+            if signed_at:
+                signature_lines.append(paragraph(f'Digitally signed on {signed_at.strftime("%d/%m/%Y %H:%M")}' if hasattr(signed_at, 'strftime') else f'Digitally signed on {signed_at}', convosis_label_style))
+            signature_table = Table([
+                [signature_lines or paragraph('', convosis_value_style)],
+                [paragraph(signature_title, convosis_label_style)],
+                [paragraph(getattr(doc, 'signed_by', '') or organization.name or '', convosis_value_style)],
+            ], colWidths=[document.width * 0.38], hAlign='RIGHT')
+            signature_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'RIGHT'),
+                ('LINEABOVE', (0, 0), (-1, 0), 0.5, primary),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+            ]))
+            sections['signature'].extend([signature_table, Spacer(1, section_spacing)])
+        else:
+            sections['signature'].extend([
+                section_heading(signature_title),
+                paragraph(getattr(doc, 'signed_by', '') or ''),
+            ])
 
     for section in config['section_order']:
         if config['visibility'].get(section, True):
             story.extend(sections.get(section, []))
 
-    footer_text = config['footer_text']
+    footer_text = config['footer_text'].replace('{website}', organization.website or '').replace('{organization}', organization.name or '')
 
     def draw_footer(canvas, _doc):
         canvas.saveState()
         canvas.setFillColor(page_background)
         canvas.rect(0, 0, page_size[0], page_size[1], stroke=0, fill=1)
+        if convosis_layout and config['watermark_text']:
+            canvas.saveState()
+            canvas.setFillColor(colors.Color(0.55, 0.65, 0.78, alpha=0.12))
+            canvas.setFont(bold_font, 44)
+            canvas.translate(page_size[0] * 0.50, page_size[1] * 0.52)
+            canvas.rotate(38)
+            canvas.drawCentredString(0, 0, str(config['watermark_text']).upper())
+            canvas.restoreState()
         if config['page_border_enabled']:
             canvas.setStrokeColor(page_border_color)
             canvas.setLineWidth(0.7)
@@ -1037,21 +1365,6 @@ def render_document_pdf(doc, kind, organization, template):
                 canvas.setLineWidth(0.5)
                 canvas.line(_doc.leftMargin, 13 * mm, page_size[0] - _doc.rightMargin, 13 * mm)
             canvas.setFillColor(colors.HexColor('#64748b'))
-        if (
-            logo_reader
-            and config['logo_placement_mode'] == 'free'
-            and config['show_logo']
-        ):
-            canvas.drawImage(
-                logo_reader,
-                config['logo_x_mm'] * mm,
-                page_size[1] - (config['logo_y_mm'] + config['logo_height_mm']) * mm,
-                width=config['logo_width_mm'] * mm,
-                height=config['logo_height_mm'] * mm,
-                preserveAspectRatio=config['logo_aspect_ratio_locked'],
-                anchor='c',
-                mask='auto',
-            )
         canvas.setFont(regular_font, 8)
         if footer_text:
             canvas.drawString(
@@ -1068,6 +1381,23 @@ def render_document_pdf(doc, kind, organization, template):
                 shaping=script_shaping,
             )
         canvas.restoreState()
+
+    if config['logo_placement_mode'] == 'free' and logo_reader:
+        def draw_free_logo():
+            canvas = document.canv
+            canvas.saveState()
+            canvas.drawImage(
+                logo_reader,
+                config['logo_x_mm'] * mm,
+                page_size[1] - (config['logo_y_mm'] * mm) - logo_draw_height,
+                width=logo_draw_width,
+                height=logo_draw_height,
+                preserveAspectRatio=False,
+                mask='auto',
+            )
+            canvas.restoreState()
+
+        document.afterPage = draw_free_logo
 
     document.build(story, onFirstPage=draw_footer, onLaterPages=draw_footer)
     return output.getvalue()

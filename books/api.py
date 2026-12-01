@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.exceptions import ValidationError
@@ -27,7 +28,7 @@ from django.core.validators import validate_email
 from django.core.mail import EmailMessage
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Count, F, Max, ProtectedError, Q, Sum
-from django.http import HttpResponse, JsonResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -1121,6 +1122,15 @@ class Resource:
             if not deleted_count and errors:
                 raise ApiError(400, errors[0]['error'] or 'Failed to delete selected records.')
 
+            if deleted_count:
+                services.log_audit(
+                    request.user,
+                    'bulk-delete',
+                    self.name,
+                    ','.join(str(item_id) for item_id in ids),
+                    f'Deleted {deleted_count} {self.name.replace("-", " ")} record(s)',
+                )
+
             return j({
                 'status': 'ok' if not errors else 'partial',
                 'deleted': deleted_count,
@@ -1264,8 +1274,25 @@ class PartyResource(Resource):
     def extra(self, c, data):
         return {}
 
-    def clean(self, data):
+    def clean(self, data, current=None):
         c = Cleaner(data)
+        vendor_treatments = [
+            'business_regular', 'business_composition', 'unregistered',
+            'overseas', 'sez',
+        ]
+        treatment_field = (
+            c.choice(
+                'gst_treatment',
+                vendor_treatments + (
+                    [current.gst_treatment]
+                    if current and current.gst_treatment not in vendor_treatments
+                    else []
+                ),
+                default=current.gst_treatment if current else 'business_regular',
+            )
+            if self.kind == 'vendor'
+            else c.text('gst_treatment', max_len=40, default='business_regular')
+        )
         out = {
             'code': c.text('code', max_len=60, upper=True),
             'name': c.text('name', True, 200, pattern=re.compile(r'^[^@#$%^*+=~`<>{}[\]\\]+$'), pattern_msg='Display Name cannot contain special characters like @, #, $, %, ^, *.'),
@@ -1283,7 +1310,7 @@ class PartyResource(Resource):
             'state': c.text('state', max_len=60),
             'gstin': c.text('gstin', max_len=15, upper=True, pattern=GSTIN_RE, pattern_msg='Enter a valid 15-character GSTIN.'),
             'pan': c.text('pan', max_len=10, upper=True, pattern=PAN_RE, pattern_msg='Enter a valid 10-character PAN.'),
-            'gst_treatment': c.text('gst_treatment', max_len=40, default='business_regular'),
+            'gst_treatment': treatment_field,
             'tax_preference': c.text('tax_preference', max_len=30, default='taxable'),
             'exemption_reason': c.text('exemption_reason', max_len=200),
             'currency': c.text('currency', max_len=10, default='INR'),
@@ -1303,6 +1330,26 @@ class PartyResource(Resource):
         if isinstance(data.get('documents_data'), list):
             out['documents_data'] = data['documents_data']
         out.update(self.extra(c, data))
+        if (
+            self.kind == 'vendor'
+            and (current is None or 'gst_treatment' in data)
+            and out['gst_treatment'] in ('business_regular', 'business_composition')
+            and (out.get('billing_country') or '').strip().casefold() == 'india'
+            and not out.get('gstin')
+            and (
+                current is None
+                or current.gst_treatment != out['gst_treatment']
+                or bool(current.gstin)
+            )
+        ):
+            c.err('gstin', 'GSTIN is required for a registered domestic vendor.')
+        if (
+            self.kind == 'vendor'
+            and 'gst_treatment' in data
+            and out['gst_treatment'] == 'consumer'
+            and (current is None or current.gst_treatment != 'consumer')
+        ):
+            c.err('gst_treatment', 'Select a valid GST treatment for this vendor.')
         if not out.get('state'):
             pos = out.get('place_of_supply') or out.get('source_of_supply') or data.get('billing_state') or ''
             if ']' in pos:
@@ -1394,7 +1441,10 @@ class PartyResource(Resource):
         gstin_val = str(rec.get('gstin') or '').strip().upper()
         if gstin_val in ('URP', 'UNREGISTERED', 'CONSUMER', 'NONE', 'NIL', 'NA', 'N/A', '-', 'NULL', 'NO', 'NOT REGISTERED', 'NOT AVAILABLE'):
             rec['gstin'] = ''
-            rec.setdefault('gst_treatment', 'consumer')
+            rec.setdefault(
+                'gst_treatment',
+                'unregistered' if self.kind == 'vendor' else 'consumer',
+            )
         elif gstin_val:
             gstin_val = re.sub(r'[^A-Z0-9]', '', gstin_val)
             if GSTIN_RE.match(gstin_val):
@@ -1492,10 +1542,7 @@ class PartyResource(Resource):
         return obj
 
     def update(self, obj, data, user):
-        cleaned = self.clean(data)
-        user_org = get_user_org(user)
-        if cleaned['is_primary'] and user_org:
-            BankAccount.objects.filter(organization=user_org).exclude(pk=obj.pk).update(is_primary=False)
+        cleaned = self.clean(data, current=obj)
         for k, v in cleaned.items():
             setattr(obj, k, v)
         obj.save()
@@ -1837,8 +1884,13 @@ class ItemResource(Resource):
         if out['gst_rate'] < Decimal('0') or out['gst_rate'] > Decimal('100'):
             c.err('gst_rate', 'GST rate must be between 0% and 100%.')
 
-        if not out['sku']:
+        generate_sku = c.boolean('generate_sku', default=False)
+        if generate_sku and not instance:
             out['sku'] = next_number('SKU', org=user_org)
+        elif not out['sku']:
+            out['sku'] = next_number('SKU', org=user_org)
+        elif generate_sku and instance:
+            out['sku'] = instance.sku
         else:
             dup = Item.objects.filter(sku__iexact=out['sku'])
             if user_org:
@@ -1960,7 +2012,7 @@ def parse_lines(raw, org=None):
         if raw_tds_app is None:
             tds_applicable = None
         else:
-            tds_applicable = bool(c.boolean('tds_applicable', default=False) or tds_rate > Decimal('0'))
+            tds_applicable = c.boolean('tds_applicable', default=False)
         tds_section = c.text('tds_section', max_len=50) or ''
         raw_tds_amt = c.number('tds_amount', lo=Decimal('0'), default=Decimal('0.00'))
         tds_amount = raw_tds_amt if raw_tds_amt is not None else Decimal('0.00')
@@ -2482,6 +2534,8 @@ class DocResource(Resource):
             'id': party.pk, 'name': party.name, 'company': party.company,
             'email': party.email, 'phone': party.phone, 'gstin': party.gstin,
             'billing_address': party.billing_address, 'state': party.state,
+            'gst_treatment': getattr(party, 'gst_treatment', ''),
+            'billing_country': getattr(party, 'billing_country', 'India'),
         }
         if hasattr(party, 'shipping_address'):
             party_info['shipping_address'] = party.shipping_address
@@ -3567,10 +3621,14 @@ class QuoteResource(DocResource):
             ).first()
             if selected_series and not selected_series.business_location_id:
                 c.err('numbering_series_id', 'The selected transaction series must be assigned to the selected branch.')
+        expiry_date = c.date('expiry_date')
+        quote_date = c.date('date')
+        if expiry_date and quote_date and expiry_date < quote_date:
+            c.err('expiry_date', 'Expiry Date cannot be earlier than Quote Date.')
         return {
             'reference_number': c.text('reference_number', max_len=100) or '',
             'custom_fields_data': custom_fields,
-            'expiry_date': c.date('expiry_date'),
+            'expiry_date': expiry_date,
             'salesperson': c.text('salesperson', max_len=120) or '',
             'project_name': c.text('project_name', max_len=150) or '',
             'subject': c.text('subject', max_len=2000) or '',
@@ -3987,6 +4045,8 @@ class PaymentResource(Resource):
                 'email': getattr(p, 'email', '') or '',
                 'phone': getattr(p, 'phone', '') or '',
                 'state': getattr(p, 'state', '') or '',
+                'gst_treatment': getattr(p, 'gst_treatment', ''),
+                'billing_country': getattr(p, 'billing_country', 'India'),
             }
         r['allocations'] = [{'doc_id': getattr(a, self.doc_attr + '_id'), 'number': getattr(a, self.doc_attr).number,
                              'amount': a.amount} for a in o.allocations.select_related(self.doc_attr)]
@@ -5747,10 +5807,22 @@ class JournalResource(Resource):
     search_fields = ('number', 'reference', 'notes')
     default_ordering = ('-date', '-id')
 
+    def _draft_lines(self, journal):
+        if getattr(journal, 'status', 'published') != 'draft':
+            return []
+        draft_data = journal.draft_data or {}
+        lines = draft_data.get('lines', []) if isinstance(draft_data, dict) else []
+        return [line for line in lines if isinstance(line, list) and len(line) >= 4]
+
     def row(self, o):
         items = list(o.items.select_related('account'))
-        tot_d = sum((it.debit for it in items), Z)
-        tot_c = sum((it.credit for it in items), Z)
+        draft_lines = self._draft_lines(o) if not items else []
+        tot_d = sum((it.debit for it in items), Z) if items else sum(
+            (q2(line[1]) for line in draft_lines), Z
+        )
+        tot_c = sum((it.credit for it in items), Z) if items else sum(
+            (q2(line[2]) for line in draft_lines), Z
+        )
         return {
             'id': o.pk, 'number': o.number, 'date': o.date, 'entry_type': o.entry_type,
             'reference': o.reference, 'notes': o.notes, 'total': tot_d,
@@ -5762,17 +5834,44 @@ class JournalResource(Resource):
             'currency': getattr(o, 'currency', 'INR'),
             'business_location_id': o.business_location_id,
             'business_location_name': o.business_location.name if o.business_location_id else '',
-            'lines_count': len(items)
+            'lines_count': len(items) if items else len(draft_lines)
         }
 
     def detail(self, o):
         r = self.row(o)
+        items = list(o.items.select_related('account'))
+        if items:
+            r['lines'] = [
+                {'id': it.pk, 'account_id': it.account_id, 'account_code': it.account.code,
+                 'account_name': it.account.name, 'debit': it.debit, 'credit': it.credit,
+                 'description': it.description, 'contact_id': it.contact_id,
+                 'contact_name': it.contact_name, 'contact_currency': it.contact_currency}
+                for it in items
+            ]
+            return r
+
+        draft_lines = self._draft_lines(o)
+        account_ids = {
+            int(line[0]) for line in draft_lines if str(line[0]).isdigit()
+        }
+        accounts = Account.objects.filter(
+            organization_id=o.organization_id,
+            pk__in=account_ids,
+        ).in_bulk()
         r['lines'] = [
-            {'id': it.pk, 'account_id': it.account_id, 'account_code': it.account.code,
-             'account_name': it.account.name, 'debit': it.debit, 'credit': it.credit,
-             'description': it.description, 'contact_id': it.contact_id,
-             'contact_name': it.contact_name, 'contact_currency': it.contact_currency}
-            for it in o.items.select_related('account')
+            {
+                'id': None,
+                'account_id': line[0],
+                'account_code': accounts[int(line[0])].code if str(line[0]).isdigit() and int(line[0]) in accounts else '',
+                'account_name': accounts[int(line[0])].name if str(line[0]).isdigit() and int(line[0]) in accounts else '',
+                'debit': q2(line[1]),
+                'credit': q2(line[2]),
+                'description': line[3] or '',
+                'contact_id': line[4] if len(line) > 4 else None,
+                'contact_name': line[5] if len(line) > 5 else '',
+                'contact_currency': line[6] if len(line) > 6 else '',
+            }
+            for line in draft_lines
         ]
         return r
 
@@ -5929,25 +6028,45 @@ class JournalResource(Resource):
                     continue
                 tot_debit += d_val
                 tot_credit += c_val
-                clean_items.append((acc, d_val, c_val, ln.get('description', '')))
+                clean_items.append((
+                    acc,
+                    d_val,
+                    c_val,
+                    ln.get('description', ''),
+                    ln.get('contact_id'),
+                    str(ln.get('contact_name') or '')[:200],
+                    str(ln.get('contact_currency') or '')[:10],
+                ))
             if not clean_items:
                 raise ApiError(400, 'A journal entry must contain non-zero items.')
             if tot_debit != tot_credit:
                 raise ApiError(400, f"Unbalanced Journal: Total Debits (₹{tot_debit}) must equal Total Credits (₹{tot_credit}).")
 
             obj.items.all().delete()
-            for acc, deb, cred, desc in clean_items:
-                matching_ln = next((ln for ln in lines_in if str(ln.get('account') or ln.get('account_id')) in (str(acc.pk), acc.code, acc.name)), {})
+            draft_lines = []
+            for acc, deb, cred, desc, contact_id, contact_name, contact_currency in clean_items:
                 JournalItem.objects.create(
                     journal=obj,
                     account=acc,
                     debit=deb,
                     credit=cred,
                     description=desc,
-                    contact_id=matching_ln.get('contact_id'),
-                    contact_name=str(matching_ln.get('contact_name') or '')[:200],
-                    contact_currency=str(matching_ln.get('contact_currency') or '')[:10],
+                    contact_id=contact_id,
+                    contact_name=contact_name,
+                    contact_currency=contact_currency,
                 )
+                draft_lines.append([
+                    acc.pk,
+                    str(deb),
+                    str(cred),
+                    desc,
+                    contact_id,
+                    contact_name,
+                    contact_currency,
+                ])
+            draft_data = dict(obj.draft_data or {})
+            draft_data['lines'] = draft_lines
+            obj.draft_data = draft_data
 
         obj.save()
         services.log_audit(user, 'update', 'Journal', obj.number, f"Updated manual journal {obj.number}")
@@ -5965,6 +6084,7 @@ class JournalResource(Resource):
             if debit != credit:
                 raise ApiError(400, 'The journal must be balanced before publishing.')
             services.check_transaction_lock(obj.date, org=obj.organization)
+            publish_items = []
             for draft_line in draft_lines:
                 acc_id = draft_line[0]
                 deb = draft_line[1]
@@ -5976,11 +6096,22 @@ class JournalResource(Resource):
                 account = Account.objects.filter(pk=acc_id, organization=obj.organization).first()
                 if not account:
                     raise ApiError(400, 'A draft journal line references an invalid account.')
+                publish_items.append((
+                    account,
+                    q2(deb),
+                    q2(cred),
+                    str(description or '')[:255],
+                    contact_id,
+                    contact_name,
+                    contact_currency,
+                ))
+            obj.items.all().delete()
+            for account, debit, credit, description, contact_id, contact_name, contact_currency in publish_items:
                 JournalItem.objects.create(
                     journal=obj,
                     account=account,
-                    debit=q2(deb),
-                    credit=q2(cred),
+                    debit=debit,
+                    credit=credit,
                     description=str(description or '')[:255],
                     contact_id=contact_id,
                     contact_name=contact_name,
@@ -6939,6 +7070,7 @@ class BankStatementBatchResource(Resource):
             'bank_account_id': o.bank_account_id,
             'bank_account_name': o.bank_account.name if o.bank_account else '',
             'filename': o.filename,
+            'has_original_file': bool(o.original_file and o.original_file.name),
             'source': o.source,
             'imported_at': o.imported_at,
             'total_rows': o.total_rows,
@@ -7873,6 +8005,8 @@ class PurchaseOrderResource(Resource):
             'company': getattr(o.vendor, 'company_name', '') or getattr(o.vendor, 'company', '') or '',
             'billing_address': o.vendor.billing_address or '',
             'gstin': o.vendor.gstin or '',
+            'gst_treatment': getattr(o.vendor, 'gst_treatment', ''),
+            'billing_country': getattr(o.vendor, 'billing_country', 'India'),
             'email': o.vendor.email or '',
             'phone': o.vendor.phone or '',
             'state': o.vendor.state or '',
@@ -8286,11 +8420,27 @@ class ExpenseResource(Resource):
             'expense_account_name': o.expense_account.name if o.expense_account else '',
             'vendor_id': o.vendor_id, 'vendor_name': o.vendor.name if o.vendor else 'Direct Expense',
             'amount': o.amount, 'gst_rate': o.gst_rate, 'tax_amount': o.tax_amount,
-            'total': o.total, 'paid_through': o.paid_through, 'reference': o.reference,
+            'total': o.total, 'paid_through': o.bank_account.name if o.bank_account_id else o.paid_through,
+            'paid_through_mode': o.paid_through, 'bank_account_id': o.bank_account_id,
+            'bank_account_name': o.bank_account.name if o.bank_account_id else '',
+            'reference': o.reference,
             'notes': o.notes, 'has_receipt': bool(o.receipt_id),
             'project_id': o.project_id, 'project_name': o.project.name if o.project_id else '',
             'billable_to_customer': o.billable_to_customer, 'invoice_id': o.invoice_id,
         }
+
+    def detail(self, o):
+        result = self.row(o)
+        if o.vendor_id:
+            result['party_details'] = {
+                'id': o.vendor_id,
+                'name': o.vendor.name,
+                'gstin': o.vendor.gstin,
+                'gst_treatment': o.vendor.gst_treatment,
+                'billing_country': o.vendor.billing_country,
+                'state': o.vendor.state,
+            }
+        return result
 
     def create(self, data, user):
         user_org = getattr(self, 'current_user_org', None) or get_user_org(user)
@@ -8299,6 +8449,7 @@ class ExpenseResource(Resource):
     def create_for_request(self, data, user, request):
         return self._create(data, user, get_user_org(user, request))
 
+    @transaction.atomic
     def _create(self, data, user, user_org):
         if not user_org:
             raise ApiError(403, 'An active organization is required to create an expense.')
@@ -8322,6 +8473,16 @@ class ExpenseResource(Resource):
         ven = Vendor.objects.filter(pk=ven_id, organization=user_org).first() if ven_id else None
         if ven_id and not ven:
             c.err('vendor', 'Select a vendor from your organization.')
+        bank_account_id = c.integer('bank_account_id', lo=1)
+        bank_account = BankAccount.objects.filter(
+            pk=bank_account_id, organization=user_org, active=True, is_archived=False
+        ).first() if bank_account_id else None
+        if bank_account_id and not bank_account:
+            c.err('bank_account_id', 'Select an active, unarchived bank account from your organization.')
+        elif bank_account and bank_account.gl_account_id and not Account.objects.filter(
+            pk=bank_account.gl_account_id, organization=user_org, active=True
+        ).exists():
+            c.err('bank_account_id', 'The bank account must be linked to an active ledger in your organization.')
         project_id = c.integer('project_id', lo=1, default=None)
         if not project_id:
             project_id = c.integer('project', lo=1, default=None)
@@ -8346,6 +8507,8 @@ class ExpenseResource(Resource):
         )
         notes = c.text('notes', max_len=1000)
         c.done()
+        if bank_account:
+            paid_via = 'Bank Account'
         if business_location:
             location = business_location.name
 
@@ -8365,7 +8528,7 @@ class ExpenseResource(Resource):
             organization=user_org,
             business_location=business_location,
             number=num, date=dt, branch=branch, location=location,
-            expense_account=acc, vendor=ven, project=project,
+            expense_account=acc, vendor=ven, bank_account=bank_account, project=project,
             billable_to_customer=billable,
             amount=amt, gst_rate=gst_r, tax_amount=tax_amt, total=tot,
             paid_through=paid_via, reference=ref, notes=notes,
@@ -8375,6 +8538,7 @@ class ExpenseResource(Resource):
         services.log_audit(user, 'create', 'Expense', exp.number, f"Recorded expense {exp.number} for ₹{exp.total}")
         return exp
 
+    @transaction.atomic
     def update(self, obj, data, user):
         if obj.invoice_id:
             raise ApiError(409, 'An expense already included on an invoice cannot be edited.')
@@ -8412,6 +8576,18 @@ class ExpenseResource(Resource):
             if ven_id and not vendor:
                 c.err('vendor', 'Select a vendor from your organization.')
             obj.vendor = vendor
+        if 'bank_account_id' in data:
+            bank_account_id = c.integer('bank_account_id', lo=1)
+            bank_account = BankAccount.objects.filter(
+                pk=bank_account_id, organization=user_org, active=True, is_archived=False
+            ).first() if bank_account_id else None
+            if bank_account_id and not bank_account:
+                c.err('bank_account_id', 'Select an active, unarchived bank account from your organization.')
+            elif bank_account and bank_account.gl_account_id and not Account.objects.filter(
+                pk=bank_account.gl_account_id, organization=user_org, active=True
+            ).exists():
+                c.err('bank_account_id', 'The bank account must be linked to an active ledger in your organization.')
+            obj.bank_account = bank_account
         if 'project' in data or 'project_id' in data:
             project_id = c.integer('project_id', lo=1, default=None)
             if not project_id:
@@ -8439,6 +8615,8 @@ class ExpenseResource(Resource):
             obj.total = amt + tax_amt
         if 'paid_through' in data:
             obj.paid_through = c.text('paid_through', max_len=80)
+        if obj.bank_account_id:
+            obj.paid_through = 'Bank Account'
         if 'reference' in data:
             obj.reference = c.text(
                 'reference',
@@ -8449,6 +8627,7 @@ class ExpenseResource(Resource):
         if 'notes' in data:
             obj.notes = c.text('notes', max_len=1000)
         c.done()
+        services.reverse_expense_bank_transaction(obj)
         obj.save()
 
         Journal.objects.filter(reference=obj.number, entry_type='expense').delete()
@@ -8456,9 +8635,11 @@ class ExpenseResource(Resource):
         services.log_audit(user, 'update', 'Expense', obj.number, f"Updated expense {obj.number} for ₹{obj.total}")
         return obj
 
+    @transaction.atomic
     def destroy(self, obj):
         if obj.invoice_id:
             raise ApiError(409, 'An expense included on a project invoice cannot be deleted.')
+        services.reverse_expense_bank_transaction(obj)
         Journal.objects.filter(reference=obj.number, entry_type='expense').delete()
         obj.delete()
 
@@ -9066,6 +9247,8 @@ class VendorCreditResource(Resource):
             'company': getattr(o.vendor, 'company_name', '') or getattr(o.vendor, 'company', '') or '',
             'billing_address': getattr(o.vendor, 'billing_address', '') or '',
             'gstin': getattr(o.vendor, 'gstin', '') or '',
+            'gst_treatment': getattr(o.vendor, 'gst_treatment', ''),
+            'billing_country': getattr(o.vendor, 'billing_country', 'India'),
             'email': getattr(o.vendor, 'email', '') or '',
             'phone': getattr(o.vendor, 'phone', '') or '',
             'state': getattr(o.vendor, 'state', '') or '',
@@ -9397,6 +9580,9 @@ class RecurringInvoiceResource(Resource):
             'create_as_draft': getattr(o, 'create_as_draft', True),
             'tax_pricing_type': getattr(o, 'tax_pricing_type', 'tax_exclusive') or 'tax_exclusive',
             'customer_type': getattr(o, 'customer_type', 'b2b') or 'b2b',
+            'tds_mode': meta.get('tds_mode', 'none'),
+            'tds_tax_rate': meta.get('tds_tax_rate', '0'),
+            'tds_section': meta.get('tds_section', ''),
             'repeat_every': repeat_every,
             'start_date': o.start_date, 'end_date': o.end_date, 'next_date': o.next_date,
             'never_ends': getattr(o, 'never_ends', not bool(o.end_date)),
@@ -9553,6 +9739,9 @@ class RecurringInvoiceResource(Resource):
                         'discount_amount': d_amt,
                         'discount': d_amt if d_type == 'amount' else d_pct,
                         'gst_rate': float(rl.get('gst_rate') or 0),
+                        'tds_applicable': bool(rl.get('tds_applicable', True)),
+                        'tds_rate': float(rl.get('tds_rate') or 0),
+                        'tds_section': str(rl.get('tds_section') or '')[:50],
                         'line_total': float(rl.get('line_total') or 0)
                     })
             if lines_data_clean:
@@ -9568,8 +9757,16 @@ class RecurringInvoiceResource(Resource):
         if tot <= Decimal('0.00'):
             tot = Decimal('100.00')
 
+        tds_mode = str(data.get('tds_mode') or 'none').strip().lower()
+        if tds_mode not in ('none', 'line', 'transaction'):
+            tds_mode = 'none'
+        tds_tax_rate = _parse_tds_tax_rate(data.get('tds_tax_rate') or 0)
+        tds_section = str(data.get('tds_section') or '').strip()[:50]
         meta_dict = {
             'lines': lines_data_clean,
+            'tds_mode': tds_mode,
+            'tds_tax_rate': str(tds_tax_rate if tds_mode == 'transaction' else Decimal('0.00')),
+            'tds_section': tds_section if tds_mode == 'transaction' else '',
             'repeat_every': repeat_every,
             'payment_terms': payment_terms,
             'auto_send': auto_send,
@@ -9759,8 +9956,20 @@ class RecurringInvoiceResource(Resource):
                     rl_copy['discount_percent'] = d_pct
                     rl_copy['discount_amount'] = d_amt
                     rl_copy['discount'] = d_amt if d_type == 'amount' else d_pct
+                    rl_copy['tds_applicable'] = bool(rl.get('tds_applicable', True))
+                    rl_copy['tds_rate'] = float(rl.get('tds_rate') or 0)
+                    rl_copy['tds_section'] = str(rl.get('tds_section') or '')[:50]
                     clean_lines.append(rl_copy)
             meta['lines'] = clean_lines
+        if 'tds_mode' in data or 'tds_tax_rate' in data or 'tds_section' in data:
+            tds_mode = str(data.get('tds_mode', meta.get('tds_mode', 'none')) or 'none').strip().lower()
+            if tds_mode not in ('none', 'line', 'transaction'):
+                tds_mode = 'none'
+            tds_tax_rate = _parse_tds_tax_rate(data.get('tds_tax_rate', meta.get('tds_tax_rate', 0)) or 0)
+            tds_section = str(data.get('tds_section', meta.get('tds_section', '')) or '').strip()[:50]
+            meta['tds_mode'] = tds_mode
+            meta['tds_tax_rate'] = str(tds_tax_rate if tds_mode == 'transaction' else Decimal('0.00'))
+            meta['tds_section'] = tds_section if tds_mode == 'transaction' else ''
 
         obj.lines_data = meta
         obj.save()
@@ -12749,7 +12958,7 @@ def lookup(request, name):
         data = [{'id': o.pk, 'name': o.name, 'bank_name': o.bank_name, 'account_number': o.account_number,
                  'account_type': o.account_type, 'balance': o.current_balance,
                  'display_name': f"{o.name} - {o.bank_name} (••••{o.account_number[-4:] if len(o.account_number) >= 4 else o.account_number}) [₹{o.current_balance:,.2f}]"}
-                for o in org_filter(BankAccount.objects.filter(active=True)).order_by('name')]
+                for o in org_filter(BankAccount.objects.filter(active=True, is_archived=False)).order_by('name')]
     elif name == 'folders':
         data = [{'id': o.pk, 'name': o.name, 'color': o.color}
                 for o in org_filter(DocumentFolder.objects.all()).order_by('name')]
@@ -13224,10 +13433,31 @@ def _document_sequence_view(request, document_type, default_prefix, organization
 
     return j(services.preview_document_number(document_type, org=org))
 
+@api_view
 def dashboard_view(request):
     start, end = parse_range(request)
     org = get_user_org(request.user, request)
-    return j(services.dashboard(start, end, org=org))
+    location_id = (
+        request.GET.get('branch_id')
+        or request.GET.get('business_location_id')
+        or request.GET.get('location_id')
+    )
+    business_location = None
+    if location_id:
+        try:
+            location_id = int(location_id)
+        except (TypeError, ValueError):
+            raise ApiError(400, 'Choose a valid business location in your organization.')
+        business_location = Branch.objects.filter(
+            organization=org, pk=location_id
+        ).first() if org else None
+        if not business_location:
+            raise ApiError(400, 'Choose a valid business location in your organization.')
+        if not _user_can_access_business_location(request.user, business_location):
+            raise ApiError(403, 'You are not assigned to this business location.')
+    return j(services.dashboard(
+        start, end, org=org, business_location=business_location
+    ))
 
 @api_view
 def activity_view(request):
@@ -13382,20 +13612,14 @@ def _generic_document_pdf(doc, kind, org):
     document.build(elements)
     return output.getvalue()
 
-def _pdf_template_data(template, include_logo_data=True):
-    configuration = template.configuration or {}
-    if not include_logo_data and isinstance(configuration, dict):
-        configuration = {
-            key: value for key, value in configuration.items()
-            if key != 'logo_data'
-        }
+def _pdf_template_data(template):
     return {
         'id': template.pk,
         'name': template.name,
         'description': template.description,
         'module_type': template.module_type,
         'template_type': 'system' if template.is_system else 'custom',
-        'configuration': configuration,
+        'configuration': template.configuration,
         'theme': _pdf_theme_data(template.theme) if template.theme_id else None,
         'is_default': template.is_default,
         'is_system': template.is_system,
@@ -13424,18 +13648,13 @@ def _pdf_theme_data(theme):
 
 def _ensure_pdf_template_themes():
     definitions = pdf_theme_catalog.SYSTEM_PDF_THEMES
-    existing_themes = {
-        theme_key: (version, module_compatibility)
-        for theme_key, version, module_compatibility in PDFTemplateTheme.objects.filter(
+    existing_versions = dict(PDFTemplateTheme.objects.filter(
         theme_key__in=[theme['theme_key'] for theme in definitions],
         organization__isnull=True,
         is_system=True,
-        ).values_list('theme_key', 'version', 'module_compatibility')
-    }
+    ).values_list('theme_key', 'version'))
     for theme in pdf_theme_catalog.SYSTEM_PDF_THEMES:
-        if existing_themes.get(theme['theme_key']) == (
-            theme['version'], theme['module_compatibility'],
-        ):
+        if existing_versions.get(theme['theme_key']) == theme['version']:
             continue
         PDFTemplateTheme.objects.update_or_create(
             theme_key=theme['theme_key'],
@@ -13574,12 +13793,7 @@ def pdf_templates_view(request):
         templates = PDFTemplate.objects.select_related('theme', 'created_by', 'updated_by').filter(organization=org)
         if module:
             templates = templates.filter(module_type=_pdf_template_module(module))
-        return j({
-            'templates': [
-                _pdf_template_data(template, include_logo_data=False)
-                for template in templates
-            ],
-        })
+        return j({'templates': [_pdf_template_data(template) for template in templates]})
     if request.method != 'POST':
         raise ApiError(405, 'Method not allowed.')
 
@@ -14013,29 +14227,40 @@ def pdf_template_theme_apply_view(request, pk):
     return j({'template': _pdf_template_data(template)})
 
 def _pdf_theme_sample_document(org, module):
-    from datetime import date
+    from datetime import date, datetime
 
     party = SimpleNamespace(
         name='Northwind Atelier',
         email='accounts@example.test',
         phone='+1 555 0100',
         gstin='',
+        state='Kerala',
         billing_address='45 Market Street',
         shipping_address='45 Market Street',
     )
     is_purchase = module in (
-        'purchase-orders', 'bills', 'expenses', 'vendor-credits', 'payments-made',
+        'purchase-orders', 'bills', 'expenses', 'payments-made', 'vendor-credits',
     )
     return SimpleNamespace(
         pk=0,
         number=f'SAMPLE-{module[:3].upper()}-001',
         profile_name='Sample recurring profile',
         date=date(2026, 1, 15),
+        created_at=datetime(2026, 1, 15, 12, 0),
         start_date=date(2026, 1, 15),
         due_date=date(2026, 2, 14),
         next_date=date(2026, 2, 15),
         order_number='ORDER-001',
         status='Draft',
+        place_of_supply='Kerala',
+        tax_pricing_type='tax_exclusive',
+        customer_type='b2b',
+        branch='H O Kottayam',
+        location='H O Kottayam',
+        transaction_series='Standard',
+        reference_number='REF-001',
+        amount=Decimal('1180.00'),
+        paid_amount=Decimal('600.00'),
         customer=None if is_purchase else party,
         customer_id=None if is_purchase else 1,
         vendor=party if is_purchase else None,
@@ -14087,19 +14312,12 @@ def pdf_template_theme_preview_view(request, pk):
     if module not in theme.module_compatibility:
         raise ApiError(400, 'This theme is not compatible with the selected document type.')
     resource_permissions = {
-        'quotes': 'quotes',
-        'sales-orders': 'sales-orders',
-        'invoices': 'invoices',
-        'recurring-invoices': 'recurring-invoices',
-        'retainer-invoices': 'retainer-invoices',
-        'delivery-challans': 'delivery-challans',
-        'credit-notes': 'credit-notes',
-        'payments-received': 'payments-received',
-        'purchase-orders': 'purchase-orders',
-        'bills': 'bills',
-        'expenses': 'expenses',
+        'quotes': 'quotes', 'sales-orders': 'sales-orders', 'invoices': 'invoices',
+        'recurring-invoices': 'recurring-invoices', 'retainer-invoices': 'retainer-invoices',
+        'delivery-challans': 'delivery-challans', 'credit-notes': 'credit-notes',
+        'purchase-orders': 'purchase-orders', 'bills': 'bills', 'expenses': 'expenses',
+        'payments-received': 'payments-received', 'payments-made': 'payments-made',
         'vendor-credits': 'vendor-credits',
-        'payments-made': 'payments-made',
     }
     check_permission(request, resource_name=resource_permissions[module], action_name='view')
     template = SimpleNamespace(
@@ -14118,6 +14336,8 @@ def pdf_template_theme_preview_view(request, pk):
 @api_view
 def pdf_template_render_view(request, module, document_id):
     module = _pdf_template_module(module)
+    if request.method not in ('GET', 'POST'):
+        raise ApiError(405, 'Method not allowed.')
     resource_permissions = {
         'quotes': 'quotes',
         'sales-orders': 'sales-orders',
@@ -14126,14 +14346,16 @@ def pdf_template_render_view(request, module, document_id):
         'retainer-invoices': 'retainer-invoices',
         'delivery-challans': 'delivery-challans',
         'credit-notes': 'credit-notes',
-        'payments-received': 'payments-received',
         'purchase-orders': 'purchase-orders',
         'bills': 'bills',
         'expenses': 'expenses',
-        'vendor-credits': 'vendor-credits',
+        'payments-received': 'payments-received',
         'payments-made': 'payments-made',
+        'vendor-credits': 'vendor-credits',
     }
     check_permission(request, resource_name=resource_permissions[module], action_name='view')
+    if request.method == 'POST':
+        check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
     org = get_user_org(request.user, request=request)
     model = COMMUNICATION_MODELS[module]
     doc = model.objects.filter(pk=document_id, organization=org).first()
@@ -14155,6 +14377,11 @@ def pdf_template_render_view(request, module, document_id):
         template = getattr(doc, 'pdf_template', None) if module == 'invoices' else None
         if not template or template.organization_id != org.pk or template.module_type != module:
             template = _default_pdf_template(org, module)
+    if request.method == 'POST':
+        data = body(request)
+        template = SimpleNamespace(
+            configuration=_pdf_template_config(data.get('configuration') or {}),
+        )
     pdf_bytes = pdf_template_engine.render_document_pdf(doc, module, org, template)
     filename = slugify(f'{module}-{getattr(doc, "number", "") or getattr(doc, "profile_name", doc.pk)}') or 'document'
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
@@ -14284,7 +14511,9 @@ def communication_send_view(request):
         if html_body:
             email.attach_alternative(html_body, 'text/html')
 
-        if kind == 'retainer-invoices' or data.get('attach_document_pdf'):
+        if kind == 'retainer-invoices':
+            email.attach(f'{getattr(doc, "number", doc.pk)}.pdf', services.generate_retainer_invoice_pdf(doc), 'application/pdf')
+        elif data.get('attach_document_pdf'):
             pdf_bytes = _generic_document_pdf(doc, kind, org)
             email.attach(f'{getattr(doc, "number", doc.pk)}.pdf', pdf_bytes, 'application/pdf')
 
@@ -14947,13 +15176,43 @@ def banking_import_view(request):
     rows = []
     file_obj = request.FILES.get('file')
     filename = 'statement.csv'
+    original_content = None
 
     if file_obj:
-        filename = file_obj.name
-        content = file_obj.read().decode('utf-8-sig', errors='ignore')
+        filename = Path(str(file_obj.name).replace('\\', '/')).name
+        extension = Path(filename).suffix.lower()
+        content_type = (getattr(file_obj, 'content_type', '') or '').lower()
+        if extension == '.pdf' or content_type == 'application/pdf':
+            raise ApiError(400, 'PDF files are not supported. Please upload a CSV bank statement.')
+        if extension != '.csv':
+            raise ApiError(400, 'Unsupported statement format. Please upload a CSV bank statement.')
+        if file_obj.size > 25 * 1024 * 1024:
+            raise ApiError(400, 'Bank statement files must be 25 MB or smaller.')
+        original_content = file_obj.read()
+        if original_content.startswith(b'%PDF-'):
+            raise ApiError(400, 'PDF files are not supported. Please upload a CSV bank statement.')
+        if b'\x00' in original_content:
+            raise ApiError(400, 'The CSV file contains binary data and could not be read.')
+        try:
+            content = original_content.decode('utf-8-sig')
+        except UnicodeDecodeError as exc:
+            raise ApiError(400, 'The CSV file must contain valid UTF-8 text.') from exc
         sample = content[:2048]
         delim = '\t' if '\t' in sample and ',' not in sample else (';' if ';' in sample and ',' not in sample else ',')
         reader = csv.DictReader(io.StringIO(content), delimiter=delim)
+        normalized_headers = {
+            re.sub(r'[^a-z0-9]', '', str(header).lower())
+            for header in (reader.fieldnames or [])
+            if header
+        }
+        date_headers = {'date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate'}
+        amount_headers = {
+            'deposit', 'credit', 'cr', 'depositamount', 'creditamount',
+            'withdrawal', 'debit', 'dr', 'withdrawalamount', 'debitamount',
+            'amount', 'total',
+        }
+        if not normalized_headers.intersection(date_headers) or not normalized_headers.intersection(amount_headers):
+            raise ApiError(400, 'The CSV must include a transaction date and at least one debit or credit amount column.')
         for raw in reader:
             if not raw or all(not str(v).strip() for v in raw.values() if v is not None):
                 continue
@@ -15009,9 +15268,14 @@ def banking_import_view(request):
         except Exception:
             pass
 
-    ba = BankAccount.objects.filter(pk=ba_id).first() if ba_id else BankAccount.objects.first()
+    user_org = get_user_org(request.user, request)
+    if not user_org:
+        raise ApiError(403, 'An organization is required to import bank statements.')
+    if not ba_id:
+        raise ApiError(400, 'Select a bank account before importing a statement.')
+    ba = BankAccount.objects.filter(pk=ba_id, organization=user_org).first()
     if not ba:
-        raise ApiError(404, 'Bank account not found.')
+        raise ApiError(404, 'Bank account not found in your organization.')
 
     today = timezone.localdate()
     if not rows:
@@ -15035,89 +15299,127 @@ def banking_import_view(request):
             'message': f"Statement was previously imported ({existing_batch.batch_number}). {existing_batch.imported_count} transactions retained."
         })
 
-    with transaction.atomic():
-        ba = BankAccount.objects.select_for_update().get(pk=ba.pk)
-        bal = ba.current_balance
-        batch = BankStatementBatch.objects.create(
-            organization=ba.organization or getattr(request, 'org', None) or Organization.get(),
-            bank_account=ba,
-            batch_number=next_number('STMT'),
-            filename=filename,
-            source='csv_import',
-            statement_checksum=stmt_checksum,
-            total_rows=len(rows),
-            status='completed'
-        )
+    batch = None
+    stored_file_name = None
+    try:
+        with transaction.atomic():
+            ba = BankAccount.objects.select_for_update().get(pk=ba.pk, organization=user_org)
+            bal = ba.current_balance
+            batch = BankStatementBatch.objects.create(
+                organization=user_org,
+                bank_account=ba,
+                batch_number=next_number('STMT'),
+                filename=filename,
+                source='csv_import',
+                statement_checksum=stmt_checksum,
+                total_rows=len(rows),
+                status='completed'
+            )
 
-        created = []
-        duplicates = 0
+            created = []
+            duplicates = 0
 
-        for r in rows:
-            dt = None
-            raw_dt = str(r.get('date') or '').strip()
-            for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y'):
+            for r in rows:
+                dt = None
+                raw_dt = str(r.get('date') or '').strip()
+                for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y'):
+                    try:
+                        dt = datetime.datetime.strptime(raw_dt, fmt).date()
+                        break
+                    except ValueError:
+                        pass
+                if not dt:
+                    raise ApiError(400, f"Invalid transaction date in row: {raw_dt or 'missing'}")
+
                 try:
-                    import datetime
-                    dt = datetime.datetime.strptime(raw_dt, fmt).date()
-                    break
-                except Exception:
-                    pass
-            if not dt:
-                raise ApiError(400, f"Invalid transaction date in row: {raw_dt or 'missing'}")
+                    dep = Decimal(str(r.get('deposit') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
+                    wth = Decimal(str(r.get('withdrawal') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
+                except (ArithmeticError, ValueError):
+                    raise ApiError(400, 'Invalid decimal amount in statement row.')
+                if dep.is_finite() is False or wth.is_finite() is False or dep < 0 or wth < 0:
+                    raise ApiError(400, 'Statement amounts must be finite positive numbers.')
+                ref = str(r.get('reference') or '')
+                desc = str(r.get('description') or 'Bank Transaction')
 
-            try:
-                dep = Decimal(str(r.get('deposit') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
-                wth = Decimal(str(r.get('withdrawal') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
-            except (ArithmeticError, ValueError):
-                raise ApiError(400, 'Invalid decimal amount in statement row.')
-            if dep.is_finite() is False or wth.is_finite() is False or dep < 0 or wth < 0:
-                raise ApiError(400, 'Statement amounts must be finite positive numbers.')
-            ref = str(r.get('reference') or '')
-            desc = str(r.get('description') or 'Bank Transaction')
+                thash = services.compute_txn_hash(dt, wth, dep, ref, desc)
+                if BankTransaction.objects.filter(bank_account=ba, transaction_hash=thash).exists():
+                    duplicates += 1
+                    continue
 
-            thash = services.compute_txn_hash(dt, wth, dep, ref, desc)
-            if BankTransaction.objects.filter(bank_account=ba, transaction_hash=thash).exists():
-                duplicates += 1
-                continue
+                try:
+                    with transaction.atomic():
+                        bal = bal + dep - wth
+                        txn = BankTransaction.objects.create(
+                            organization=ba.organization,
+                            bank_account=ba,
+                            date=dt,
+                            description=desc,
+                            reference=ref,
+                            deposit=dep,
+                            withdrawal=wth,
+                            balance=bal,
+                            status='unreconciled',
+                            transaction_hash=thash,
+                            batch=batch
+                        )
+                        services.apply_bank_rules_to_transaction(txn)
+                        created.append(txn.pk)
+                except IntegrityError:
+                    bal = bal - dep + wth
+                    duplicates += 1
+                    continue
 
-            try:
-                with transaction.atomic():
-                    bal = bal + dep - wth
-                    txn = BankTransaction.objects.create(
-                        organization=ba.organization,
-                        bank_account=ba,
-                        date=dt,
-                        description=desc,
-                        reference=ref,
-                        deposit=dep,
-                        withdrawal=wth,
-                        balance=bal,
-                        status='unreconciled',
-                        transaction_hash=thash,
-                        batch=batch
-                    )
-                    services.apply_bank_rules_to_transaction(txn)
-                    created.append(txn.pk)
-            except IntegrityError:
-                bal = bal - dep + wth
-                duplicates += 1
-                continue
-
-        ba.current_balance = bal
-        ba.save(update_fields=['current_balance'])
-        batch.imported_count = len(created)
-        batch.duplicate_count = duplicates
-        batch.save(update_fields=['imported_count', 'duplicate_count'])
+            ba.current_balance = bal
+            ba.save(update_fields=['current_balance'])
+            batch.imported_count = len(created)
+            batch.duplicate_count = duplicates
+            if original_content is not None:
+                batch.original_file.save(filename, ContentFile(original_content), save=False)
+                stored_file_name = batch.original_file.name
+            batch.save(update_fields=['imported_count', 'duplicate_count', 'original_file'])
+    except Exception:
+        if batch and stored_file_name:
+            batch.original_file.storage.delete(stored_file_name)
+        raise
 
     services.log_audit(request.user, 'import', 'BankAccount', ba.pk, f"Imported {len(created)} bank transactions for {ba.name}")
     return j({
         'status': 'ok',
+        'batch_id': batch.pk,
         'count': len(created),
         'imported': len(created),
         'duplicates_skipped': duplicates,
         'current_balance': str(bal),
         'message': f"Statement imported! {len(created)} transactions ingested, {duplicates} duplicate entries skipped."
     })
+
+@api_view
+@role_required(UserProfile.ADMIN, UserProfile.ACCOUNTANT)
+def bank_statement_download_view(request, pk):
+    if request.method != 'GET':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, resource_name='statement-batches')
+    user_org = get_user_org(request.user, request)
+    if not user_org:
+        raise ApiError(403, 'An organization is required to download bank statements.')
+    batch = BankStatementBatch.objects.select_related('bank_account').filter(
+        pk=pk,
+        organization=user_org,
+        bank_account__organization=user_org,
+    ).first()
+    if not batch:
+        raise ApiError(404, 'Statement not found.')
+    if not batch.original_file:
+        raise ApiError(404, 'The original uploaded statement is not available.')
+    response = FileResponse(
+        batch.original_file.open('rb'),
+        as_attachment=True,
+        filename=batch.filename,
+        content_type='text/csv; charset=utf-8',
+    )
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 @api_view
 def banking_match_suggestions_view(request, txn_id):
@@ -19321,12 +19623,12 @@ def settings_taxes_view(request):
     ]
 
     tds_sections = [
-        {'section': '194C', 'name': 'Payment to Contractors', 'rate': '1% / 2%', 'threshold': '₹30,000 / ₹1,00,000'},
-        {'section': '194J', 'name': 'Fees for Professional / Technical Services', 'rate': '2% / 10%', 'threshold': '₹30,000'},
-        {'section': '194I', 'name': 'Rent on Land, Building, or Furniture', 'rate': '10%', 'threshold': '₹2,40,000'},
-        {'section': '194H', 'name': 'Commission or Brokerage', 'rate': '5%', 'threshold': '₹15,000'},
-        {'section': '194Q', 'name': 'Purchase of Goods', 'rate': '0.1%', 'threshold': '₹50,00,000'},
-        {'section': '194A', 'name': 'Interest other than Interest on Securities', 'rate': '10%', 'threshold': '₹40,000'},
+        {'section': '194C', 'name': 'Payment to Contractors', 'rate': '1% / 2%', 'rates': [1, 2], 'threshold': '₹30,000 / ₹1,00,000'},
+        {'section': '194J', 'name': 'Fees for Professional / Technical Services', 'rate': '2% / 10%', 'rates': [2, 10], 'threshold': '₹30,000'},
+        {'section': '194I', 'name': 'Rent on Land, Building, or Furniture', 'rate': '10%', 'rates': [10], 'threshold': '₹2,40,000'},
+        {'section': '194H', 'name': 'Commission or Brokerage', 'rate': '5%', 'rates': [5], 'threshold': '₹15,000'},
+        {'section': '194Q', 'name': 'Purchase of Goods', 'rate': '0.1%', 'rates': [0.1], 'threshold': '₹50,00,000'},
+        {'section': '194A', 'name': 'Interest other than Interest on Securities', 'rate': '10%', 'rates': [10], 'threshold': '₹40,000'},
     ]
 
     tcs_sections = [
@@ -20427,8 +20729,15 @@ def api_register_with_otp_view(request):
             raise ApiError(400, 'Please enter a valid email address.', {'email': 'Please enter a valid email address.'})
         if not username or not password:
             raise ApiError(400, 'Username and password are required.')
+        if not re.fullmatch(r'[A-Za-z0-9_]+', username):
+            raise ApiError(400, 'Username can contain only letters, numbers and underscores.',
+                           {'username': 'Username can contain only letters, numbers and underscores.'})
         if len(username) < 3:
             raise ApiError(400, 'Username must be at least 3 characters long.')
+        if not mobile:
+            raise ApiError(400, 'Mobile Number is required.', {'mobile': 'Mobile Number is required.'})
+        if len(re.sub(r'\D', '', mobile)) < 7 or len(re.sub(r'\D', '', mobile)) > 15:
+            raise ApiError(400, 'Please enter a valid mobile number.', {'mobile': 'Please enter a valid mobile number.'})
 
         if ('confirm_password' in data or 'signup_confirm_password' in data) and password != confirm_password:
             raise ApiError(400, 'Passwords do not match.', {'confirm_password': 'Passwords do not match.'})

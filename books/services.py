@@ -50,6 +50,9 @@ from .models import (Account, AuditLog, BackgroundTask, BankAccount, BankFeedCon
 
 DEC = DecimalField(max_digits=14, decimal_places=2)
 Z = Decimal('0.00')
+POSTED_INVOICE_STATUSES = (
+    'sent', 'partial', 'paid', 'partially_paid', 'unpaid', 'overdue',
+)
 logger = logging.getLogger(__name__)
 
 def get_user_org(user, request=None):
@@ -2839,6 +2842,9 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
                 'discount_percent': disc_val,
                 'discount_amount': disc_amt,
                 'gst_rate': gst_val,
+                'tds_applicable': bool(rl.get('tds_applicable', True)),
+                'tds_rate': Decimal(str(rl.get('tds_rate') or 0)),
+                'tds_section': str(rl.get('tds_section') or ''),
                 'position': idx
             })
     else:
@@ -2850,11 +2856,22 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
             'rate': profile.total,
             'discount_percent': Decimal('0.00'),
             'gst_rate': Decimal('0.00'),
+            'tds_applicable': True,
+            'tds_rate': Decimal('0.00'),
+            'tds_section': '',
             'position': 1
         })
 
     is_tax_inclusive = (getattr(profile, 'tax_pricing_type', 'tax_exclusive') == 'tax_inclusive')
-    comp, tot = compute(parsed_lines, intra, is_tax_inclusive=is_tax_inclusive)
+    tds_mode = str(meta.get('tds_mode') or 'none').strip().lower()
+    if tds_mode not in ('none', 'line', 'transaction'):
+        tds_mode = 'none'
+    tds_tax_rate = Decimal(str(meta.get('tds_tax_rate') or 0))
+    tds_section = str(meta.get('tds_section') or '')
+    comp, tot = compute(
+        parsed_lines, intra, is_tax_inclusive=is_tax_inclusive,
+        tds_mode=tds_mode, tds_tax_rate=tds_tax_rate, tds_section=tds_section,
+    )
     inv_num = next_document_number(
         'REC', org=org, date=target_date,
         customer_type=getattr(profile, 'customer_type', 'b2b') or 'b2b',
@@ -2896,6 +2913,10 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
         sgst=tot['sgst'],
         igst=tot['igst'],
         total=tot['total'],
+        tds_mode=tot['tds_mode'],
+        tds_tax_rate=tot['tds_tax_rate'],
+        tds_amount=tot['tds_amount'],
+        tds_section=tot['tds_section'],
         status='draft'
     )
 
@@ -2912,6 +2933,10 @@ def generate_invoice_from_recurring_profile(profile, scheduled_date=None, user=N
             gst_rate=l['gst_rate'],
             taxable=l['taxable'],
             tax_amount=l['tax_amount'],
+            tds_applicable=l['tds_applicable'],
+            tds_rate=l['tds_rate'],
+            tds_section=l['tds_section'],
+            tds_amount=l['tds_amount'],
             line_total=l['line_total'],
             position=l['position']
         )
@@ -3015,8 +3040,8 @@ def _aging(docs, today):
         b[idx] += bal
     return b
 
-def _period(s, e, org=None):
-    inv = Invoice.objects.filter(status='sent', date__range=(s, e))
+def _period(s, e, org=None, business_location=None):
+    inv = Invoice.objects.filter(status__in=POSTED_INVOICE_STATUSES, date__range=(s, e))
     bl = Bill.objects.filter(status='open', date__range=(s, e))
     if org:
         inv = inv.filter(organization=org)
@@ -3024,22 +3049,35 @@ def _period(s, e, org=None):
     else:
         inv = inv.none()
         bl = bl.none()
+    if business_location:
+        inv = inv.filter(business_location=business_location)
+        bl = bl.filter(business_location=business_location)
     rev, exp = _sum(inv, 'subtotal'), _sum(bl, 'subtotal')
     out_tax = _sum(inv, 'cgst') + _sum(inv, 'sgst') + _sum(inv, 'igst')
     in_tax = _sum(bl, 'cgst') + _sum(bl, 'sgst') + _sum(bl, 'igst')
     return {'revenue': rev, 'expenses': exp, 'profit': rev - exp, 'gst_payable': out_tax - in_tax}
 
-def dashboard(start, end, org=None):
+def dashboard(start, end, org=None, business_location=None):
     today = timezone.localdate()
     if not org:
         org = Organization.get()
     days = (end - start).days + 1
     p_end = start - timedelta(days=1)
     p_start = p_end - timedelta(days=days - 1)
-    cur, prev = _period(start, end, org=org), _period(p_start, p_end, org=org)
+    cur = _period(start, end, org=org, business_location=business_location)
+    prev = _period(p_start, p_end, org=org, business_location=business_location)
 
-    inv_open = list(invoice_qs(org=org).filter(status='sent', paid_sum__lt=F('total')))
-    bill_open = list(bill_qs(org=org).filter(status='open', paid_sum__lt=F('total')))
+    inv_open_qs = invoice_qs(org=org).filter(
+        status__in=POSTED_INVOICE_STATUSES, paid_sum__lt=F('total')
+    )
+    bill_open_qs = bill_qs(org=org).filter(
+        status='open', paid_sum__lt=F('total')
+    )
+    if business_location:
+        inv_open_qs = inv_open_qs.filter(business_location=business_location)
+        bill_open_qs = bill_open_qs.filter(business_location=business_location)
+    inv_open = list(inv_open_qs)
+    bill_open = list(bill_open_qs)
     rec_total = sum((i.total - q2(i.paid_sum) for i in inv_open), Z)
     pay_total = sum((b.total - q2(b.paid_sum) for b in bill_open), Z)
     rec_over = sum((i.total - q2(i.paid_sum) for i in inv_open if i.due_date < today), Z)
@@ -3049,6 +3087,13 @@ def dashboard(start, end, org=None):
     pay_made_qs = PaymentMade.objects.filter(organization=org) if org else PaymentMade.objects.none()
     inv_qs_m = Invoice.objects.filter(organization=org) if org else Invoice.objects.none()
     bill_qs_m = Bill.objects.filter(organization=org) if org else Bill.objects.none()
+    expense_qs = Expense.objects.filter(organization=org) if org else Expense.objects.none()
+    if business_location:
+        pay_rec_qs = pay_rec_qs.filter(business_location=business_location)
+        pay_made_qs = pay_made_qs.filter(business_location=business_location)
+        inv_qs_m = inv_qs_m.filter(business_location=business_location)
+        bill_qs_m = bill_qs_m.filter(business_location=business_location)
+        expense_qs = expense_qs.filter(business_location=business_location)
 
     cash = (org.opening_cash if org else Z) + _sum(pay_rec_qs, 'amount') - _sum(pay_made_qs, 'amount')
     opening = ((org.opening_cash if org else Z) + _sum(pay_rec_qs.filter(date__lt=start), 'amount')
@@ -3067,22 +3112,42 @@ def dashboard(start, end, org=None):
 
     bucket(pay_rec_qs.filter(date__range=(start, end)).values_list('date', 'amount'), c_in)
     bucket(pay_made_qs.filter(date__range=(start, end)).values_list('date', 'amount'), c_out)
-    bucket(inv_qs_m.filter(status='sent', date__range=(start, end)).values_list('date', 'subtotal'), rev_m)
-    bucket(bill_qs_m.filter(status='open', date__range=(start, end)).values_list('date', 'subtotal'), exp_m)
+    revenue_rows = list(
+        inv_qs_m.filter(
+            status__in=POSTED_INVOICE_STATUSES, date__range=(start, end)
+        ).values_list('date', 'subtotal')
+    )
+    expense_rows = list(
+        expense_qs.filter(date__range=(start, end)).values_list('date', 'amount')
+    )
+    bucket(revenue_rows, rev_m)
+    bucket(expense_rows, exp_m)
     labels = [date(y, m, 1).strftime('%b %y') for y, m in months]
 
     mix = {}
     from .models import InvoiceLine
     inv_line_qs = InvoiceLine.objects.filter(invoice__organization=org) if org else InvoiceLine.objects.none()
-    for cat, amt in inv_line_qs.filter(invoice__status='sent', invoice__date__range=(start, end)).values_list('item__category', 'taxable'):
+    if business_location:
+        inv_line_qs = inv_line_qs.filter(invoice__business_location=business_location)
+    for cat, amt in inv_line_qs.filter(
+        invoice__status__in=POSTED_INVOICE_STATUSES,
+        invoice__date__range=(start, end)
+    ).values_list('item__category', 'taxable'):
         key = cat or 'Uncategorised'
         mix[key] = mix.get(key, Z) + amt
 
     top = {}
-    for name, amt in inv_qs_m.filter(status='sent', date__range=(start, end)).values_list('customer__name', 'subtotal'):
+    for name, amt in inv_qs_m.filter(
+        status__in=POSTED_INVOICE_STATUSES, date__range=(start, end)
+    ).values_list('customer__name', 'subtotal'):
         top[name] = top.get(name, Z) + amt
 
-    p_inv = list(invoice_qs(org=org).filter(status='sent', date__range=(start, end)))
+    p_inv_qs = invoice_qs(org=org).filter(
+        status__in=POSTED_INVOICE_STATUSES, date__range=(start, end)
+    )
+    if business_location:
+        p_inv_qs = p_inv_qs.filter(business_location=business_location)
+    p_inv = list(p_inv_qs)
     count = len(p_inv)
     gross = sum((i.total for i in p_inv), Z)
     paid_cnt = sum(1 for i in p_inv if i.total - q2(i.paid_sum) <= 0)
@@ -3111,7 +3176,10 @@ def dashboard(start, end, org=None):
         'payables': {'total': pay_total, 'overdue': pay_over},
         'cash': {'opening': opening, 'incoming': sum(c_in, Z), 'outgoing': sum(c_out, Z),
                  'closing': opening + sum(c_in, Z) - sum(c_out, Z), 'labels': labels, 'in': c_in, 'out': c_out},
-        'monthly': {'labels': labels, 'revenue': rev_m, 'expenses': exp_m},
+        'monthly': {
+            'labels': labels, 'revenue': rev_m, 'expenses': exp_m,
+            'has_data': bool(revenue_rows or expense_rows),
+        },
         'mix': [{'label': k, 'value': v} for k, v in sorted(mix.items(), key=lambda x: -x[1])],
         'aging': {'receivable': _aging(inv_open, today), 'payable': _aging(bill_open, today)},
         'top_customers': [{'name': k, 'value': v} for k, v in sorted(top.items(), key=lambda x: -x[1])[:5]],
@@ -3832,10 +3900,51 @@ def post_payment_made_journal(pay, user):
         items, user, org=org, business_location=pay.business_location,
     )
 
+@transaction.atomic
+def reverse_expense_bank_transaction(exp):
+    transactions = BankTransaction.objects.filter(
+        matched_entity_type='expense', matched_entity_id=exp.pk
+    ).select_related('bank_account')
+    for bank_txn in transactions:
+        bank_account = BankAccount.objects.select_for_update().filter(pk=bank_txn.bank_account_id).first()
+        if bank_account:
+            adjustment = bank_txn.withdrawal - bank_txn.deposit
+            bank_account.current_balance += adjustment
+            bank_account.bank_balance += adjustment
+            bank_account.save(update_fields=['current_balance', 'bank_balance'])
+        bank_txn.delete()
+
+@transaction.atomic
 def post_expense_journal(exp, user):
     """Debit Expense Account, Debit Input Taxes (if any), Credit Bank/Cash."""
     org = getattr(exp, 'organization', None)
+    bank_account = exp.bank_account
     acc_code = '1000' if 'cash' in (exp.paid_through or '').lower() else '1010'
+    if bank_account:
+        bank_account = BankAccount.objects.select_for_update().get(pk=bank_account.pk)
+        if bank_account.gl_account_id:
+            acc_code = bank_account.gl_account
+        bank_account.current_balance -= exp.total
+        bank_account.bank_balance -= exp.total
+        bank_account.save(update_fields=['current_balance', 'bank_balance'])
+        BankTransaction.objects.create(
+            organization=org,
+            business_location=exp.business_location,
+            bank_account=bank_account,
+            date=exp.date,
+            description=f'Expense {exp.number} - {exp.notes or exp.expense_account.name}',
+            reference=exp.reference or exp.number,
+            transaction_type='Expense',
+            payee=exp.vendor.name if exp.vendor_id else '',
+            location=exp.location or bank_account.branch_name,
+            withdrawal=exp.total,
+            deposit=Decimal('0.00'),
+            balance=bank_account.current_balance,
+            category_account=exp.expense_account,
+            status='categorized',
+            matched_entity_type='expense',
+            matched_entity_id=exp.pk,
+        )
     items = [
         (exp.expense_account, exp.amount, Decimal('0.00'), f'Expense {exp.number} - {exp.notes or exp.expense_account.name}'),
         (acc_code, Decimal('0.00'), exp.total, f'Expense {exp.number} payment')

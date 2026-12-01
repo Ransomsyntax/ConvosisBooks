@@ -1241,6 +1241,9 @@ class Expense(models.Model):
     tax_amount = models.DecimalField(default=Decimal('0.00'), **MONEY)
     total = models.DecimalField(**MONEY)
     paid_through = models.CharField(max_length=80, default='Bank Account')
+    bank_account = models.ForeignKey(
+        BankAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name='expenses'
+    )
     reference = models.CharField(max_length=80, blank=True)
     notes = models.TextField(blank=True)
     is_tax_deductible = models.BooleanField(default=True)
@@ -1709,6 +1712,7 @@ class BankStatementBatch(models.Model):
     bank_account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='statement_batches')
     batch_number = models.CharField(max_length=50, unique=True)
     filename = models.CharField(max_length=255)
+    original_file = models.FileField(upload_to='bank_statements/%Y/%m/', blank=True)
     source = models.CharField(max_length=30, default='csv_import')
     imported_at = models.DateTimeField(auto_now_add=True)
     total_rows = models.PositiveIntegerField(default=0)
@@ -2949,12 +2953,12 @@ class PDFTemplate(models.Model):
         ('retainer-invoices', 'Retainer Invoices'),
         ('delivery-challans', 'Delivery Challans'),
         ('credit-notes', 'Credit Notes'),
-        ('payments-received', 'Payments Received'),
         ('purchase-orders', 'Purchase Orders'),
         ('bills', 'Bills'),
         ('expenses', 'Expenses'),
-        ('vendor-credits', 'Vendor Credits'),
+        ('payments-received', 'Payments Received'),
         ('payments-made', 'Payments Made'),
+        ('vendor-credits', 'Vendor Credits'),
     ]
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='pdf_template_records')

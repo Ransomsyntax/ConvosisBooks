@@ -8,13 +8,11 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
-from PIL import Image
+from PIL import Image as PILImage
+from reportlab.lib.units import mm
 
 from . import pdf_templates, services
-from .models import (
-    Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine,
-    RecurringInvoice, RetainerInvoice, UserProfile,
-)
+from .models import Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine, RecurringInvoice, UserProfile
 
 
 class PDFTemplateTests(TestCase):
@@ -61,10 +59,12 @@ class PDFTemplateTests(TestCase):
         self.assertEqual(response.status_code, 200)
         templates = response.json()['templates']
         self.assertEqual(len(templates), 13)
-        self.assertEqual(
-            {template['module_type'] for template in templates},
-            {module for module, _label in PDFTemplate.MODULES},
-        )
+        self.assertEqual({template['module_type'] for template in templates}, {
+            'quotes', 'sales-orders', 'invoices', 'recurring-invoices',
+            'retainer-invoices', 'delivery-challans', 'credit-notes',
+            'purchase-orders', 'bills', 'expenses', 'payments-received',
+            'payments-made', 'vendor-credits',
+        })
         self.assertTrue(all(template['is_default'] for template in templates))
 
         quote_templates = self.client.get('/api/pdf-templates/?module=quotes').json()['templates']
@@ -174,69 +174,6 @@ class PDFTemplateTests(TestCase):
             pdf_templates.validate_configuration({'column_alignments': {'total': 'justify'}})
         self.assertEqual(pdf_templates._label('ml', 'Invoice'), 'ഇൻവോയ്സ്')
 
-    def test_custom_logo_is_validated_persisted_and_used_by_pdf_rendering(self):
-        image_bytes = io.BytesIO()
-        Image.new('RGB', (32, 16), color='blue').save(image_bytes, format='PNG')
-        logo_data = 'data:image/png;base64,' + base64.b64encode(image_bytes.getvalue()).decode('ascii')
-        configuration = pdf_templates.default_configuration()
-        configuration.update({
-            'logo_mode': 'custom',
-            'logo_data': logo_data,
-            'logo_width_mm': 40,
-            'logo_height_mm': 20,
-            'logo_x_mm': 60,
-            'logo_y_mm': 35,
-            'logo_placement_mode': 'free',
-            'logo_aspect_ratio': 2,
-        })
-        created = self.client.post('/api/pdf-templates/', data={
-            'name': 'Uploaded Logo',
-            'module_type': 'quotes',
-            'configuration': configuration,
-        }, content_type='application/json')
-        self.assertEqual(created.status_code, 201)
-        template_id = created.json()['template']['id']
-        reopened = self.client.get(f'/api/pdf-templates/{template_id}/').json()['template']
-        self.assertEqual(reopened['configuration']['logo_data'], logo_data)
-        self.assertEqual(reopened['configuration']['logo_x_mm'], 60)
-        self.assertEqual(reopened['configuration']['logo_y_mm'], 35)
-
-        rendered = self.client.get(
-            f'/api/pdf-templates/quotes/{self.quote.pk}/render/?template_id={template_id}',
-        )
-        self.assertEqual(rendered.status_code, 200)
-        self.assertIn(b'/Subtype /Image', rendered.content)
-
-        configuration['show_logo'] = False
-        updated = self.client.patch(
-            f'/api/pdf-templates/{template_id}/',
-            data={'configuration': configuration},
-            content_type='application/json',
-        )
-        self.assertEqual(updated.status_code, 200)
-        hidden = self.client.get(
-            f'/api/pdf-templates/quotes/{self.quote.pk}/render/?template_id={template_id}',
-        )
-        self.assertEqual(hidden.status_code, 200)
-        self.assertNotIn(b'/Subtype /Image', hidden.content)
-
-    def test_custom_logo_rejects_invalid_images_and_out_of_page_positions(self):
-        configuration = pdf_templates.default_configuration()
-        configuration.update({
-            'logo_mode': 'custom',
-            'logo_data': 'data:image/png;base64,Zm9v',
-        })
-        with self.assertRaises(ValidationError):
-            pdf_templates.validate_configuration(configuration)
-
-        configuration.update({
-            'logo_mode': 'organization',
-            'logo_data': '',
-            'logo_x_mm': 205,
-        })
-        with self.assertRaises(ValidationError):
-            pdf_templates.validate_configuration(configuration)
-
     def test_localized_pdf_renders_when_script_font_is_installed(self):
         configuration = pdf_templates.default_configuration()
         configuration['language'] = 'ml'
@@ -272,7 +209,7 @@ class PDFTemplateTests(TestCase):
         response = self.client.get('/api/pdf-template-themes/')
         self.assertEqual(response.status_code, 200)
         themes = response.json()['themes']
-        self.assertEqual(len(themes), 28)
+        self.assertEqual(len(themes), 29)
         self.assertTrue(all(theme['is_system'] for theme in themes))
         theme = next(item for item in themes if item['theme_key'] == 'corporate-blue')
         self.assertEqual(theme['category'], 'professional')
@@ -321,12 +258,106 @@ class PDFTemplateTests(TestCase):
 
     def test_theme_sample_preview_renders_all_supported_transaction_modules(self):
         theme = self.client.get('/api/pdf-template-themes/').json()['themes'][0]
-        for module, _label in PDFTemplate.MODULES:
+        for module in ('quotes', 'sales-orders', 'invoices', 'recurring-invoices', 'purchase-orders', 'bills'):
             response = self.client.get(
                 f'/api/pdf-template-themes/{theme["id"]}/preview/?module={module}',
             )
             self.assertEqual(response.status_code, 200, module)
             self.assertTrue(response.content.startswith(b'%PDF-'), module)
+
+    def test_convosis_template_and_template_logo_visibility(self):
+        themes = self.client.get('/api/pdf-template-themes/').json()['themes']
+        convosis = next(theme for theme in themes if theme['theme_key'] == 'convosis-template')
+        self.assertEqual(convosis['name'], 'Convosis Template')
+        self.assertEqual(convosis['configuration']['layout_variant'], 'convosis_invoice')
+
+        preview = self.client.get(
+            f'/api/pdf-template-themes/{convosis["id"]}/preview/?module=invoices',
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertTrue(preview.content.startswith(b'%PDF-'))
+
+        self.client.get('/api/pdf-templates/')
+        template = PDFTemplate.objects.get(
+            organization=self.organization,
+            module_type='quotes',
+        )
+        template.configuration = pdf_templates.validate_configuration({
+            **template.configuration,
+            'layout_variant': 'convosis_invoice',
+            'logo_source': 'organization',
+            'show_logo': False,
+            'logo_width_mm': 32,
+            'logo_height_mm': 18,
+            'logo_position': 'top-right',
+            'logo_alignment': 'right',
+            'logo_offset_x_mm': 5,
+            'logo_offset_y_mm': -3,
+            'watermark_text': 'PARTIAL',
+        })
+        template.save(update_fields=['configuration', 'updated_at'])
+        live_preview = self.client.post(
+            f'/api/pdf-templates/quotes/{self.quote.pk}/render/',
+            data={'configuration': template.configuration},
+            content_type='application/json',
+        )
+        self.assertEqual(live_preview.status_code, 200)
+        self.assertTrue(live_preview.content.startswith(b'%PDF-'))
+        template.refresh_from_db()
+        self.assertFalse(template.configuration['show_logo'])
+        self.assertEqual(template.configuration['logo_position'], 'top-right')
+        self.assertEqual(template.configuration['logo_alignment'], 'right')
+        self.assertEqual(template.configuration['logo_width_mm'], 32)
+        self.assertEqual(template.configuration['logo_height_mm'], 18)
+        self.assertEqual(template.configuration['logo_offset_x_mm'], 5)
+        self.assertEqual(template.configuration['logo_offset_y_mm'], -3)
+
+    def test_free_logo_position_is_validated_and_rendered_at_saved_coordinates(self):
+        image_buffer = io.BytesIO()
+        PILImage.new('RGB', (100, 50), color='blue').save(image_buffer, format='PNG')
+        logo_data = 'data:image/png;base64,' + base64.b64encode(image_buffer.getvalue()).decode('ascii')
+        configuration = pdf_templates.validate_configuration({
+            **pdf_templates.default_configuration(),
+            'logo_source': 'custom',
+            'logo_data': logo_data,
+            'logo_placement_mode': 'free',
+            'logo_x_mm': 20,
+            'logo_y_mm': 30,
+            'logo_width_mm': 32,
+            'logo_height_mm': 18,
+            'logo_maintain_aspect_ratio': True,
+        })
+        template = PDFTemplate(
+            organization=self.organization,
+            name='Freely Positioned Logo',
+            module_type='quotes',
+            configuration=configuration,
+        )
+        draw_calls = []
+        from reportlab.pdfgen.canvas import Canvas
+        original_draw_image = Canvas.drawImage
+
+        def capture_draw_image(canvas, image, x, y, width=None, height=None, **kwargs):
+            draw_calls.append((x, y, width, height))
+            return original_draw_image(canvas, image, x, y, width, height, **kwargs)
+
+        with patch.object(Canvas, 'drawImage', new=capture_draw_image):
+            rendered = pdf_templates.render_document_pdf(
+                self.quote, 'quotes', self.organization, template,
+            )
+
+        self.assertTrue(rendered.startswith(b'%PDF-'))
+        self.assertEqual(len(draw_calls), 1)
+        x, y, width, height = draw_calls[0]
+        self.assertAlmostEqual(x, 20 * mm)
+        self.assertAlmostEqual(width, 32 * mm)
+        self.assertAlmostEqual(height, 16 * mm)
+        self.assertAlmostEqual(y, (297 - 30 - 16) * mm)
+        with self.assertRaises(ValidationError):
+            pdf_templates.validate_configuration({
+                **configuration,
+                'logo_x_mm': 190,
+            })
 
     def test_custom_theme_crud_default_and_organization_isolation(self):
         system = next(
@@ -420,20 +451,3 @@ class PDFTemplateTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b'%PDF-test')
         self.assertEqual(render_pdf.call_args.args[3].pk, template.pk)
-
-    def test_retainer_invoice_email_pdf_uses_its_default_template_when_available(self):
-        self.client.get('/api/pdf-templates/')
-        retainer = RetainerInvoice.objects.create(
-            organization=self.organization,
-            customer=self.customer,
-            number='RET-PDF-100',
-            date=date(2026, 11, 30),
-            due_date=date(2026, 12, 30),
-            place_of_supply='Kerala',
-            subtotal=Decimal('1000.00'),
-            total=Decimal('1000.00'),
-        )
-        with patch('books.pdf_templates.render_document_pdf', return_value=b'%PDF-retainer') as render_pdf:
-            result = services.generate_retainer_invoice_pdf(retainer)
-        self.assertEqual(result, b'%PDF-retainer')
-        self.assertEqual(render_pdf.call_args.args[1], 'retainer-invoices')

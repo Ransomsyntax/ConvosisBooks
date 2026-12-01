@@ -1712,6 +1712,7 @@ class BankStatementBatch(models.Model):
     bank_account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='statement_batches')
     batch_number = models.CharField(max_length=50, unique=True)
     filename = models.CharField(max_length=255)
+    original_file = models.FileField(upload_to='bank_statements/%Y/%m/', blank=True)
     source = models.CharField(max_length=30, default='csv_import')
     imported_at = models.DateTimeField(auto_now_add=True)
     total_rows = models.PositiveIntegerField(default=0)

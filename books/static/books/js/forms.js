@@ -9328,7 +9328,20 @@ async function journalForm(id) {
           ${fld({ name: 'reference', label: 'Reference#', value: rec ? (rec.reference || '') : '', ph: 'Reference number' })}
           ${fld({ name: 'reporting_method', label: 'Reporting Method', type: 'select', opts: [['accrual_cash','Accrual and Cash'],['accrual','Accrual Only'],['cash','Cash Only']], value: rec ? (rec.reporting_method || 'accrual_cash') : 'accrual_cash', req: true })}
           ${fld({ name: 'currency', label: 'Currency', type: 'select', opts: [['INR','INR - Indian Rupee'], ...((Array.isArray(currencies)?currencies:[]).filter(c=>c.code!=='INR').map(c=>[c.code,`${c.code} - ${c.name||''}`]))], value: rec ? (rec.currency || 'INR') : 'INR', req: true })}
-          ${businessLocationSelectHtml(journalLocations, journalBusinessLocationId, 'jrn-business-location')}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 16px;margin-bottom:16px;align-items:start;">
+          <div style="display:flex;flex-direction:column;gap:5px;min-width:0;">
+            <label class="zb-form-label" for="jrn-business-location">Branch</label>
+            <select class="in" id="jrn-business-location" name="branch_id" aria-label="Branch">
+              <option value="">${journalLocations.length ? 'Select Branch...' : 'No branches available'}</option>
+              ${journalLocations.map(location => `<option value="${location.id}" ${String(location.id) === String(journalBusinessLocationId || '') ? 'selected' : ''}>${esc(location.name)}${location.is_default ? ' (Default)' : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;min-width:0;">
+            <label class="zb-form-label" for="jrnAttachments">Attachments</label>
+            <input type="file" id="jrnAttachments" name="jrnAttachments" multiple accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv,.doc,.docx" class="in" style="width:100%;box-sizing:border-box;">
+            <div class="sub">Maximum 5 files, 10 MB per file.</div>
+          </div>
         </div>
         <div style="font-weight:600;margin-bottom:8px;color:var(--tx);">Journal Debits & Credits</div>
         <div style="display:grid;grid-template-columns:2.2fr 2fr 1.8fr 1.3fr 1.3fr 36px;gap:8px;font-weight:600;font-size:12px;color:var(--tx-muted);padding-bottom:4px;border-bottom:1px solid var(--bd);">
@@ -9336,11 +9349,6 @@ async function journalForm(id) {
         </div>
         <div id="jrn-lines" style="margin-top:8px;">${renderLines()}</div>
         <button type="button" class="btn" id="add-jrn-line" style="margin-top:6px;">+ Add Line</button>
-        <div style="margin-top:14px;padding:10px 0;">
-          <label class="zb-form-label" for="jrnAttachments">Attachments</label>
-          <input type="file" id="jrnAttachments" name="jrnAttachments" multiple accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv,.doc,.docx" class="in" style="max-width:420px;">
-          <div class="sub" style="margin-top:4px;">Maximum 5 files, 10 MB per file.</div>
-        </div>
         <div style="display:flex;justify-content:flex-end;gap:24px;margin-top:14px;padding:10px 14px;background:var(--surface-glass-subtle);border-radius:8px;border:1px solid var(--bd);">
           <div>Total Debits: <b id="jrn-tot-deb">₹0.00</b></div>
           <div>Total Credits: <b id="jrn-tot-cred">₹0.00</b></div>
@@ -9357,6 +9365,7 @@ async function journalForm(id) {
   });
 
   const form = $('#jrn-form', m.el);
+  const uploadedAttachmentKeys = new Set();
   function updateTotals() {
     let totD = 0, totC = 0;
     $$('.line-deb', form).forEach(inp => totD += num(inp.value));
@@ -9413,7 +9422,7 @@ async function journalForm(id) {
     const dt = $('input[name="date"]', form).value;
     const ref = $('input[name="reference"]', form).value;
     const journalNumber = $('input[name="number"]', form)?.value.trim();
-    const notes = $('input[name="notes"]', form).value;
+    const notes = $('textarea[name="notes"]', form).value;
     if (!notes.trim()) {
       showErrors(form, { notes: 'Notes are required.' }, 'Notes are required.');
       $('textarea[name="notes"]', form)?.focus();
@@ -9440,12 +9449,24 @@ async function journalForm(id) {
       }
     }
     try {
+      const files = $('input[name="jrnAttachments"]', form)?.files || $('#jrnAttachments', form)?.files;
+      const isEditing = !!id;
+      if (files && files.length > 5) throw new ApiErr(400, { attachments: 'Maximum 5 files are allowed.' });
+      if (files) {
+        for (const file of Array.from(files)) {
+          if (file.size > 10 * 1024 * 1024) {
+            throw new ApiErr(400, { attachments: `${file.name} exceeds 10 MB.` });
+          }
+        }
+      }
+      const createDraftForAttachment = !id && status === 'published' && files && files.length > 0;
+      const publishAfterUpdate = isEditing && status === 'published';
       const payload = {
         date: dt,
         number: journalNumber,
         reference: ref,
         notes,
-        status,
+        status: createDraftForAttachment ? 'draft' : status,
         reverse_journal_date: reverseDate,
         publish_reverse_on_date: publishReverseOnDate,
         reporting_method: reportingMethod,
@@ -9456,19 +9477,27 @@ async function journalForm(id) {
       let saved;
       if (id) saved = await api(`manual-journals/${id}/`, { method: 'PUT', body: payload });
       else saved = await api('manual-journals/', { method: 'POST', body: payload });
-      const files = $('input[name="jrnAttachments"]', form)?.files || $('#jrnAttachments', form)?.files;
+      if (!id && saved.id) id = saved.id;
       if (files && files.length) {
-        if (files.length > 5) throw new ApiErr(400, { attachments: 'Maximum 5 files are allowed.' });
         for (const file of Array.from(files)) {
-          if (file.size > 10 * 1024 * 1024) throw new ApiErr(400, { attachments: `${file.name} exceeds 10 MB.` });
+          if (uploadedAttachmentKeys.has(file)) continue;
           const formData = new FormData();
           formData.append('file', file);
           formData.append('entity_type', 'manual_journal');
           formData.append('entity_id', saved.id || id);
-          await fetch('/api/attachments/', { method: 'POST', headers: { 'X-CSRFToken': csrf() }, body: formData });
+          const response = await fetch('/api/attachments/', { method: 'POST', headers: { 'X-CSRFToken': csrf() }, body: formData });
+          if (!response.ok) {
+            throw new ApiErr(response.status, {
+              attachments: `${file.name} could not be uploaded (HTTP ${response.status}).`
+            });
+          }
+          uploadedAttachmentKeys.add(file);
         }
       }
-      toast(status === 'draft' ? 'Journal saved as draft' : (id ? 'Journal voucher updated and published' : 'Journal voucher published'));
+      if (publishAfterUpdate || createDraftForAttachment) {
+        await api(`manual-journals/${id}/publish/`, { method: 'POST', body: {} });
+      }
+      toast(status === 'draft' ? 'Journal saved as draft' : (isEditing ? 'Journal voucher updated and published' : 'Journal voucher published'));
       m.close();
       refresh();
     } catch (err) {
@@ -10352,15 +10381,22 @@ async function unmatchBankTransactionModal(txnId, onDone) {
 }
 
 async function quickCategorizeModal(txnId, onDone) {
-  const [txn, accounts, customers, vendors] = await Promise.all([
-    api(`bank-transactions/${txnId}/`),
-    api('lookup/accounts/').catch(() => []),
-    api('lookup/customers/').catch(() => []),
-    api('lookup/vendors/').catch(() => [])
-  ]);
+  let txn, accounts, customers, vendors;
+  try {
+    [txn, accounts, customers, vendors] = await Promise.all([
+      api(`bank-transactions/${txnId}/`),
+      api('lookup/accounts/').catch(() => []),
+      api('lookup/customers/').catch(() => []),
+      api('lookup/vendors/').catch(() => [])
+    ]);
+  } catch (err) {
+    toast(err.message || 'Could not load the bank transaction.', 'err');
+    return;
+  }
 
   const isDeposit = num(txn.deposit) > 0;
   const amt = isDeposit ? txn.deposit : txn.withdrawal;
+  let categorized = false;
 
   const defaultTypes = isDeposit
     ? [['Customer Payment', 'Customer Payment'], ['Interest Income', 'Interest Income'], ['Sales Receipt', 'Sales Receipt'], ['Other Deposit', 'Other Deposit']]
@@ -10383,12 +10419,16 @@ async function quickCategorizeModal(txnId, onDone) {
       ${fld({ name: 'location', label: 'Branch / Location', value: txn.location || 'HO Kottayam' })}
       ${fld({ name: 'notes', label: 'Notes & Narration', type: 'textarea', value: txn.notes || '' })}
     </div>`,
+    onClose: () => {
+      if (!categorized) return;
+      if (onDone) onDone(); else refresh();
+    },
     submit: 'Categorize & Post',
     onSubmit: async d => {
       d.category_account = Number(d.category_account);
       await api(`banking/quick-categorize/${txnId}/`, { method: 'POST', body: d });
       toast('Transaction categorized and posted to ledger');
-      if (onDone) onDone(); else refresh();
+      categorized = true;
     }
   });
 }
@@ -10427,7 +10467,7 @@ async function statementImportWizardModal(defaultAccId) {
     return bankAccountForm();
   }
 
-  const selAcc = defaultAccId || bankAccs[0].id;
+  const selAcc = defaultAccId || '';
 
   const m = Modal.open({
     title: 'Import Bank Statement Wizard',
@@ -10446,7 +10486,8 @@ async function statementImportWizardModal(defaultAccId) {
           <div class="fg s6">
             <label>1. Select Bank Account</label>
             <select class="in" id="wiz-acc-sel">
-              ${bankAccs.map(a => `<option value="${a.id}" ${a.id == selAcc ? 'selected' : ''}>${esc(a.name)} (${esc(a.bank_name || 'Bank')})</option>`).join('')}
+              <option value="" ${selAcc ? '' : 'selected'}>Select bank account</option>
+              ${bankAccs.map(a => `<option value="${a.id}" ${String(a.id) === String(selAcc) ? 'selected' : ''}>${esc(a.name)} (${esc(a.bank_name || 'Bank')})</option>`).join('')}
             </select>
           </div>
           <div class="fg s6">
@@ -10461,11 +10502,12 @@ async function statementImportWizardModal(defaultAccId) {
 
         <div style="border:2px dashed var(--bd-glass);border-radius:10px;padding:24px;text-align:center;background:var(--surface-glass-subtle);margin-bottom:16px;">
           <div style="font-size:28px;margin-bottom:8px;">📄</div>
-          <div style="font-weight:700;font-size:14px;color:var(--tx);margin-bottom:4px;">Upload Statement File (CSV, XLS, XLSX)</div>
+          <div style="font-weight:700;font-size:14px;color:var(--tx);margin-bottom:4px;">Upload Statement File (CSV)</div>
           <div class="sub" style="font-size:12px;margin-bottom:14px;">Supports standard Indian bank statements (HDFC, ICICI, SBI, Kotak, Axis, etc.)</div>
-          <input type="file" id="wiz-file-inp" accept=".csv,.xlsx,.xls,.txt" style="display:none;">
+          <input type="file" id="wiz-file-inp" accept=".csv,text/csv,application/csv" style="display:none;">
           <button type="button" class="btn p" id="wiz-choose-file-btn">Choose File...</button>
           <div id="wiz-file-name" style="font-size:12px;color:var(--accent);margin-top:8px;font-weight:600;"></div>
+          <div id="wiz-file-error" role="alert" style="font-size:12px;color:#b91c1c;margin-top:6px;"></div>
         </div>
 
         <div id="wiz-preview-section" style="display:none;margin-top:16px;">
@@ -10501,7 +10543,15 @@ async function statementImportWizardModal(defaultAccId) {
   const fileInp = $('#wiz-file-inp', m.el);
   const chooseBtn = $('#wiz-choose-file-btn', m.el);
   const submitBtn = $('#wiz-import-submit-btn', m.el);
+  const accountSelect = $('#wiz-acc-sel', m.el);
   let selectedFile = null;
+  let fileParsed = false;
+
+  function updateWizardSubmit(message = '') {
+    const error = $('#wiz-file-error', m.el);
+    if (error) error.textContent = message || (selectedFile && !accountSelect.value ? 'Select a bank account before importing.' : '');
+    submitBtn.disabled = !selectedFile || !fileParsed || !accountSelect.value || Boolean(message);
+  }
 
   if (chooseBtn && fileInp) {
     chooseBtn.addEventListener('click', () => fileInp.click());
@@ -10510,7 +10560,25 @@ async function statementImportWizardModal(defaultAccId) {
   fileInp.addEventListener('change', e => {
     const file = e.target.files[0];
     if (!file) return;
+    const extension = file.name.split('.').pop().toLowerCase();
+    const fileError = extension === 'pdf' || file.type === 'application/pdf'
+      ? 'PDF files are not supported. Choose a CSV bank statement.'
+      : extension !== 'csv'
+        ? 'Unsupported file format. Choose a CSV bank statement.'
+        : file.size > 25 * 1024 * 1024
+          ? 'Bank statement files must be 25 MB or smaller.'
+          : '';
+    if (fileError) {
+      e.target.value = '';
+      selectedFile = null;
+      fileParsed = false;
+      $('#wiz-preview-section', m.el).style.display = 'none';
+      updateWizardSubmit(fileError);
+      return;
+    }
     selectedFile = file;
+    fileParsed = false;
+    updateWizardSubmit();
     $('#wiz-file-name', m.el).textContent = `Selected: ${file.name} (${Math.round(file.size / 1024)} KB)`;
     $('#wiz-preview-section', m.el).style.display = 'block';
 
@@ -10520,7 +10588,7 @@ async function statementImportWizardModal(defaultAccId) {
         const text = ev.target.result;
         const parsed = (typeof parseCsvString === 'function') ? parseCsvString(text) : { headers: [], rows: [] };
         const headers = (parsed.headers || []).map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
-        const dateIdx = headers.findIndex(h => h.includes('date'));
+        const dateIdx = headers.findIndex(h => ['date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate'].includes(h));
         const descIdx = headers.findIndex(h => h.includes('desc') || h.includes('narr') || h.includes('remark') || h.includes('partic'));
         const refIdx = headers.findIndex(h => h.includes('ref') || h.includes('chq') || h.includes('utr'));
         const drIdx = headers.findIndex(h => h.includes('dr') || h.includes('withdr') || h.includes('debit'));
@@ -10528,6 +10596,12 @@ async function statementImportWizardModal(defaultAccId) {
         const balIdx = headers.findIndex(h => h.includes('bal'));
 
         const previewRows = (parsed.rows || []).slice(0, 5);
+        if (dateIdx < 0 || (drIdx < 0 && crIdx < 0 && !headers.some(h => h === 'amount' || h === 'total'))) {
+          throw new Error('CSV must include a transaction date and at least one debit or credit amount column.');
+        }
+        if (!parsed.rows || !parsed.rows.length) {
+          throw new Error('The CSV contains no transaction rows.');
+        }
         if (previewRows.length > 0) {
           $('#wiz-preview-tbody', m.el).innerHTML = previewRows.map(r => `
             <tr>
@@ -10541,16 +10615,25 @@ async function statementImportWizardModal(defaultAccId) {
           `).join('');
           $('#wiz-stats-txt', m.el).textContent = `${parsed.rows.length} rows detected · Ready to import`;
         }
-        submitBtn.disabled = false;
+        fileParsed = true;
+        updateWizardSubmit();
       } catch (err) {
-        submitBtn.disabled = false;
+        fileParsed = false;
+        updateWizardSubmit(err.message || 'Could not parse the CSV file.');
       }
     };
+    reader.onerror = () => updateWizardSubmit('Could not read the selected CSV file.');
     reader.readAsText(file);
   });
 
+  accountSelect.addEventListener('change', () => updateWizardSubmit());
+
   submitBtn.addEventListener('click', async () => {
     const accId = $('#wiz-acc-sel', m.el).value;
+    if (!accId) {
+      updateWizardSubmit('Select a bank account before importing.');
+      return;
+    }
     submitBtn.disabled = true;
     submitBtn.textContent = 'Importing Statement...';
     try {
@@ -10561,10 +10644,8 @@ async function statementImportWizardModal(defaultAccId) {
         fd.append('bank_account', accId);
         res = await api('banking/statement-import/', { method: 'POST', body: fd });
       } else {
-        res = await api('banking/statement-import/', {
-          method: 'POST',
-          body: { bank_account: Number(accId) }
-        });
+        updateWizardSubmit('Choose a CSV statement file before importing.');
+        return;
       }
       toast(res.message || `Statement imported! ${res.count || 0} transactions successfully ingested.`);
       m.close();
@@ -10643,7 +10724,11 @@ async function transferForm() {
 
 async function importStatementModal(baId) {
   const bankAccs = await api('lookup/bank-accounts/');
-  const selAcc = baId || (bankAccs[0] && bankAccs[0].id);
+  if (!bankAccs.length) {
+    toast('Please create a bank account first', 'err');
+    return bankAccountForm();
+  }
+  const selAcc = baId || '';
   const m = Modal.open({
     title: 'Enterprise Banking Integration & Statement Sync',
     wide: true,
@@ -10651,7 +10736,7 @@ async function importStatementModal(baId) {
       <p class="sub">Direct API bank feed synchronization with SHA-256 duplicate transaction detection, rule-based auto-reconciliation, and failed batch rollback recovery.</p>
       <div class="fg" style="margin-bottom:14px;">
         <label>Target Bank Account</label>
-        <select class="in" id="imp-ba">${opts(bankAccs.map(a => [a.id, a.name + (a.bank_name ? ` (${a.bank_name})` : '')]), selAcc)}</select>
+        <select class="in" id="imp-ba">${opts([['', 'Select bank account'], ...bankAccs.map(a => [a.id, a.name + (a.bank_name ? ` (${a.bank_name})` : '')])], selAcc)}</select>
       </div>
 
       <div class="g" style="margin-bottom:14px;">
@@ -10676,9 +10761,10 @@ async function importStatementModal(baId) {
           <div style="border:2px dashed var(--bd);border-radius:10px;padding:20px;text-align:center;background:var(--surface-glass-subtle);height:100%;">
             <div style="font-size:24px;margin-bottom:6px;">📄</div>
             <div style="font-weight:700;margin-bottom:4px;">Upload Statement File</div>
-            <div class="sub" style="font-size:12px;margin-bottom:12px;">Supports CSV, OFX, QIF, and standard bank formats</div>
-            <input type="file" id="imp-file-input" accept=".csv,.ofx,.qif" style="display:none;">
+            <div class="sub" style="font-size:12px;margin-bottom:12px;">CSV only · maximum 25 MB</div>
+            <input type="file" id="imp-file-input" accept=".csv,text/csv,application/csv" style="display:none;">
             <button type="button" class="btn" id="imp-browse-stmt-btn" style="margin-top:24px;width:100%;">Browse Statement File</button>
+            <div id="imp-file-error" role="alert" style="display:none;color:#b91c1c;font-size:12px;margin-top:8px;"></div>
           </div>
         </div>
       </div>
@@ -10693,6 +10779,20 @@ async function importStatementModal(baId) {
 
   const browseStmtBtn = $('#imp-browse-stmt-btn', m.el);
   const impFileInp = $('#imp-file-input', m.el);
+  const accountSelect = $('#imp-ba', m.el);
+  const liveSyncBtn = $('#btn-live-sync-now', m.el);
+  const fileErrorElem = $('#imp-file-error', m.el);
+  function updateImportControls(message = '') {
+    const hasAccount = Boolean(accountSelect.value);
+    if (browseStmtBtn) browseStmtBtn.disabled = !hasAccount;
+    if (liveSyncBtn) liveSyncBtn.disabled = !hasAccount;
+    if (fileErrorElem) {
+      fileErrorElem.textContent = message;
+      fileErrorElem.style.display = message ? 'block' : 'none';
+    }
+  }
+  accountSelect.addEventListener('change', () => updateImportControls());
+  updateImportControls();
   if (browseStmtBtn && impFileInp) {
     browseStmtBtn.addEventListener('click', () => impFileInp.click());
   }
@@ -10719,7 +10819,24 @@ async function importStatementModal(baId) {
   $('#imp-file-input', m.el).addEventListener('change', async e => {
     const file = e.target.files[0];
     if (!file) return;
-    const accId = $('#imp-ba', m.el).value;
+    const extension = file.name.split('.').pop().toLowerCase();
+    const fileError = extension === 'pdf' || file.type === 'application/pdf'
+      ? 'PDF files are not supported. Choose a CSV bank statement.'
+      : extension !== 'csv'
+        ? 'Unsupported file format. Choose a CSV bank statement.'
+        : file.size > 25 * 1024 * 1024
+          ? 'Bank statement files must be 25 MB or smaller.'
+          : '';
+    if (fileError) {
+      e.target.value = '';
+      updateImportControls(fileError);
+      return;
+    }
+    const accId = accountSelect.value;
+    if (!accId) {
+      updateImportControls('Select a bank account before importing.');
+      return;
+    }
     toast(`Uploading & parsing ${file.name}...`);
     try {
       const fd = new FormData();
@@ -10727,6 +10844,7 @@ async function importStatementModal(baId) {
       fd.append('bank_account', accId);
       const res = await api('banking/statement-import/', { method: 'POST', body: fd });
       toast(res.message || `Successfully imported ${res.count} transactions from ${file.name}`);
+      updateImportControls();
       m.close();
       location.hash = '#/banking/transactions';
       refresh();

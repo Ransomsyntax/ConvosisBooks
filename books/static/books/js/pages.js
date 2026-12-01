@@ -7315,7 +7315,13 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   let currentTab = initialTabId || 'dashboard';
   PAGE.reload = () => renderBankingModule(root, currentTab);
 
-  root.innerHTML = `<div class="banking-module-container"><div class="glass-card" style="padding:48px;text-align:center;color:var(--tx-muted);">${spinner} Loading Banking Workspace...</div></div>`;
+  const renderGeneration = (root._bankingRenderGeneration || 0) + 1;
+  root._bankingRenderGeneration = renderGeneration;
+  if (root._bankingClickHandler) root.removeEventListener('click', root._bankingClickHandler);
+  if (root._bankingChangeHandler) root.removeEventListener('change', root._bankingChangeHandler);
+  if (!root.querySelector('.banking-module-container')) {
+    root.innerHTML = `<div class="banking-module-container"><div class="glass-card" style="padding:48px;text-align:center;color:var(--tx-muted);">${spinner} Loading Banking Workspace...</div></div>`;
+  }
 
   const modules = [
     { id: 'dashboard', name: 'Banking Dashboard', icon: 'fa-chart-pie' },
@@ -7378,13 +7384,14 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   } catch(e) {
     console.error('Banking load error:', e);
   }
+  if (root._bankingRenderGeneration !== renderGeneration) return;
 
   let uncategorizedFeeds = allTransactions.filter(t => t.status === 'unmatched' || t.status === 'unreconciled');
   let matchedTransactions = allTransactions.filter(t => t.status === 'matched');
   let categorizedTransactions = allTransactions.filter(t => t.status === 'categorized');
   let unmatchedTransactions = allTransactions.filter(t => t.status === 'unmatched');
 
-  for (const feed of uncategorizedFeeds) {
+  await Promise.all(uncategorizedFeeds.map(async feed => {
     try {
       const sug = await api(`banking/match-suggestions/${feed.id}/`);
       if (sug && sug.suggestions && sug.suggestions.length) {
@@ -7406,13 +7413,15 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     } catch(err) {
       feed.candidate = null;
     }
-  }
+  }));
+  if (root._bankingRenderGeneration !== renderGeneration) return;
 
   const totalBankBalance = bankAccounts.reduce((sum, a) => sum + (parseFloat(a.balance) || 0), 0);
   const totalTxCount = allTransactions.length;
   const recRate = totalTxCount > 0 ? (((matchedTransactions.length + categorizedTransactions.length) / totalTxCount) * 100).toFixed(1) : '100.0';
   const autoMatchReadyCount = uncategorizedFeeds.filter(f => f.candidate).length;
   const spotlightCandidate = uncategorizedFeeds.find(f => f.candidate);
+  const selectedTransactionAccount = root.dataset.bankingTransactionAccount || 'ALL';
 
   root.innerHTML = `
     <div class="banking-module-container">
@@ -7613,8 +7622,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
             <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Master ledger of raw bank feeds and mapped transactions</div>
           </div>
           <select id="bnkTxFilterAccount" class="in" style="font-size:12px;height:32px;min-width:200px;">
-            <option value="ALL">All Bank Accounts</option>
-            ${bankAccounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}
+            <option value="ALL" ${selectedTransactionAccount === 'ALL' ? 'selected' : ''}>All Bank Accounts</option>
+            ${bankAccounts.map(a => `<option value="${a.id}" ${String(a.id) === String(selectedTransactionAccount) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
           </select>
         </div>
         <div class="glass-card" style="overflow-x:auto;">
@@ -7832,23 +7841,25 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       <div id="bnk-panel-import-bank-statements" class="bnk-panel" style="display:${currentTab === 'import-bank-statements' ? 'block' : 'none'};">
         <div style="margin-bottom:16px;">
           <h2 style="font-size:18px;font-weight:700;color:var(--tx);margin:0;">Import Bank Statements</h2>
-          <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Upload CSV, OFX, or MT940 bank statement files into Convosis Books</div>
+          <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Upload a CSV bank statement into Convosis Books</div>
         </div>
 
         <div class="glass-card" style="padding:12px 16px;margin-bottom:12px;display:flex;align-items:center;gap:10px;">
           <label style="font-size:12px;font-weight:600;">Bank Account</label>
           <select id="bnkImportAccountSelect" class="in" style="max-width:320px;font-size:12px;">
+            <option value="" selected>Select bank account</option>
             ${bankAccounts.map(account => `<option value="${account.id}">${esc(account.name)} (${esc(account.number)})</option>`).join('')}
           </select>
         </div>
+        <div id="bnkImportValidation" role="alert" aria-live="polite" style="display:none;color:#b91c1c;font-size:12px;margin:-6px 0 12px;"></div>
 
         <div class="banking-drop-zone" id="bnkDropZone">
-          <input type="file" id="bnkFileInput" style="display:none;" accept=".csv,.ofx,.qbo"/>
+          <input type="file" id="bnkFileInput" style="display:none;" accept=".csv,text/csv,application/csv"/>
           <div style="width:64px;height:64px;margin:0 auto 12px;border-radius:50%;background:rgba(37,99,235,0.1);display:grid;place-items:center;color:#2563eb;font-size:26px;">
             <i class="fa-solid fa-cloud-arrow-up"></i>
           </div>
-          <div style="font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px;">Drag and drop bank statement files here</div>
-          <div style="font-size:12px;color:var(--tx-muted);margin-bottom:14px;">Supports .CSV, .OFX, .QBO format up to 25MB</div>
+          <div style="font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px;">Choose a bank statement CSV file</div>
+          <div style="font-size:12px;color:var(--tx-muted);margin-bottom:14px;">CSV only · maximum 25 MB</div>
           <button type="button" class="btn p" id="bnkBrowseFilesBtn" style="font-size:12px;padding:6px 16px;">Browse Files</button>
         </div>
 
@@ -7856,7 +7867,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
           <span style="font-size:12.5px;font-weight:700;color:#059669;display:flex;align-items:center;gap:6px;">
             <i class="fa-solid fa-file-csv"></i> Statement Loaded: <span id="bnkLoadedFileName">statement.csv</span>
           </span>
-          <button type="button" class="btn" id="bnkProcessImportBtn" style="background:#10b981;color:#fff;border-color:#10b981;font-size:12px;padding:6px 14px;font-weight:600;">
+          <button type="button" class="btn" id="bnkProcessImportBtn" disabled style="background:#10b981;color:#fff;border-color:#10b981;font-size:12px;padding:6px 14px;font-weight:600;">
             Run Feed Auto-Match Process
           </button>
         </div>
@@ -8293,7 +8304,9 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         <td style="font-family:monospace;">${fmtBankDate(s.imported_at ? s.imported_at.slice(0, 10) : '')}</td>
         <td style="font-family:monospace;">${s.total_rows || s.lines || 0}</td>
         <td><span class="banking-badge-pill banking-badge-emerald">${esc(s.status || 'Processed')}</span></td>
-        <td style="text-align:right;"><button type="button" class="btn" style="font-size:11px;padding:2px 8px;color:var(--accent);">Download</button></td>
+        <td style="text-align:right;">
+          ${s.has_original_file ? `<button type="button" class="btn" data-act="download-statement" data-id="${s.id}" style="font-size:11px;padding:2px 8px;color:var(--accent);">Download</button>` : '<button type="button" class="btn" disabled title="No original upload was saved for this statement." style="font-size:11px;padding:2px 8px;">No file</button>'}
+        </td>
       </tr>
     `).join('');
   }
@@ -8303,7 +8316,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     const tbody = root.querySelector('#bnkAllTxTbody');
     if (!tbody) return;
 
-    const filtered = filter === 'ALL' ? allTransactions : allTransactions.filter(x => String(x.bank_account) === String(filter) || (x.bank_account && String(x.bank_account.id) === String(filter)));
+    const filtered = filter === 'ALL' ? allTransactions : allTransactions.filter(x => String(x.bank_account_id || x.bank_account) === String(filter) || (x.bank_account && String(x.bank_account.id) === String(filter)));
     if (!filtered.length) {
       tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:36px;color:var(--tx-muted);">No transactions recorded.</td></tr>`;
       return;
@@ -8550,45 +8563,11 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   }
 
   async function quickCategorize(feedId) {
-    let accounts = [];
     try {
-      const res = await api('accounts/?page_size=200');
-      accounts = (res && res.results) ? res.results : (Array.isArray(res) ? res : []);
-    } catch (_) {}
-    formModal({
-      title: 'Categorize Bank Transaction',
-      wide: false,
-      body: `
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <label class="zb-form-row fg">Category Account*
-            <select class="in" name="category_account_id" required>
-              <option value="">Select an account</option>
-              ${accounts.map(account => `<option value="${esc(account.id)}">${esc(account.name)}${account.code ? ` (${esc(account.code)})` : ''}</option>`).join('')}
-            </select>
-          </label>
-          <label class="zb-form-row fg">Payee
-            <input class="in" name="payee" placeholder="Payee or details">
-          </label>
-          <label class="zb-form-row fg">Notes
-            <textarea class="in" name="notes" rows="3"></textarea>
-          </label>
-        </div>
-      `,
-      onSubmit: async d => {
-        if (!d.category_account_id) throw new ApiErr(400, { category_account_id: 'Choose a category account.' });
-        await api(`banking/quick-categorize/${feedId}/`, {
-          method: 'POST',
-          body: {
-            category_account_id: Number(d.category_account_id),
-            payee: d.payee || '',
-            notes: d.notes || '',
-            transaction_type: d.transaction_type || 'Categorized'
-          }
-        });
-        toast('Transaction categorized and posted.', 'ok');
-        renderBankingModule(root, currentTab);
-      }
-    });
+      await quickCategorizeModal(feedId, () => renderBankingModule(root, currentTab));
+    } catch (err) {
+      toast(err.message || 'Could not open transaction categorization.', 'err');
+    }
   }
 
   async function splitCategorize(feedId, amount) {
@@ -8911,7 +8890,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     }
   }
 
-  root.addEventListener('click', async e => {
+  root._bankingClickHandler = async e => {
     const editRuleBtn = e.target.closest('[data-edit-rule]');
     if (editRuleBtn) {
       const rId = editRuleBtn.dataset.editRule;
@@ -8994,7 +8973,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       setTimeout(() => {
         const accountFilter = root.querySelector('#bnkTxFilterAccount');
         if (accountFilter) {
-          accountFilter.value = accountCard.dataset.bankingAccountCard;
+          root.dataset.bankingTransactionAccount = accountCard.dataset.bankingAccountCard;
+          accountFilter.value = root.dataset.bankingTransactionAccount;
           renderAllTransactions();
         }
       }, 0);
@@ -9094,6 +9074,10 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       }).catch(err => toast(err.message, 'err'));
       return;
     }
+    if (btn.dataset.act === 'download-statement') {
+      location.href = `/api/statement-batches/${encodeURIComponent(btn.dataset.id)}/download/`;
+      return;
+    }
 
     if (btn.id === 'bnkFinalizeReconBtn') {
       finalizeReconciliation();
@@ -9108,29 +9092,36 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
     if (btn.id === 'bnkProcessImportBtn') {
       const fileInput = root.querySelector('#bnkFileInput');
-      if (fileInput && fileInput.files && fileInput.files[0]) {
-        const formData = new FormData();
-        formData.append('file', fileInput.files[0]);
-        const importAccount = root.querySelector('#bnkImportAccountSelect')?.value;
-        if (!importAccount) {
-          toast('Please select a bank account.', 'err');
-          return;
+      const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+      const importAccount = root.querySelector('#bnkImportAccountSelect')?.value;
+      const fileError = file ? bankStatementFileError(file) : 'Choose a CSV statement file before importing.';
+      if (fileError || !importAccount) {
+        updateBankStatementImportState(fileError || 'Select a bank account before importing.');
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('bank_account', importAccount);
+      const importButton = btn;
+      importButton.disabled = true;
+      importButton.textContent = 'Importing...';
+      try {
+        const data = await api('banking/statement-import/', { method: 'POST', body: formData });
+        toast(data.message || 'Statement imported successfully', 'ok');
+        renderBankingModule(root, 'uncategorized-transactions');
+      } catch (err) {
+        toast(err.message || 'Could not import bank statement.', 'err');
+      } finally {
+        if (importButton.isConnected) {
+          importButton.textContent = 'Run Feed Auto-Match Process';
+          updateBankStatementImportState();
         }
-        formData.append('bank_account', importAccount);
-        fetch('/api/banking/statement-import/', {
-          method: 'POST',
-          headers: { 'X-CSRFToken': csrf() },
-          body: formData
-        }).then(r => r.json()).then(data => {
-          toast(data.message || 'Statement imported successfully', 'ok');
-          renderBankingModule(root, 'uncategorized-transactions');
-        }).catch(err => toast(err.message, 'err'));
-      } else {
-        toast('Please select a statement file first', 'err');
       }
       return;
     }
-  });
+  };
+  root.addEventListener('click', root._bankingClickHandler);
 
   const addAccountForm = root.querySelector('#bnkAddAccountForm');
   if (addAccountForm) {
@@ -9328,7 +9319,12 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     });
   }
 
-  root.addEventListener('change', e => {
+  root._bankingChangeHandler = e => {
+    if (e.target && e.target.id === 'bnkTxFilterAccount') {
+      root.dataset.bankingTransactionAccount = e.target.value;
+      renderAllTransactions();
+      return;
+    }
     if (e.target && (e.target.id === 'bnkReportAccountFilter' || e.target.id === 'bnkReportPeriodFilter' || e.target.id === 'bnkReportStartDate' || e.target.id === 'bnkReportEndDate')) {
       if (e.target.id === 'bnkReportPeriodFilter') {
         const customWrap = root.querySelector('#bnkReportCustomDates');
@@ -9339,7 +9335,11 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       }
       loadCashflowChart();
     }
-  });
+    if (e.target && e.target.classList && e.target.classList.contains('bnk-recon-cb')) {
+      calculateReconDifference();
+    }
+  };
+  root.addEventListener('change', root._bankingChangeHandler);
 
   const transferFormElem = root.querySelector('#bnkTransferForm');
   if (transferFormElem) {
@@ -9471,17 +9471,61 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   }
 
   const fileInput = root.querySelector('#bnkFileInput');
+  const importAccountSelect = root.querySelector('#bnkImportAccountSelect');
+  const importButton = root.querySelector('#bnkProcessImportBtn');
+
+  function bankStatementFileError(file) {
+    const extension = file.name.split('.').pop().toLowerCase();
+    if (extension === 'pdf' || file.type === 'application/pdf') {
+      return 'PDF files are not supported. Choose a CSV bank statement.';
+    }
+    if (extension !== 'csv') {
+      return 'Unsupported file format. Choose a CSV bank statement.';
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      return 'Bank statement files must be 25 MB or smaller.';
+    }
+    return '';
+  }
+
+  function updateBankStatementImportState(message = '') {
+    const validation = root.querySelector('#bnkImportValidation');
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+    const fileError = file ? bankStatementFileError(file) : '';
+    const error = message || fileError || (file && !importAccountSelect?.value
+      ? 'Select a bank account before importing.'
+      : '');
+    if (validation) {
+      validation.textContent = error;
+      validation.style.display = error ? 'block' : 'none';
+    }
+    if (importButton) importButton.disabled = !file || !importAccountSelect?.value || Boolean(error);
+  }
+
   if (fileInput) {
     fileInput.addEventListener('change', e => {
-      const file = e.target.files[0];
+      let file = e.target.files[0];
+      const fileError = file ? bankStatementFileError(file) : '';
+      if (fileError) {
+        e.target.value = '';
+        file = null;
+      }
       if (file) {
         const nameElem = root.querySelector('#bnkLoadedFileName');
         if (nameElem) nameElem.innerText = file.name;
         const preview = root.querySelector('#bnkUploadPreview');
         if (preview) preview.style.display = 'flex';
+      } else {
+        const preview = root.querySelector('#bnkUploadPreview');
+        if (preview) preview.style.display = 'none';
       }
+      updateBankStatementImportState(fileError);
     });
   }
+  if (importAccountSelect) {
+    importAccountSelect.addEventListener('change', () => updateBankStatementImportState());
+  }
+  updateBankStatementImportState();
 
   const searchInput = root.querySelector('#bnkGlobalSearch');
   if (searchInput) {
@@ -9526,12 +9570,6 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   if (reconAccSelect) {
     reconAccSelect.addEventListener('change', renderReconChecklist);
   }
-  root.addEventListener('change', e => {
-    if (e.target.classList.contains('bnk-recon-cb')) {
-      calculateReconDifference();
-    }
-  });
-
   renderDashboardAccounts();
   renderAccountsGrid();
   renderStatements();

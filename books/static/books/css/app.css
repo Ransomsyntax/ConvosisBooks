@@ -4216,20 +4216,49 @@ body.in-settings .pg {
   line-height: 0;
 }
 
-#pdfTemplateInlineLogo {
+#pdfTemplateInlineLogoBox {
   position: absolute;
   z-index: 3;
   display: none;
-  object-fit: contain;
   cursor: move;
   touch-action: none;
-  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, .12));
-  pointer-events: auto;
+  box-sizing: border-box;
+  border: 1px dashed rgba(37, 99, 235, .75);
 }
 
-#pdfTemplateInlineLogo.is-visible {
+#pdfTemplateInlineLogoBox.is-visible {
   display: block;
 }
+
+#pdfTemplateInlineLogo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, .12));
+  pointer-events: none;
+}
+
+#pdfTemplateInlineLogoBox:not(.is-aspect-locked) #pdfTemplateInlineLogo {
+  object-fit: fill;
+}
+
+.pdf-template-logo-resize-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  min-width: 9px;
+  padding: 0;
+  border: 1px solid #1d4ed8;
+  border-radius: 50%;
+  background: #fff;
+  touch-action: none;
+}
+
+.pdf-template-logo-resize-handle.nw { top: -5px; left: -5px; cursor: nwse-resize; }
+.pdf-template-logo-resize-handle.ne { top: -5px; right: -5px; cursor: nesw-resize; }
+.pdf-template-logo-resize-handle.sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.pdf-template-logo-resize-handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
 
 .pdf-template-preview-empty {
   display: grid;

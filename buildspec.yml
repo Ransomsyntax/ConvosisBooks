@@ -1,0 +1,77 @@
+version: 0.2
+
+env:
+  shell: bash
+  variables:
+    AWS_DEFAULT_REGION: ap-south-1
+    AWS_ACCOUNT_ID: "690039670395"
+    IMAGE_REPO_NAME: convobooks-ecr
+    ECS_CLUSTER: cnvs-cluster
+    ECS_WEB_TARGET_GROUP_NAME: cnvs-tg-web
+    ECS_WORKER_SERVICE: cnvs-convobooks-worker
+
+phases:
+  pre_build:
+    commands:
+      - |
+        set -Eeuo pipefail
+        for variable in AWS_DEFAULT_REGION AWS_ACCOUNT_ID IMAGE_REPO_NAME ECS_CLUSTER; do
+          if [[ -z "${!variable:-}" ]]; then
+            echo "ERROR: Set $variable in the CodeBuild environment." >&2
+            exit 2
+          fi
+        done
+        if [[ -z "${ECS_WEB_SERVICE:-}" && -z "${ECS_WEB_TARGET_GROUP_NAME:-}" ]]; then
+          echo "ERROR: Set ECS_WEB_SERVICE or ECS_WEB_TARGET_GROUP_NAME to discover the web service." >&2
+          exit 2
+        fi
+        if [[ ! "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]; then
+          echo "ERROR: AWS_ACCOUNT_ID must be a 12-digit AWS account ID." >&2
+          exit 2
+        fi
+        for tool in aws docker git python3; do
+          if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "ERROR: Required build tool '$tool' is not installed." >&2
+            exit 2
+          fi
+        done
+        actual_account=$(aws sts get-caller-identity --query Account --output text)
+        if [[ "$actual_account" != "$AWS_ACCOUNT_ID" ]]; then
+          echo "ERROR: CodeBuild role account does not match AWS_ACCOUNT_ID." >&2
+          exit 2
+        fi
+        REPOSITORY_URI="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$IMAGE_REPO_NAME"
+        IMAGE_TAG=$(git rev-parse --verify HEAD)
+        ECS_IMAGE_URI="$REPOSITORY_URI:$IMAGE_TAG"
+        export REPOSITORY_URI IMAGE_TAG ECS_IMAGE_URI
+        python3 scripts/ecs_deployment.py validate
+        echo "Authenticating to ECR in $AWS_DEFAULT_REGION..."
+        aws ecr get-login-password --region "$AWS_DEFAULT_REGION" |
+          docker login --username AWS --password-stdin "$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com" >/dev/null
+
+  build:
+    commands:
+      - |
+        set -Eeuo pipefail
+        REPOSITORY_URI="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$IMAGE_REPO_NAME"
+        IMAGE_TAG=$(git rev-parse --verify HEAD)
+        ECS_IMAGE_URI="$REPOSITORY_URI:$IMAGE_TAG"
+        echo "Building image $ECS_IMAGE_URI..."
+        docker build --tag "$ECS_IMAGE_URI" .
+
+  post_build:
+    commands:
+      - |
+        set -Eeuo pipefail
+        REPOSITORY_URI="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$IMAGE_REPO_NAME"
+        IMAGE_TAG=$(git rev-parse --verify HEAD)
+        ECS_IMAGE_URI="$REPOSITORY_URI:$IMAGE_TAG"
+        echo "Pushing image $ECS_IMAGE_URI..."
+        docker push "$ECS_IMAGE_URI"
+        python3 scripts/ecs_deployment.py images
+        bash scripts/run-ecs-migrations.sh
+
+artifacts:
+  files:
+    - imagedefinitions*.json
+  discard-paths: yes

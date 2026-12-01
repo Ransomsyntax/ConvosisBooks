@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 from datetime import date
 from decimal import Decimal
@@ -6,6 +8,8 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from PIL import Image as PILImage
+from reportlab.lib.units import mm
 
 from . import pdf_templates, services
 from .models import Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine, RecurringInvoice, UserProfile
@@ -307,6 +311,53 @@ class PDFTemplateTests(TestCase):
         self.assertEqual(template.configuration['logo_height_mm'], 18)
         self.assertEqual(template.configuration['logo_offset_x_mm'], 5)
         self.assertEqual(template.configuration['logo_offset_y_mm'], -3)
+
+    def test_free_logo_position_is_validated_and_rendered_at_saved_coordinates(self):
+        image_buffer = io.BytesIO()
+        PILImage.new('RGB', (100, 50), color='blue').save(image_buffer, format='PNG')
+        logo_data = 'data:image/png;base64,' + base64.b64encode(image_buffer.getvalue()).decode('ascii')
+        configuration = pdf_templates.validate_configuration({
+            **pdf_templates.default_configuration(),
+            'logo_source': 'custom',
+            'logo_data': logo_data,
+            'logo_placement_mode': 'free',
+            'logo_x_mm': 20,
+            'logo_y_mm': 30,
+            'logo_width_mm': 32,
+            'logo_height_mm': 18,
+            'logo_maintain_aspect_ratio': True,
+        })
+        template = PDFTemplate(
+            organization=self.organization,
+            name='Freely Positioned Logo',
+            module_type='quotes',
+            configuration=configuration,
+        )
+        draw_calls = []
+        from reportlab.pdfgen.canvas import Canvas
+        original_draw_image = Canvas.drawImage
+
+        def capture_draw_image(canvas, image, x, y, width=None, height=None, **kwargs):
+            draw_calls.append((x, y, width, height))
+            return original_draw_image(canvas, image, x, y, width, height, **kwargs)
+
+        with patch.object(Canvas, 'drawImage', new=capture_draw_image):
+            rendered = pdf_templates.render_document_pdf(
+                self.quote, 'quotes', self.organization, template,
+            )
+
+        self.assertTrue(rendered.startswith(b'%PDF-'))
+        self.assertEqual(len(draw_calls), 1)
+        x, y, width, height = draw_calls[0]
+        self.assertAlmostEqual(x, 20 * mm)
+        self.assertAlmostEqual(width, 32 * mm)
+        self.assertAlmostEqual(height, 16 * mm)
+        self.assertAlmostEqual(y, (297 - 30 - 16) * mm)
+        with self.assertRaises(ValidationError):
+            pdf_templates.validate_configuration({
+                **configuration,
+                'logo_x_mm': 190,
+            })
 
     def test_custom_theme_crud_default_and_organization_isolation(self):
         system = next(

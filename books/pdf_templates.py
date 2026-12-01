@@ -200,6 +200,10 @@ def default_configuration():
         'logo_alignment': 'left',
         'logo_offset_x_mm': 0,
         'logo_offset_y_mm': 0,
+        'logo_placement_mode': 'header',
+        'logo_x_mm': 12,
+        'logo_y_mm': 12,
+        'logo_maintain_aspect_ratio': True,
         'show_company_name': True,
         'show_company_details': True,
         'language': 'en',
@@ -361,6 +365,37 @@ def validate_configuration(value):
     if not 5 <= logo_height <= 60:
         raise ValidationError('Logo height must be between 5 and 60 mm.')
     config['logo_height_mm'] = logo_height
+    placement_mode = value.get('logo_placement_mode', config['logo_placement_mode'])
+    if placement_mode not in ('header', 'free'):
+        raise ValidationError('Choose header or free logo placement.')
+    config['logo_placement_mode'] = placement_mode
+    page_dimensions = {
+        'A4': (210, 297),
+        'A5': (148, 210),
+        'Letter': (215.9, 279.4),
+        'Legal': (215.9, 355.6),
+        'Custom': (
+            config['custom_page_size']['width'],
+            config['custom_page_size']['height'],
+        ),
+    }[config['page_size']]
+    page_width, page_height = page_dimensions
+    if config['orientation'] == 'landscape':
+        page_width, page_height = page_height, page_width
+    config['logo_maintain_aspect_ratio'] = bool(
+        value.get('logo_maintain_aspect_ratio', config['logo_maintain_aspect_ratio'])
+    )
+    for key, maximum, dimension, message in (
+        ('logo_x_mm', page_width - logo_width if placement_mode == 'free' else 500, 'horizontal', 'Logo horizontal position is outside the page.'),
+        ('logo_y_mm', page_height - logo_height if placement_mode == 'free' else 500, 'vertical', 'Logo vertical position is outside the page.'),
+    ):
+        try:
+            position = float(value.get(key, config[key]))
+        except (TypeError, ValueError):
+            raise ValidationError(f'Logo {dimension} position must be a number.')
+        if not 0 <= position <= maximum:
+            raise ValidationError(message)
+        config[key] = position
     for key, minimum, maximum, message in (
         ('logo_offset_x_mm', -100, 100, 'Logo horizontal offset must be between -100 and 100 mm.'),
         ('logo_offset_y_mm', -100, 100, 'Logo vertical offset must be between -100 and 100 mm.'),
@@ -809,6 +844,9 @@ def render_document_pdf(doc, kind, organization, template):
         return [(key, value) for key, value in rows if value]
 
     convosis_header_rendered = False
+    logo_reader = None
+    logo_draw_width = 0
+    logo_draw_height = 0
     if config['visibility']['company']:
         logo_data = (
             config['logo_data'] if config['logo_source'] == 'custom'
@@ -826,15 +864,27 @@ def render_document_pdf(doc, kind, organization, template):
                 if len(raw) > 5 * 1024 * 1024:
                     raise ValidationError('Company logo is too large to include in a PDF.')
                 from reportlab.lib.utils import ImageReader
-                image_width, image_height = ImageReader(io.BytesIO(raw)).getSize()
+                logo_reader = ImageReader(io.BytesIO(raw))
+                image_width, image_height = logo_reader.getSize()
                 max_width = config['logo_width_mm'] * mm
                 max_height = config['logo_height_mm'] * mm
                 scale = min(max_width / image_width, max_height / image_height)
-                logo = Image(
-                    io.BytesIO(raw),
-                    width=image_width * scale,
-                    height=image_height * scale,
-                )
+                if config['logo_placement_mode'] == 'free':
+                    if config['logo_maintain_aspect_ratio']:
+                        logo_draw_width = image_width * scale
+                        logo_draw_height = image_height * scale
+                    else:
+                        logo_draw_width = max_width
+                        logo_draw_height = max_height
+                else:
+                    if not config['logo_maintain_aspect_ratio']:
+                        logo_draw_width = max_width
+                        logo_draw_height = max_height
+                    logo = Image(
+                        io.BytesIO(raw),
+                        width=logo_draw_width or image_width * scale,
+                        height=logo_draw_height or image_height * scale,
+                    )
             except (OSError, ValueError, binascii.Error, ZeroDivisionError):
                 raise ValidationError('The configured company logo is not a valid image.')
         if convosis_layout:
@@ -1331,6 +1381,23 @@ def render_document_pdf(doc, kind, organization, template):
                 shaping=script_shaping,
             )
         canvas.restoreState()
+
+    if config['logo_placement_mode'] == 'free' and logo_reader:
+        def draw_free_logo():
+            canvas = document.canv
+            canvas.saveState()
+            canvas.drawImage(
+                logo_reader,
+                config['logo_x_mm'] * mm,
+                page_size[1] - (config['logo_y_mm'] * mm) - logo_draw_height,
+                width=logo_draw_width,
+                height=logo_draw_height,
+                preserveAspectRatio=False,
+                mask='auto',
+            )
+            canvas.restoreState()
+
+        document.afterPage = draw_free_logo
 
     document.build(story, onFirstPage=draw_footer, onLaterPages=draw_footer)
     return output.getvalue()

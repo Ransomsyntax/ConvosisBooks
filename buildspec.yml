@@ -17,7 +17,9 @@ phases:
   post_build:
     commands:
       - echo Pushing the Docker image...
-      - docker push $REPOSITORY_URI:$IMAGE_TAG
+      - export ECS_IMAGE_URI=$REPOSITORY_URI:$IMAGE_TAG
+      - docker push "$ECS_IMAGE_URI"
+      - bash scripts/run-ecs-migrations.sh
       - printf '[{"name":"web","imageUri":"%s"}]' $REPOSITORY_URI:$IMAGE_TAG > imagedefinitions.json
       - printf '[{"name":"worker","imageUri":"%s"}]' $REPOSITORY_URI:$IMAGE_TAG > imagedefinitions-worker.json
       - cat imagedefinitions.json imagedefinitions-worker.json

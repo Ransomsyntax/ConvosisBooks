@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.utils import timezone
 from books import services
-from books.models import Account, BankAccount, BankTransaction, Customer, Expense, Invoice, Item, Organization, Project, UserProfile, Vendor
+from books.models import Account, BankAccount, BankStatementBatch, BankTransaction, Customer, Expense, Invoice, Item, Organization, Project, UserProfile, Vendor
 
 class TestUniversalImport(TestCase):
     def setUp(self):
@@ -654,5 +654,144 @@ class TestUniversalImport(TestCase):
         q2 = Quote.objects.filter(number='QT-IMPORT-002').first()
         self.assertIsNotNone(q2)
         self.assertEqual(q2.lines.count(), 1)
+
+
+class TestBankStatementImportSafety(TestCase):
+    def setUp(self):
+        import tempfile
+        from django.test import override_settings
+
+        User = get_user_model()
+        self.organization = Organization.get()
+        self.user = User.objects.create_user(username='banking-safety-tester', password='pass1234Secure!')
+        UserProfile.objects.create(
+            user=self.user,
+            role=UserProfile.ADMIN,
+            organization=self.organization,
+        )
+        self.client = Client()
+        self.client.login(username='banking-safety-tester', password='pass1234Secure!')
+        self.account = BankAccount.objects.create(
+            organization=self.organization,
+            name='Safety Test Current',
+            bank_name='Axis Bank',
+            account_number='912020009999999',
+            current_balance=Decimal('1000.00'),
+        )
+
+        media_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(media_dir.cleanup)
+        media_settings = override_settings(MEDIA_ROOT=media_dir.name)
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+
+    def statement_file(self, name='statement.csv', content=None, content_type='text/csv'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        if content is None:
+            content = (
+                b'Date,Narration,Reference,Withdrawal,Deposit,Balance\n'
+                b'2025-01-02,Customer receipt,REF-SAFE-1,0.00,100.00,1100.00\n'
+            )
+        return SimpleUploadedFile(name, content, content_type=content_type)
+
+    def test_import_requires_an_explicit_organization_bank_account(self):
+        response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file(),
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Select a bank account', response.json().get('error', response.json().get('message', '')))
+
+    def test_import_rejects_another_organizations_bank_account(self):
+        other_org = Organization.objects.create(name='Other Banking Organization')
+        other_account = BankAccount.objects.create(
+            organization=other_org,
+            name='Other Current',
+            bank_name='Other Bank',
+            account_number='912020009999998',
+        )
+        response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file(),
+            'bank_account': other_account.pk,
+        })
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(BankStatementBatch.objects.filter(bank_account=other_account).exists())
+        self.assertFalse(BankTransaction.objects.filter(bank_account=other_account).exists())
+
+    def test_pdf_and_non_csv_uploads_are_rejected(self):
+        pdf_response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file('statement.pdf', b'%PDF-1.7\n', 'application/pdf'),
+            'bank_account': self.account.pk,
+        })
+        self.assertEqual(pdf_response.status_code, 400)
+        self.assertIn('PDF files are not supported', str(pdf_response.content))
+
+        disguised_pdf_response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file('statement.csv', b'%PDF-1.7\n'),
+            'bank_account': self.account.pk,
+        })
+        self.assertEqual(disguised_pdf_response.status_code, 400)
+        self.assertIn('PDF files are not supported', str(disguised_pdf_response.content))
+
+        excel_response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file('statement.xlsx', b'not a CSV file'),
+            'bank_account': self.account.pk,
+        })
+        self.assertEqual(excel_response.status_code, 400)
+        self.assertIn('Unsupported statement format', str(excel_response.content))
+
+    def test_uploaded_statement_is_persisted_and_download_is_organization_scoped(self):
+        contents = (
+            b'Date,Narration,Reference,Withdrawal,Deposit,Balance\n'
+            b'2025-01-02,Customer receipt,REF-SAFE-2,0.00,100.00,1100.00\n'
+        )
+        response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file(content=contents),
+            'bank_account': self.account.pk,
+        })
+        self.assertEqual(response.status_code, 200)
+        batch = BankStatementBatch.objects.get(pk=response.json()['batch_id'])
+        self.assertTrue(batch.original_file)
+        with batch.original_file.open('rb') as stored_file:
+            self.assertEqual(stored_file.read(), contents)
+
+        download = self.client.get(f'/api/statement-batches/{batch.pk}/download/')
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(b''.join(download.streaming_content), contents)
+        self.assertIn('attachment', download['Content-Disposition'])
+        self.assertEqual(download['X-Content-Type-Options'], 'nosniff')
+
+        other_org = Organization.objects.create(name='Other Download Organization')
+        other_account = BankAccount.objects.create(
+            organization=other_org,
+            name='Other Download Current',
+            bank_name='Other Bank',
+            account_number='912020009999997',
+        )
+        other_batch = BankStatementBatch.objects.create(
+            organization=other_org,
+            bank_account=other_account,
+            batch_number='STMT-OTHER-001',
+            filename='private.csv',
+        )
+        denied_download = self.client.get(f'/api/statement-batches/{other_batch.pk}/download/')
+        self.assertEqual(denied_download.status_code, 404)
+
+    def test_invalid_row_does_not_leave_transactions_or_batch(self):
+        initial_balance = self.account.current_balance
+        content = (
+            b'Date,Narration,Reference,Withdrawal,Deposit,Balance\n'
+            b'2025-01-02,Customer receipt,REF-SAFE-3,0.00,100.00,1100.00\n'
+            b'not-a-date,Invalid row,REF-SAFE-4,0.00,50.00,1150.00\n'
+        )
+        response = self.client.post('/api/banking/statement-import/', {
+            'file': self.statement_file(content=content),
+            'bank_account': self.account.pk,
+        })
+        self.assertEqual(response.status_code, 400)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, initial_balance)
+        self.assertFalse(BankStatementBatch.objects.filter(bank_account=self.account).exists())
+        self.assertFalse(BankTransaction.objects.filter(bank_account=self.account).exists())
 
 

@@ -273,6 +273,61 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         deleted = self.client.delete(f'/api/manual-journals/{journal.pk}/')
         self.assertEqual(deleted.status_code, 409)
 
+    def test_manual_journal_draft_lines_round_trip_across_edit_and_publish(self):
+        self.client.force_login(self.admin_user)
+        url = '/api/manual-journals/'
+        created = self.client.post(
+            url,
+            data=json.dumps({
+                'date': timezone.localdate().isoformat(),
+                'notes': 'Draft journal line round trip',
+                'status': 'draft',
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '100.00', 'credit': '0.00', 'description': 'Original debit'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '100.00', 'description': 'Original credit'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        journal_id = created.json()['id']
+
+        details = self.client.get(f'{url}{journal_id}/').json()
+        self.assertEqual(details['lines_count'], 2)
+        self.assertEqual(details['total_debit'], '100.00')
+        self.assertEqual(details['total_credit'], '100.00')
+        self.assertEqual(details['lines'][0]['description'], 'Original debit')
+
+        updated = self.client.put(
+            f'{url}{journal_id}/',
+            data=json.dumps({
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '125.00', 'credit': '0.00', 'description': 'Updated debit'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '125.00', 'description': 'Updated credit'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        details = self.client.get(f'{url}{journal_id}/').json()
+        self.assertEqual(details['total_debit'], '125.00')
+        self.assertEqual(details['total_credit'], '125.00')
+        self.assertEqual(details['lines'][0]['description'], 'Updated debit')
+
+        published = self.client.post(
+            f'{url}{journal_id}/publish/',
+            data=json.dumps({}),
+            content_type='application/json',
+        )
+        self.assertEqual(published.status_code, 200, published.content)
+        journal = Journal.objects.get(pk=journal_id)
+        self.assertEqual(journal.status, 'published')
+        self.assertEqual(journal.items.count(), 2)
+        self.assertEqual(
+            sum((item.debit for item in journal.items.all()), Decimal('0.00')),
+            Decimal('125.00'),
+        )
+
     def test_account_code_is_optional_and_parent_must_match_type(self):
         self.client.force_login(self.admin_user)
         created = self.client.post(

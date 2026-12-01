@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.exceptions import ValidationError
@@ -27,7 +28,7 @@ from django.core.validators import validate_email
 from django.core.mail import EmailMessage
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Count, F, Max, ProtectedError, Q, Sum
-from django.http import HttpResponse, JsonResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -5806,10 +5807,22 @@ class JournalResource(Resource):
     search_fields = ('number', 'reference', 'notes')
     default_ordering = ('-date', '-id')
 
+    def _draft_lines(self, journal):
+        if getattr(journal, 'status', 'published') != 'draft':
+            return []
+        draft_data = journal.draft_data or {}
+        lines = draft_data.get('lines', []) if isinstance(draft_data, dict) else []
+        return [line for line in lines if isinstance(line, list) and len(line) >= 4]
+
     def row(self, o):
         items = list(o.items.select_related('account'))
-        tot_d = sum((it.debit for it in items), Z)
-        tot_c = sum((it.credit for it in items), Z)
+        draft_lines = self._draft_lines(o) if not items else []
+        tot_d = sum((it.debit for it in items), Z) if items else sum(
+            (q2(line[1]) for line in draft_lines), Z
+        )
+        tot_c = sum((it.credit for it in items), Z) if items else sum(
+            (q2(line[2]) for line in draft_lines), Z
+        )
         return {
             'id': o.pk, 'number': o.number, 'date': o.date, 'entry_type': o.entry_type,
             'reference': o.reference, 'notes': o.notes, 'total': tot_d,
@@ -5821,17 +5834,44 @@ class JournalResource(Resource):
             'currency': getattr(o, 'currency', 'INR'),
             'business_location_id': o.business_location_id,
             'business_location_name': o.business_location.name if o.business_location_id else '',
-            'lines_count': len(items)
+            'lines_count': len(items) if items else len(draft_lines)
         }
 
     def detail(self, o):
         r = self.row(o)
+        items = list(o.items.select_related('account'))
+        if items:
+            r['lines'] = [
+                {'id': it.pk, 'account_id': it.account_id, 'account_code': it.account.code,
+                 'account_name': it.account.name, 'debit': it.debit, 'credit': it.credit,
+                 'description': it.description, 'contact_id': it.contact_id,
+                 'contact_name': it.contact_name, 'contact_currency': it.contact_currency}
+                for it in items
+            ]
+            return r
+
+        draft_lines = self._draft_lines(o)
+        account_ids = {
+            int(line[0]) for line in draft_lines if str(line[0]).isdigit()
+        }
+        accounts = Account.objects.filter(
+            organization_id=o.organization_id,
+            pk__in=account_ids,
+        ).in_bulk()
         r['lines'] = [
-            {'id': it.pk, 'account_id': it.account_id, 'account_code': it.account.code,
-             'account_name': it.account.name, 'debit': it.debit, 'credit': it.credit,
-             'description': it.description, 'contact_id': it.contact_id,
-             'contact_name': it.contact_name, 'contact_currency': it.contact_currency}
-            for it in o.items.select_related('account')
+            {
+                'id': None,
+                'account_id': line[0],
+                'account_code': accounts[int(line[0])].code if str(line[0]).isdigit() and int(line[0]) in accounts else '',
+                'account_name': accounts[int(line[0])].name if str(line[0]).isdigit() and int(line[0]) in accounts else '',
+                'debit': q2(line[1]),
+                'credit': q2(line[2]),
+                'description': line[3] or '',
+                'contact_id': line[4] if len(line) > 4 else None,
+                'contact_name': line[5] if len(line) > 5 else '',
+                'contact_currency': line[6] if len(line) > 6 else '',
+            }
+            for line in draft_lines
         ]
         return r
 
@@ -5988,25 +6028,45 @@ class JournalResource(Resource):
                     continue
                 tot_debit += d_val
                 tot_credit += c_val
-                clean_items.append((acc, d_val, c_val, ln.get('description', '')))
+                clean_items.append((
+                    acc,
+                    d_val,
+                    c_val,
+                    ln.get('description', ''),
+                    ln.get('contact_id'),
+                    str(ln.get('contact_name') or '')[:200],
+                    str(ln.get('contact_currency') or '')[:10],
+                ))
             if not clean_items:
                 raise ApiError(400, 'A journal entry must contain non-zero items.')
             if tot_debit != tot_credit:
                 raise ApiError(400, f"Unbalanced Journal: Total Debits (₹{tot_debit}) must equal Total Credits (₹{tot_credit}).")
 
             obj.items.all().delete()
-            for acc, deb, cred, desc in clean_items:
-                matching_ln = next((ln for ln in lines_in if str(ln.get('account') or ln.get('account_id')) in (str(acc.pk), acc.code, acc.name)), {})
+            draft_lines = []
+            for acc, deb, cred, desc, contact_id, contact_name, contact_currency in clean_items:
                 JournalItem.objects.create(
                     journal=obj,
                     account=acc,
                     debit=deb,
                     credit=cred,
                     description=desc,
-                    contact_id=matching_ln.get('contact_id'),
-                    contact_name=str(matching_ln.get('contact_name') or '')[:200],
-                    contact_currency=str(matching_ln.get('contact_currency') or '')[:10],
+                    contact_id=contact_id,
+                    contact_name=contact_name,
+                    contact_currency=contact_currency,
                 )
+                draft_lines.append([
+                    acc.pk,
+                    str(deb),
+                    str(cred),
+                    desc,
+                    contact_id,
+                    contact_name,
+                    contact_currency,
+                ])
+            draft_data = dict(obj.draft_data or {})
+            draft_data['lines'] = draft_lines
+            obj.draft_data = draft_data
 
         obj.save()
         services.log_audit(user, 'update', 'Journal', obj.number, f"Updated manual journal {obj.number}")
@@ -6024,6 +6084,7 @@ class JournalResource(Resource):
             if debit != credit:
                 raise ApiError(400, 'The journal must be balanced before publishing.')
             services.check_transaction_lock(obj.date, org=obj.organization)
+            publish_items = []
             for draft_line in draft_lines:
                 acc_id = draft_line[0]
                 deb = draft_line[1]
@@ -6035,11 +6096,22 @@ class JournalResource(Resource):
                 account = Account.objects.filter(pk=acc_id, organization=obj.organization).first()
                 if not account:
                     raise ApiError(400, 'A draft journal line references an invalid account.')
+                publish_items.append((
+                    account,
+                    q2(deb),
+                    q2(cred),
+                    str(description or '')[:255],
+                    contact_id,
+                    contact_name,
+                    contact_currency,
+                ))
+            obj.items.all().delete()
+            for account, debit, credit, description, contact_id, contact_name, contact_currency in publish_items:
                 JournalItem.objects.create(
                     journal=obj,
                     account=account,
-                    debit=q2(deb),
-                    credit=q2(cred),
+                    debit=debit,
+                    credit=credit,
                     description=str(description or '')[:255],
                     contact_id=contact_id,
                     contact_name=contact_name,
@@ -6998,6 +7070,7 @@ class BankStatementBatchResource(Resource):
             'bank_account_id': o.bank_account_id,
             'bank_account_name': o.bank_account.name if o.bank_account else '',
             'filename': o.filename,
+            'has_original_file': bool(o.original_file and o.original_file.name),
             'source': o.source,
             'imported_at': o.imported_at,
             'total_rows': o.total_rows,
@@ -15103,13 +15176,43 @@ def banking_import_view(request):
     rows = []
     file_obj = request.FILES.get('file')
     filename = 'statement.csv'
+    original_content = None
 
     if file_obj:
-        filename = file_obj.name
-        content = file_obj.read().decode('utf-8-sig', errors='ignore')
+        filename = Path(str(file_obj.name).replace('\\', '/')).name
+        extension = Path(filename).suffix.lower()
+        content_type = (getattr(file_obj, 'content_type', '') or '').lower()
+        if extension == '.pdf' or content_type == 'application/pdf':
+            raise ApiError(400, 'PDF files are not supported. Please upload a CSV bank statement.')
+        if extension != '.csv':
+            raise ApiError(400, 'Unsupported statement format. Please upload a CSV bank statement.')
+        if file_obj.size > 25 * 1024 * 1024:
+            raise ApiError(400, 'Bank statement files must be 25 MB or smaller.')
+        original_content = file_obj.read()
+        if original_content.startswith(b'%PDF-'):
+            raise ApiError(400, 'PDF files are not supported. Please upload a CSV bank statement.')
+        if b'\x00' in original_content:
+            raise ApiError(400, 'The CSV file contains binary data and could not be read.')
+        try:
+            content = original_content.decode('utf-8-sig')
+        except UnicodeDecodeError as exc:
+            raise ApiError(400, 'The CSV file must contain valid UTF-8 text.') from exc
         sample = content[:2048]
         delim = '\t' if '\t' in sample and ',' not in sample else (';' if ';' in sample and ',' not in sample else ',')
         reader = csv.DictReader(io.StringIO(content), delimiter=delim)
+        normalized_headers = {
+            re.sub(r'[^a-z0-9]', '', str(header).lower())
+            for header in (reader.fieldnames or [])
+            if header
+        }
+        date_headers = {'date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate'}
+        amount_headers = {
+            'deposit', 'credit', 'cr', 'depositamount', 'creditamount',
+            'withdrawal', 'debit', 'dr', 'withdrawalamount', 'debitamount',
+            'amount', 'total',
+        }
+        if not normalized_headers.intersection(date_headers) or not normalized_headers.intersection(amount_headers):
+            raise ApiError(400, 'The CSV must include a transaction date and at least one debit or credit amount column.')
         for raw in reader:
             if not raw or all(not str(v).strip() for v in raw.values() if v is not None):
                 continue
@@ -15165,9 +15268,14 @@ def banking_import_view(request):
         except Exception:
             pass
 
-    ba = BankAccount.objects.filter(pk=ba_id).first() if ba_id else BankAccount.objects.first()
+    user_org = get_user_org(request.user, request)
+    if not user_org:
+        raise ApiError(403, 'An organization is required to import bank statements.')
+    if not ba_id:
+        raise ApiError(400, 'Select a bank account before importing a statement.')
+    ba = BankAccount.objects.filter(pk=ba_id, organization=user_org).first()
     if not ba:
-        raise ApiError(404, 'Bank account not found.')
+        raise ApiError(404, 'Bank account not found in your organization.')
 
     today = timezone.localdate()
     if not rows:
@@ -15191,89 +15299,127 @@ def banking_import_view(request):
             'message': f"Statement was previously imported ({existing_batch.batch_number}). {existing_batch.imported_count} transactions retained."
         })
 
-    with transaction.atomic():
-        ba = BankAccount.objects.select_for_update().get(pk=ba.pk)
-        bal = ba.current_balance
-        batch = BankStatementBatch.objects.create(
-            organization=ba.organization or getattr(request, 'org', None) or Organization.get(),
-            bank_account=ba,
-            batch_number=next_number('STMT'),
-            filename=filename,
-            source='csv_import',
-            statement_checksum=stmt_checksum,
-            total_rows=len(rows),
-            status='completed'
-        )
+    batch = None
+    stored_file_name = None
+    try:
+        with transaction.atomic():
+            ba = BankAccount.objects.select_for_update().get(pk=ba.pk, organization=user_org)
+            bal = ba.current_balance
+            batch = BankStatementBatch.objects.create(
+                organization=user_org,
+                bank_account=ba,
+                batch_number=next_number('STMT'),
+                filename=filename,
+                source='csv_import',
+                statement_checksum=stmt_checksum,
+                total_rows=len(rows),
+                status='completed'
+            )
 
-        created = []
-        duplicates = 0
+            created = []
+            duplicates = 0
 
-        for r in rows:
-            dt = None
-            raw_dt = str(r.get('date') or '').strip()
-            for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y'):
+            for r in rows:
+                dt = None
+                raw_dt = str(r.get('date') or '').strip()
+                for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y'):
+                    try:
+                        dt = datetime.datetime.strptime(raw_dt, fmt).date()
+                        break
+                    except ValueError:
+                        pass
+                if not dt:
+                    raise ApiError(400, f"Invalid transaction date in row: {raw_dt or 'missing'}")
+
                 try:
-                    import datetime
-                    dt = datetime.datetime.strptime(raw_dt, fmt).date()
-                    break
-                except Exception:
-                    pass
-            if not dt:
-                raise ApiError(400, f"Invalid transaction date in row: {raw_dt or 'missing'}")
+                    dep = Decimal(str(r.get('deposit') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
+                    wth = Decimal(str(r.get('withdrawal') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
+                except (ArithmeticError, ValueError):
+                    raise ApiError(400, 'Invalid decimal amount in statement row.')
+                if dep.is_finite() is False or wth.is_finite() is False or dep < 0 or wth < 0:
+                    raise ApiError(400, 'Statement amounts must be finite positive numbers.')
+                ref = str(r.get('reference') or '')
+                desc = str(r.get('description') or 'Bank Transaction')
 
-            try:
-                dep = Decimal(str(r.get('deposit') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
-                wth = Decimal(str(r.get('withdrawal') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
-            except (ArithmeticError, ValueError):
-                raise ApiError(400, 'Invalid decimal amount in statement row.')
-            if dep.is_finite() is False or wth.is_finite() is False or dep < 0 or wth < 0:
-                raise ApiError(400, 'Statement amounts must be finite positive numbers.')
-            ref = str(r.get('reference') or '')
-            desc = str(r.get('description') or 'Bank Transaction')
+                thash = services.compute_txn_hash(dt, wth, dep, ref, desc)
+                if BankTransaction.objects.filter(bank_account=ba, transaction_hash=thash).exists():
+                    duplicates += 1
+                    continue
 
-            thash = services.compute_txn_hash(dt, wth, dep, ref, desc)
-            if BankTransaction.objects.filter(bank_account=ba, transaction_hash=thash).exists():
-                duplicates += 1
-                continue
+                try:
+                    with transaction.atomic():
+                        bal = bal + dep - wth
+                        txn = BankTransaction.objects.create(
+                            organization=ba.organization,
+                            bank_account=ba,
+                            date=dt,
+                            description=desc,
+                            reference=ref,
+                            deposit=dep,
+                            withdrawal=wth,
+                            balance=bal,
+                            status='unreconciled',
+                            transaction_hash=thash,
+                            batch=batch
+                        )
+                        services.apply_bank_rules_to_transaction(txn)
+                        created.append(txn.pk)
+                except IntegrityError:
+                    bal = bal - dep + wth
+                    duplicates += 1
+                    continue
 
-            try:
-                with transaction.atomic():
-                    bal = bal + dep - wth
-                    txn = BankTransaction.objects.create(
-                        organization=ba.organization,
-                        bank_account=ba,
-                        date=dt,
-                        description=desc,
-                        reference=ref,
-                        deposit=dep,
-                        withdrawal=wth,
-                        balance=bal,
-                        status='unreconciled',
-                        transaction_hash=thash,
-                        batch=batch
-                    )
-                    services.apply_bank_rules_to_transaction(txn)
-                    created.append(txn.pk)
-            except IntegrityError:
-                bal = bal - dep + wth
-                duplicates += 1
-                continue
-
-        ba.current_balance = bal
-        ba.save(update_fields=['current_balance'])
-        batch.imported_count = len(created)
-        batch.duplicate_count = duplicates
-        batch.save(update_fields=['imported_count', 'duplicate_count'])
+            ba.current_balance = bal
+            ba.save(update_fields=['current_balance'])
+            batch.imported_count = len(created)
+            batch.duplicate_count = duplicates
+            if original_content is not None:
+                batch.original_file.save(filename, ContentFile(original_content), save=False)
+                stored_file_name = batch.original_file.name
+            batch.save(update_fields=['imported_count', 'duplicate_count', 'original_file'])
+    except Exception:
+        if batch and stored_file_name:
+            batch.original_file.storage.delete(stored_file_name)
+        raise
 
     services.log_audit(request.user, 'import', 'BankAccount', ba.pk, f"Imported {len(created)} bank transactions for {ba.name}")
     return j({
         'status': 'ok',
+        'batch_id': batch.pk,
         'count': len(created),
         'imported': len(created),
         'duplicates_skipped': duplicates,
         'current_balance': str(bal),
         'message': f"Statement imported! {len(created)} transactions ingested, {duplicates} duplicate entries skipped."
     })
+
+@api_view
+@role_required(UserProfile.ADMIN, UserProfile.ACCOUNTANT)
+def bank_statement_download_view(request, pk):
+    if request.method != 'GET':
+        raise ApiError(405, 'Method not allowed.')
+    check_permission(request, resource_name='statement-batches')
+    user_org = get_user_org(request.user, request)
+    if not user_org:
+        raise ApiError(403, 'An organization is required to download bank statements.')
+    batch = BankStatementBatch.objects.select_related('bank_account').filter(
+        pk=pk,
+        organization=user_org,
+        bank_account__organization=user_org,
+    ).first()
+    if not batch:
+        raise ApiError(404, 'Statement not found.')
+    if not batch.original_file:
+        raise ApiError(404, 'The original uploaded statement is not available.')
+    response = FileResponse(
+        batch.original_file.open('rb'),
+        as_attachment=True,
+        filename=batch.filename,
+        content_type='text/csv; charset=utf-8',
+    )
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 @api_view
 def banking_match_suggestions_view(request, txn_id):

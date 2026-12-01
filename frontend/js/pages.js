@@ -3882,6 +3882,13 @@ function openInvoicePreferencesModal(onDone) {
   });
 }
 
+const TEMPLATE_PDF_DOCUMENT_KINDS = new Set([
+  'quotes', 'sales-orders', 'invoices', 'recurring-invoices',
+  'retainer-invoices', 'delivery-challans', 'credit-notes',
+  'payments-received', 'purchase-orders', 'bills', 'expenses',
+  'vendor-credits', 'payments-made',
+]);
+
 async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {}) {
   const KIND_CONFIG = {
     'invoices': {
@@ -4439,7 +4446,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
           </div>
         </div>
         <div class="doc-detail-tools">
-          ${['quotes', 'sales-orders', 'invoices', 'recurring-invoices', 'purchase-orders', 'bills'].includes(kind) ? `<button class="btn" type="button" data-act="pdf-preview" title="Preview PDF"><i class="fa-solid fa-file-pdf" style="color:#ef4444;"></i> PDF Preview</button>` : ''}
+          ${TEMPLATE_PDF_DOCUMENT_KINDS.has(kind) ? `<button class="btn" type="button" data-act="pdf-preview" title="Preview PDF"><i class="fa-solid fa-file-pdf" style="color:#ef4444;"></i> PDF Preview</button>` : ''}
           <button class="btn" type="button" data-act="att" title="Manage Attachments" style="display:flex;align-items:center;gap:4px;">
             <span>📎</span> <b id="detail-att-cnt">${attCount}</b>
           </button>
@@ -4737,12 +4744,15 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
       if (act === 'edit') return openForm(d.id);
       if (act === 'pdf-preview') return window.openPdfTemplatePreview(kind, d.id);
       if (act === 'pdf') {
-        if (['quotes', 'sales-orders', 'invoices', 'recurring-invoices', 'purchase-orders', 'bills'].includes(kind)) {
+        if (TEMPLATE_PDF_DOCUMENT_KINDS.has(kind)) {
           return window.openPdfTemplatePreview(kind, d.id);
         }
         return printDocument(d, kind, 'standard', true);
       }
-      if (act === 'print') return printDocument(d, kind, 'standard');
+      if (act === 'print') {
+        if (TEMPLATE_PDF_DOCUMENT_KINDS.has(kind)) return window.openPdfTemplatePreview(kind, d.id);
+        return printDocument(d, kind, 'standard');
+      }
       if (act === 'print-delivery') return printDocument(d, kind, 'delivery');
       if (act === 'print-packing') return printDocument(d, kind, 'packing');
       if (act === 'mark-sent') {
@@ -5198,8 +5208,14 @@ async function docDetail(kind, id) {
           $('#modal-sheet-viewport', m.el).innerHTML = renderDocSheet(d, kind);
         });
       }
-      if (act === 'pdf') return printDocument(d, kind, 'standard', true);
-      if (act === 'print') return printDocument(d, kind, 'standard');
+      if (act === 'pdf') {
+        if (TEMPLATE_PDF_DOCUMENT_KINDS.has(kind)) return window.openPdfTemplatePreview(kind, d.id);
+        return printDocument(d, kind, 'standard', true);
+      }
+      if (act === 'print') {
+        if (TEMPLATE_PDF_DOCUMENT_KINDS.has(kind)) return window.openPdfTemplatePreview(kind, d.id);
+        return printDocument(d, kind, 'standard');
+      }
       if (act === 'print-delivery') return printDocument(d, kind, 'delivery');
       if (act === 'print-packing') return printDocument(d, kind, 'packing');
       if (act === 'mark-sent') {

@@ -6242,25 +6242,26 @@ async function paymentsReceivedPage(root, selectedId = '') {
       .pr-life-copy li:before { content:"✓"; color:var(--accent); margin-right:12px; }
       .pr-toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--bd); }
       .pr-toolbar .in { max-width:280px; }
-      .pr-table-wrap { max-width:100%; overflow:auto; }
-      .pr-table { width:100%; min-width:1385px; table-layout:fixed; border-collapse:collapse; }
+      .pr-table-wrap { max-width:100%; min-width:0; overflow-x:auto; }
+      .pr-table { width:100%; min-width:1248px; table-layout:fixed; border-collapse:collapse; }
       .pr-table th { box-sizing:border-box; background:var(--surface-header); color:var(--mu); font-size:11px; font-weight:600; text-align:left; white-space:nowrap; padding:12px 10px; border-bottom:1px solid var(--bd); }
-      .pr-table td { box-sizing:border-box; min-width:0; padding:12px 10px; border-bottom:1px solid var(--bd); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .pr-table .pr-date,.pr-table .pr-number,.pr-table .pr-amount,.pr-table .pr-unused { font-variant-numeric:tabular-nums; }
+      .pr-table td { box-sizing:border-box; min-width:0; padding:12px 10px; border-bottom:1px solid var(--bd); white-space:normal; overflow-wrap:anywhere; }
+      .pr-table .pr-date,.pr-table .pr-number,.pr-table .pr-amount,.pr-table .pr-unused { font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .pr-table td:nth-child(7) { white-space:nowrap; }
       .pr-table .pr-date { text-align:left; }
       .pr-table .pr-amount,.pr-table .pr-unused { text-align:right; }
       .pr-table .pr-reference { white-space:normal; overflow-wrap:anywhere; }
       .pr-table th:nth-child(1),.pr-table td:nth-child(1) { width:38px; }
-      .pr-table th:nth-child(2),.pr-table td:nth-child(2) { width:112px; }
-      .pr-table th:nth-child(3),.pr-table td:nth-child(3) { width:145px; }
-      .pr-table th:nth-child(4),.pr-table td:nth-child(4) { width:200px; }
-      .pr-table th:nth-child(5),.pr-table td:nth-child(5) { width:160px; }
-      .pr-table th:nth-child(6),.pr-table td:nth-child(6) { width:160px; }
+      .pr-table th:nth-child(2),.pr-table td:nth-child(2) { width:100px; }
+      .pr-table th:nth-child(3),.pr-table td:nth-child(3) { width:125px; }
+      .pr-table th:nth-child(4),.pr-table td:nth-child(4) { width:165px; }
+      .pr-table th:nth-child(5),.pr-table td:nth-child(5) { width:140px; }
+      .pr-table th:nth-child(6),.pr-table td:nth-child(6) { width:145px; }
       .pr-table th:nth-child(7),.pr-table td:nth-child(7) { width:110px; }
-      .pr-table th:nth-child(8),.pr-table td:nth-child(8),
+      .pr-table th:nth-child(8),.pr-table td:nth-child(8) { width:120px; }
       .pr-table th:nth-child(9),.pr-table td:nth-child(9) { width:125px; }
-      .pr-table th:nth-child(10),.pr-table td:nth-child(10) { width:120px; }
-      .pr-table th:nth-child(11),.pr-table td:nth-child(11) { width:90px; }
+      .pr-table th:nth-child(10),.pr-table td:nth-child(10) { width:105px; }
+      .pr-table th:nth-child(11),.pr-table td:nth-child(11) { width:75px; }
       .pr-table .pr-sort { border:0; padding:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
       .pr-pager { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 14px; border-top:1px solid var(--bd); }
       .pr-pager-actions { display:flex; align-items:center; gap:8px; }
@@ -6268,8 +6269,11 @@ async function paymentsReceivedPage(root, selectedId = '') {
       .pr-table tr[data-payment-id] { cursor:pointer; }
       .pr-table tr[data-payment-id]:hover,.pr-table tr.is-active { background:var(--surface-glass-subtle); }
       .pr-right { min-width:0; }
-      .pr-split { display:grid; grid-template-columns:minmax(280px,31%) minmax(0,1fr); height:calc(100vh - 150px); min-height:500px; min-width:0; overflow:hidden; }
-      .pr-list-pane { border-right:1px solid var(--bd); min-width:0; height:100%; overflow:auto; }
+      .pr-split { display:grid; grid-template-columns:minmax(300px, min(32%, 390px)) minmax(0,1fr); height:calc(100vh - 150px); min-height:420px; min-width:0; overflow:hidden; }
+      .pr-list-pane { border-right:1px solid var(--bd); min-width:0; min-height:0; height:100%; display:flex; flex-direction:column; overflow:hidden; }
+      .pr-list-pane .card { display:flex; flex-direction:column; height:100%; min-height:0; }
+      .pr-list-pane .pr-toolbar { flex:none; }
+      .pr-list-pane .pr-table-wrap { flex:1; min-height:0; overflow:auto; }
       .pr-list-pane .pr-table { width:100%; min-width:0; table-layout:fixed; }
       .pr-list-pane .pr-table td { width:auto; }
       .pr-list-pane .pr-table thead { display:none; }
@@ -6298,7 +6302,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
       .pr-actions { display:flex; flex-wrap:wrap; gap:0; padding:8px 12px; background:var(--surface-glass-subtle); border-bottom:1px solid var(--bd); }
       .pr-action-wrap { position:relative; }
       .pr-actions .btn { border-radius:0; }
-      .pr-receipt-area { flex:1; min-height:0; min-width:0; overflow:auto; padding:24px; background:var(--surface-glass-subtle); }
+      .pr-receipt-area { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:24px; background:var(--surface-glass-subtle); }
       .pr-receipt { box-sizing:border-box; position:relative; width:min(100%,1000px); min-height:650px; margin:0 auto; padding:64px 8%; overflow-wrap:anywhere; background:#fff; color:#334155; box-shadow:0 2px 8px rgba(0,0,0,.15); }
       .pr-receipt-org { text-align:right; line-height:1.75; color:#64748b; }
       .pr-receipt-org strong { display:block; color:#172554; font:600 22px Georgia,serif; }
@@ -6324,9 +6328,10 @@ async function paymentsReceivedPage(root, selectedId = '') {
       @media(max-width:850px) {
         .pr-split { display:block; height:auto; min-height:0; overflow:visible; }
         .pr-list-pane { border-right:0; border-bottom:1px solid var(--bd); max-height:34vh; overflow:auto; }
-        .pr-list-pane .pr-table { min-width:620px; }
-        .pr-detail-pane { min-height:0; display:block; overflow:visible; }
-        .pr-receipt-area { min-height:0; max-height:none; overflow:visible; }
+        .pr-list-pane .card { height:auto; }
+        .pr-list-pane .pr-table { min-width:0; }
+        .pr-detail-pane { height:70vh; min-height:420px; display:flex; overflow:hidden; }
+        .pr-receipt-area { min-height:0; max-height:none; overflow:auto; }
         .pr-receipt { min-height:0; }
       }
       @media(max-width:600px) {

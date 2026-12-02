@@ -4005,6 +4005,9 @@ class PaymentResource(Resource):
         pid = request.GET.get(self.party_attr)
         if pid and pid.isdigit():
             qs = qs.filter(**{self.party_attr + '_id': int(pid)})
+        status = request.GET.get('status', '').strip()
+        if status:
+            qs = qs.filter(status=status)
         return qs
 
     def row(self, o):
@@ -4440,9 +4443,13 @@ class PaymentReceivedResource(PaymentResource):
     name = 'payments-received'
     Model, Doc, Alloc, Party = PaymentReceived, Invoice, ReceivedAllocation, Customer
     party_attr, doc_attr, prefix, posted = 'customer', 'invoice', 'PR', 'sent'
-    search_fields = ('number', 'customer__name', 'reference')
+    search_fields = ('number', 'customer__name', 'reference', 'mode', 'allocations__invoice__number')
     csv_cols = [('Receipt#', 'number'), ('Customer', 'party'), ('Date', 'date'), ('Mode', 'mode_label'),
                 ('Reference', 'reference'), ('Amount', 'amount'), ('Applied', 'applied'), ('Unapplied', 'unapplied')]
+
+    def queryset(self, request):
+        qs = super().queryset(request)
+        return qs.distinct() if request.GET.get('q', '').strip() else qs
 
     def _tax_options(self, org):
         options = []

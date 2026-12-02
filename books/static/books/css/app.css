@@ -455,13 +455,16 @@ body.modal-open {
   display: flex;
   height: calc(100vh - 48px);
   margin: 0;
+  min-width: 0;
+  width: 100%;
   overflow: hidden;
   position: relative;
 }
 .master-col {
-  width: 340px;
-  min-width: 290px;
-  max-width: 400px;
+  flex: 0 1 31%;
+  width: auto;
+  min-width: 280px;
+  max-width: 420px;
   border-right: 1px solid var(--bd-glass);
   background: var(--surface-glass);
   backdrop-filter: blur(20px);
@@ -469,7 +472,17 @@ body.modal-open {
   display: flex;
   flex-direction: column;
   height: 100%;
-  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.split-view-container:not(.has-selection) .master-col {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  border-right: 0;
+}
+.split-view-container:not(.has-selection) .detail-col {
+  display: none;
 }
 .master-col-hd {
   padding: 8px 12px;
@@ -652,13 +665,13 @@ body.modal-open {
 .detail-col {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
   background: var(--bg-alt, rgba(0, 0, 0, 0.02));
   position: relative;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
 }
 .doc-detail-bar {
   padding: 8px 18px;
@@ -698,6 +711,9 @@ body.modal-open {
 
 .doc-canvas-scroll {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
   overflow-y: auto;
   padding: 16px 20px 60px;
   display: flex;
@@ -1586,7 +1602,7 @@ body.modal-open {
   .fgrid { grid-template-columns: 1fr; }
   .fg.c2 { grid-column: span 1; }
   .split-view-container { flex-direction: column; height: auto; margin: 0; }
-  .master-col { width: 100%; max-width: none; height: 350px; }
+  .master-col { flex: 0 0 auto; width: 100%; max-width: none; height: 350px; }
 }
 @media (max-width: 520px) {
   .s3 { grid-column: span 12; }
@@ -3812,11 +3828,16 @@ body.in-settings .pg {
     overflow: visible;
   }
   .master-col {
+    flex: 0 0 auto;
     width: 100%;
     min-width: 0;
     max-width: none;
     height: auto;
     min-height: 350px;
+  }
+  .split-view-container:not(.has-selection) .master-col {
+    flex: 0 0 auto;
+    width: 100%;
   }
   .split-view-container:not(.has-selection) .detail-col {
     display: none;

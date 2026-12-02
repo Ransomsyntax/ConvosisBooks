@@ -165,6 +165,12 @@ class InvoicePaymentIntegrationTests(TestCase):
         pay1_data = resp.json()
         pay1_id = pay1_data['id']
 
+        received_list = self.client.get('/api/payments-received/?q=INV-TEST-001&status=paid')
+        self.assertEqual(received_list.status_code, 200)
+        received_rows = received_list.json()
+        self.assertEqual(received_rows['count'], 1)
+        self.assertEqual(received_rows['results'][0]['id'], pay1_id)
+
         # Verify BankAccount updated
         self.bank_account.refresh_from_db()
         self.assertEqual(self.bank_account.current_balance, initial_bank_bal + Decimal('5000.00'))

@@ -1195,7 +1195,7 @@ function listPage(root, cfg) {
   }
 
   const hideBulkDel = Boolean(cfg.noDelete || cfg.api === 'stock-transfers');
-  root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
+  root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onReturnToPreview ? `<button class="btn" data-x="preview-view" type="button" title="Switch to Preview View" aria-label="Switch to Preview View"><i class="fa-solid fa-table-columns"></i> Preview View</button>` : ''}${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
 <div class="card" style="margin-top:14px"><div class="tb" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;"><input class="in" type="search" id="tq" placeholder="Search ${esc(cfg.title.toLowerCase())}" aria-label="Search" style="max-width:300px">${(cfg.filters || []).map(f => `<select class="btn" data-f="${f.name}" aria-label="${esc(f.label)}">${opts(f.opts || [], '')}</select>`).join('')}<span class="sub" id="cnt"></span>${hideBulkDel ? '' : `<div id="bulk-bar" style="display:none;margin-left:auto;align-items:center;gap:8px;"><span class="sub" style="font-weight:600;color:var(--text-primary,#111827);"><span id="bulk-cnt">0</span> selected</span><button class="btn dn" type="button" id="btn-bulk-delete" style="display:inline-flex;align-items:center;gap:6px;background:#fee2e2;color:#dc2626;border-color:#fca5a5;font-weight:600;cursor:pointer;"><i class="fa-solid fa-trash-can"></i> Delete</button></div>`}</div><div class="tw" id="lt">${spinner}</div><div class="pager" id="pgr"></div></div>`;
   if (cfg.api === 'items') {
     const toolbar = root.querySelector('.hd > .act');
@@ -1784,6 +1784,7 @@ function listPage(root, cfg) {
         setTimeout(() => { delete x._busy; }, 600);
         cfg.onNew();
       }
+      else if (a === 'preview-view' && cfg.onReturnToPreview) cfg.onReturnToPreview();
       else if (a === 'items-view-mode' && cfg.api === 'items') {
         setItemTableView(!itemTableView);
         clearSelection();
@@ -4131,9 +4132,11 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
         const found = selectedId ? docs.find(d => String(d.id) === String(selectedId)) : null;
         loadDetail((found || docs[0]).id);
       } else {
-        $('#detail-col-box', root).innerHTML = `<div class="empty" style="margin:auto;"><div>No ${esc(meta.title.toLowerCase())} found.<br><button class="btn p" id="empty-new-btn" style="margin-top:10px;">+ New ${esc(meta.singular)}</button></div></div>`;
-        const eb = $('#empty-new-btn', root);
-        if (eb) eb.addEventListener('click', () => openForm(null));
+        curDoc = null;
+        const splitView = root.querySelector('.split-view-container');
+        if (splitView) splitView.classList.remove('has-selection');
+        renderMasterList();
+        renderDetailPane();
       }
     } catch (e) {
       $('#master-list-box', root).innerHTML = errBox(e.message);
@@ -4145,7 +4148,11 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
   function renderMasterList() {
     const box = $('#master-list-box', root);
     if (!docs.length) {
-      box.innerHTML = `<div class="empty" style="padding:30px 10px;"><div>No records matching.</div></div>`;
+      const hasFilter = Boolean(searchQuery || curFilter);
+      const message = hasFilter ? 'No matching records.' : `No ${meta.title.toLowerCase()} yet.`;
+      box.innerHTML = `<div class="empty" style="padding:30px 10px;"><div>${esc(message)}${!hasFilter ? `<br><button class="btn p" id="empty-new-btn" type="button" style="margin-top:10px;">+ New ${esc(meta.singular)}</button>` : ''}</div></div>`;
+      const emptyNew = $('#empty-new-btn', root);
+      if (emptyNew) emptyNew.addEventListener('click', () => openForm(null));
       updateMasterSelectionUI();
       return;
     }
@@ -4195,6 +4202,8 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
 
   async function loadDetail(id) {
     const detailBox = $('#detail-col-box', root);
+    const splitView = root.querySelector('.split-view-container');
+    if (splitView) splitView.classList.add('has-selection');
     detailBox.innerHTML = `<div style="display:grid;place-items:center;height:100%;">${spinner}</div>`;
     try {
       curDoc = await api(`${kind}/${id}/`);
@@ -5021,7 +5030,10 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
   if (vmBtn) {
     vmBtn.addEventListener('click', () => {
       if (LISTS[kind]) {
-        listPage(root, LISTS[kind]);
+        listPage(root, {
+          ...LISTS[kind],
+          onReturnToPreview: () => docMasterDetail(root, kind, curDoc ? curDoc.id : selectedId)
+        });
       }
     });
   }
@@ -6187,11 +6199,18 @@ async function paymentsReceivedPage(root, selectedId = '') {
   const isSelected = Boolean(selectedPaymentId && selectedPaymentId !== 'new');
   let payments = [];
   let detail = null;
+  let page = 1;
+  let pageSize = 25;
+  let pageCount = 1;
+  let totalCount = 0;
+  let ordering = '-date';
+  let searchQuery = '';
+  let statusFilter = '';
   root.classList.add('payments-received-page');
   root.innerHTML = `
     <style>
       .payments-received-page { min-width:0; }
-      .pr-page { min-height:100%; background:var(--bg); color:var(--tx); }
+      .pr-page { min-height:100%; min-width:0; width:100%; background:var(--bg); color:var(--tx); }
       .pr-header { min-height:68px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 20px; border-bottom:1px solid var(--bd); background:var(--surface-glass-solid); }
       .pr-title-wrap { position:relative; }
       .pr-heading { display:flex; align-items:center; gap:8px; margin:0; font-size:20px; font-weight:600; }
@@ -6200,7 +6219,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
       .pr-menu { position:absolute; z-index:20; top:calc(100% + 6px); right:0; min-width:180px; padding:6px; border:1px solid var(--bd); border-radius:8px; background:var(--surface-glass-solid); box-shadow:0 8px 24px rgba(0,0,0,.16); }
       .pr-menu button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:9px 10px; }
       .pr-menu button:hover { background:var(--surface-glass-subtle); }
-      .pr-content { position:relative; min-height:calc(100vh - 150px); }
+      .pr-content { position:relative; min-width:0; width:100%; min-height:calc(100vh - 150px); }
       .pr-empty { min-height:420px; display:grid; place-items:center; text-align:center; padding:34px 20px; }
       .pr-empty h2 { margin:0 0 12px; font-size:27px; font-weight:500; color:var(--tx); }
       .pr-empty p { color:var(--mu); margin:0 0 30px; }
@@ -6223,29 +6242,64 @@ async function paymentsReceivedPage(root, selectedId = '') {
       .pr-life-copy li:before { content:"✓"; color:var(--accent); margin-right:12px; }
       .pr-toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--bd); }
       .pr-toolbar .in { max-width:280px; }
-      .pr-table-wrap { overflow:auto; }
-      .pr-table { width:100%; border-collapse:collapse; min-width:870px; }
-      .pr-table th { background:var(--surface-header); color:var(--mu); font-size:11px; font-weight:600; text-align:left; white-space:nowrap; padding:12px 14px; border-bottom:1px solid var(--bd); }
-      .pr-table td { padding:13px 14px; border-bottom:1px solid var(--bd); white-space:nowrap; }
+      .pr-table-wrap { max-width:100%; overflow:auto; }
+      .pr-table { width:100%; min-width:1385px; table-layout:fixed; border-collapse:collapse; }
+      .pr-table th { box-sizing:border-box; background:var(--surface-header); color:var(--mu); font-size:11px; font-weight:600; text-align:left; white-space:nowrap; padding:12px 10px; border-bottom:1px solid var(--bd); }
+      .pr-table td { box-sizing:border-box; min-width:0; padding:12px 10px; border-bottom:1px solid var(--bd); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .pr-table .pr-date,.pr-table .pr-number,.pr-table .pr-amount,.pr-table .pr-unused { font-variant-numeric:tabular-nums; }
+      .pr-table .pr-date { text-align:left; }
+      .pr-table .pr-amount,.pr-table .pr-unused { text-align:right; }
+      .pr-table .pr-reference { white-space:normal; overflow-wrap:anywhere; }
+      .pr-table th:nth-child(1),.pr-table td:nth-child(1) { width:38px; }
+      .pr-table th:nth-child(2),.pr-table td:nth-child(2) { width:112px; }
+      .pr-table th:nth-child(3),.pr-table td:nth-child(3) { width:145px; }
+      .pr-table th:nth-child(4),.pr-table td:nth-child(4) { width:200px; }
+      .pr-table th:nth-child(5),.pr-table td:nth-child(5) { width:160px; }
+      .pr-table th:nth-child(6),.pr-table td:nth-child(6) { width:160px; }
+      .pr-table th:nth-child(7),.pr-table td:nth-child(7) { width:110px; }
+      .pr-table th:nth-child(8),.pr-table td:nth-child(8),
+      .pr-table th:nth-child(9),.pr-table td:nth-child(9) { width:125px; }
+      .pr-table th:nth-child(10),.pr-table td:nth-child(10) { width:120px; }
+      .pr-table th:nth-child(11),.pr-table td:nth-child(11) { width:90px; }
+      .pr-table .pr-sort { border:0; padding:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+      .pr-pager { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 14px; border-top:1px solid var(--bd); }
+      .pr-pager-actions { display:flex; align-items:center; gap:8px; }
+      .pr-pager-actions select { min-width:100px; }
       .pr-table tr[data-payment-id] { cursor:pointer; }
       .pr-table tr[data-payment-id]:hover,.pr-table tr.is-active { background:var(--surface-glass-subtle); }
       .pr-right { min-width:0; }
-      .pr-split { display:grid; grid-template-columns:minmax(320px,29%) minmax(0,1fr); min-height:calc(100vh - 150px); }
-      .pr-list-pane { border-right:1px solid var(--bd); min-width:0; }
-      .pr-list-pane .pr-table { min-width:0; }
+      .pr-split { display:grid; grid-template-columns:minmax(280px,31%) minmax(0,1fr); height:calc(100vh - 150px); min-height:500px; min-width:0; overflow:hidden; }
+      .pr-list-pane { border-right:1px solid var(--bd); min-width:0; height:100%; overflow:auto; }
+      .pr-list-pane .pr-table { width:100%; min-width:0; table-layout:fixed; }
+      .pr-list-pane .pr-table td { width:auto; }
       .pr-list-pane .pr-table thead { display:none; }
-      .pr-list-pane .pr-table tr { display:block; padding:10px 12px; border-bottom:1px solid var(--bd); }
-      .pr-list-pane .pr-table td { display:inline-block; padding:2px 6px; border:0; white-space:normal; }
-      .pr-list-pane .pr-row-main { display:flex!important; justify-content:space-between; width:100%; }
-      .pr-detail-pane { min-width:0; position:relative; }
+      .pr-list-pane .pr-table tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:4px 8px; position:relative; padding:10px 12px; border-bottom:1px solid var(--bd); }
+      .pr-list-pane .pr-table td { display:block; padding:0; border:0; white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+      .pr-list-pane .pr-table td:nth-child(1) { position:absolute; top:12px; left:12px; }
+      .pr-list-pane .pr-table td:nth-child(2) { grid-column:1; grid-row:1; padding-left:22px; white-space:nowrap; }
+      .pr-list-pane .pr-table td:nth-child(3) { grid-column:1 / -1; grid-row:2; }
+      .pr-list-pane .pr-table td:nth-child(4) { grid-column:1 / -1; grid-row:3; color:var(--mu); }
+      .pr-list-pane .pr-table td:nth-child(5) { grid-column:1; grid-row:4; font-weight:600; }
+      .pr-list-pane .pr-table td:nth-child(6) { grid-column:1; grid-row:5; }
+      .pr-list-pane .pr-table td:nth-child(7) { grid-column:1; grid-row:6; }
+      .pr-list-pane .pr-table td:nth-child(8) { grid-column:2; grid-row:1; text-align:right; font-weight:700; white-space:nowrap; }
+      .pr-list-pane .pr-table td:nth-child(9) { grid-column:2; grid-row:4; text-align:right; white-space:nowrap; }
+      .pr-list-pane .pr-table td:nth-child(10) { grid-column:2; grid-row:5; justify-self:end; }
+      .pr-list-pane .pr-table td:nth-child(11) { grid-column:2; grid-row:6; justify-self:end; }
+      .pr-list-pane .pr-pager { position:sticky; bottom:0; background:var(--surface-glass-solid); }
+      .pr-list-pane .pr-pager { flex-direction:column; align-items:stretch; gap:6px; padding:8px; }
+      .pr-list-pane .pr-pager-actions { justify-content:space-between; gap:4px; }
+      .pr-list-pane .pr-pager-actions select { width:82px; min-width:0; }
+      .pr-list-pane .pr-pager-actions .btn { padding-left:7px; padding-right:7px; }
+      .pr-detail-pane { min-width:0; min-height:0; position:relative; display:flex; flex-direction:column; overflow:hidden; }
       .pr-detail-header { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:62px; padding:10px 18px; border-bottom:1px solid var(--bd); }
-      .pr-detail-number { font-size:20px; font-weight:600; }
+      .pr-detail-number { min-width:0; font-size:20px; font-weight:600; overflow-wrap:anywhere; }
       .pr-detail-tools { display:flex; gap:8px; align-items:center; }
       .pr-actions { display:flex; flex-wrap:wrap; gap:0; padding:8px 12px; background:var(--surface-glass-subtle); border-bottom:1px solid var(--bd); }
       .pr-action-wrap { position:relative; }
       .pr-actions .btn { border-radius:0; }
-      .pr-receipt-area { max-height:calc(100vh - 280px); overflow:auto; padding:24px; background:var(--surface-glass-subtle); }
-      .pr-receipt { position:relative; width:min(100%,1000px); min-height:650px; margin:0 auto; padding:64px 8%; background:#fff; color:#334155; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+      .pr-receipt-area { flex:1; min-height:0; min-width:0; overflow:auto; padding:24px; background:var(--surface-glass-subtle); }
+      .pr-receipt { box-sizing:border-box; position:relative; width:min(100%,1000px); min-height:650px; margin:0 auto; padding:64px 8%; overflow-wrap:anywhere; background:#fff; color:#334155; box-shadow:0 2px 8px rgba(0,0,0,.15); }
       .pr-receipt-org { text-align:right; line-height:1.75; color:#64748b; }
       .pr-receipt-org strong { display:block; color:#172554; font:600 22px Georgia,serif; }
       .pr-receipt-title { text-align:center; margin:46px 0 50px; font:20px Georgia,serif; text-decoration:underline; }
@@ -6268,11 +6322,12 @@ async function paymentsReceivedPage(root, selectedId = '') {
       .pr-side-panel summary { cursor:pointer; font-weight:600; }
       .pr-popover { position:absolute; z-index:18; top:48px; right:8px; width:min(360px,calc(100vw - 24px)); padding:14px; background:var(--surface-glass-solid); border:1px solid var(--bd); border-radius:9px; box-shadow:0 8px 24px rgba(0,0,0,.18); }
       @media(max-width:850px) {
-        .pr-split { grid-template-columns:1fr; }
+        .pr-split { display:block; height:auto; min-height:0; overflow:visible; }
         .pr-list-pane { border-right:0; border-bottom:1px solid var(--bd); max-height:34vh; overflow:auto; }
         .pr-list-pane .pr-table { min-width:620px; }
-        .pr-detail-pane { min-height:70vh; }
-        .pr-receipt-area { max-height:none; }
+        .pr-detail-pane { min-height:0; display:block; overflow:visible; }
+        .pr-receipt-area { min-height:0; max-height:none; overflow:visible; }
+        .pr-receipt { min-height:0; }
       }
       @media(max-width:600px) {
         .pr-header { padding:10px 12px; }
@@ -6284,7 +6339,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
         .pr-life-portal { width:100%; }
         .pr-toolbar { align-items:stretch; }
         .pr-toolbar .in { max-width:none; flex:1 1 100%; }
-        .pr-detail-header { align-items:flex-start; }
+        .pr-detail-header { align-items:flex-start; flex-wrap:wrap; padding:10px 12px; }
         .pr-receipt-area { padding:10px; }
         .pr-receipt { min-height:0; padding:30px 18px; }
         .pr-receipt-summary { grid-template-columns:1fr; }
@@ -6321,8 +6376,14 @@ async function paymentsReceivedPage(root, selectedId = '') {
   const openNewPayment = () => { location.hash = '#/sales/payments-received/new'; };
   const loadPayments = async () => {
     try {
-      const response = await api('payments-received/?' + qs({ page_size: 200, ordering: '-date' }));
+      const response = await api('payments-received/?' + qs({
+        page, page_size: pageSize, ordering,
+        q: searchQuery || undefined, status: statusFilter || undefined,
+      }));
       payments = response.results || response || [];
+      totalCount = Number(response.count ?? payments.length);
+      page = Number(response.page || page);
+      pageCount = Number(response.pages || 1);
       if (isSelected) {
         detail = await api(`payments-received/${encodeURIComponent(selectedPaymentId)}/`);
       }
@@ -6336,21 +6397,56 @@ async function paymentsReceivedPage(root, selectedId = '') {
     const active = isSelected && String(payment.id) === selectedPaymentId;
     return `<tr data-payment-id="${esc(payment.id)}" class="${active ? 'is-active' : ''}">
       <td><input type="checkbox" class="pr-row-select" aria-label="Select ${esc(payment.number)}"></td>
-      <td class="pr-row-main"><span>${dateLabel(payment.date)}</span><strong>${inr(payment.amount)}</strong></td>
-      <td><a class="lk" href="#/sales/payments-received/${encodeURIComponent(payment.id)}">${esc(payment.number)}</a></td>
-      <td>${esc(payment.reference || '—')}</td><td>${esc(payment.party || payment.customer_name || '—')}</td>
+      <td class="pr-date">${dateLabel(payment.date)}</td>
+      <td class="pr-number"><a class="lk" href="#/sales/payments-received/${encodeURIComponent(payment.id)}">${esc(payment.number)}</a></td>
+      <td class="pr-reference" title="${esc(payment.reference || '')}">${esc(payment.reference || '—')}</td>
+      <td>${esc(payment.party || payment.customer_name || '—')}</td>
       <td>${esc(payment.invoice_number || (payment.payment_type === 'customer_advance' ? 'Advance' : '—'))}</td>
-      <td>${esc(payment.mode_label || payment.mode || '—')}</td><td class="r">${inr(payment.amount)}</td><td class="r">${inr(payment.unapplied)}</td>
+      <td>${esc(payment.mode_label || payment.mode || '—')}</td>
+      <td class="pr-amount">${inr(payment.amount)}</td>
+      <td class="pr-unused">${inr(payment.unapplied)}</td>
+      <td>${badge(payment.status_label || payment.status)}</td>
+      <td><a class="lk" href="#/sales/payments-received/${encodeURIComponent(payment.id)}">View</a></td>
     </tr>`;
+  };
+  const sortHeader = (key, label, alignRight = false) => {
+    const activeSort = ordering === key || ordering === `-${key}`;
+    const arrow = ordering === key ? ' ▲' : ordering === `-${key}` ? ' ▼' : '';
+    return `<th class="${alignRight ? 'r' : ''}" aria-sort="${activeSort ? (ordering === key ? 'ascending' : 'descending') : 'none'}"><button type="button" class="pr-sort" data-pr-action="sort" data-sort="${key}">${label}${arrow}</button></th>`;
   };
   const renderListTable = () => `<div class="card" style="margin:0;border-radius:0;">
     <div class="pr-toolbar">
-      <input class="in" type="search" data-pr-search placeholder="Search payments" aria-label="Search payments">
-    <select class="in" data-pr-status aria-label="Filter by payment status"><option value="">All statuses</option><option value="paid">Paid</option><option value="draft">Draft</option><option value="partially_refunded">Partially Refunded</option><option value="refunded">Refunded</option><option value="void">Void</option></select>
+      <input class="in" type="search" data-pr-search value="${esc(searchQuery)}" placeholder="Search payments" aria-label="Search payments">
+      <select class="in" data-pr-status aria-label="Filter by payment status">
+        <option value="" ${statusFilter ? '' : 'selected'}>All statuses</option>
+        <option value="paid" ${statusFilter === 'paid' ? 'selected' : ''}>Paid</option>
+        <option value="draft" ${statusFilter === 'draft' ? 'selected' : ''}>Draft</option>
+        <option value="partially_refunded" ${statusFilter === 'partially_refunded' ? 'selected' : ''}>Partially Refunded</option>
+        <option value="refunded" ${statusFilter === 'refunded' ? 'selected' : ''}>Refunded</option>
+        <option value="void" ${statusFilter === 'void' ? 'selected' : ''}>Void</option>
+      </select>
       <span class="sub" data-pr-count></span>
     </div>
-    <div class="pr-table-wrap"><table class="pr-table"><thead><tr><th><input type="checkbox" class="pr-select-all" aria-label="Select all payments"></th><th>DATE</th><th>PAYMENT #</th><th>REFERENCE NUMBER</th><th>CUSTOMER NAME</th><th>INVOICE #</th><th>MODE</th><th class="r">AMOUNT</th><th class="r">UNUSED AMOUNT</th></tr></thead><tbody data-pr-rows></tbody></table></div>
+    <div class="pr-table-wrap"><table class="pr-table">
+      <thead><tr>
+        <th><input type="checkbox" class="pr-select-all" aria-label="Select all payments"></th>
+        ${sortHeader('date', 'DATE')}
+        ${sortHeader('number', 'PAYMENT #')}
+        <th>REFERENCE NUMBER</th><th>CUSTOMER NAME</th><th>INVOICE #</th><th>PAYMENT MODE</th>
+        ${sortHeader('amount', 'AMOUNT', true)}
+        <th class="r">UNUSED AMOUNT</th><th>STATUS</th><th>ACTIONS</th>
+      </tr></thead><tbody data-pr-rows></tbody></table></div>
     <div class="empty" data-pr-no-results hidden>No payments match these filters.</div>
+    <div class="pr-pager">
+      <span class="sub" data-pr-page-info></span>
+      <div class="pr-pager-actions">
+        <select class="in" data-pr-page-size aria-label="Rows per page">
+          ${[10, 25, 50, 100].map(size => `<option value="${size}" ${pageSize === size ? 'selected' : ''}>${size} / page</option>`).join('')}
+        </select>
+        <button type="button" class="btn" data-pr-action="previous-page" ${page <= 1 ? 'disabled' : ''}>Previous</button>
+        <button type="button" class="btn" data-pr-action="next-page" ${page >= pageCount ? 'disabled' : ''}>Next</button>
+      </div>
+    </div>
   </div>`;
   const lifecycleMarkup = () => `<section class="pr-life">
     <h2>Life cycle of a Customer Payment</h2>
@@ -6416,7 +6512,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
       <label class="btn" style="display:block;text-align:center;">Upload your Files<input type="file" data-pr-upload multiple hidden></label><div class="sub" style="margin-top:8px;">Maximum 10 files, 10 MB each</div></div>`);
   };
   const render = () => {
-    if (!payments.length) {
+    if (!totalCount && !searchQuery && !statusFilter && !isSelected) {
       content.innerHTML = `<section class="pr-empty"><div><h2>No payments received, yet</h2><p>Payments will be added once your customers pay for their invoices.</p><div class="pr-empty-actions"><button type="button" class="btn p" data-pr-action="unpaid">GO TO UNPAID INVOICES</button><button type="button" class="lk" data-pr-action="import">Import Payments</button></div></div></section>${lifecycleMarkup()}`;
       return;
     }
@@ -6433,17 +6529,17 @@ async function paymentsReceivedPage(root, selectedId = '') {
   const updateRows = () => {
     const rows = content.querySelector('[data-pr-rows]');
     if (!rows) return;
-    const search = (content.querySelector('[data-pr-search]')?.value || '').trim().toLowerCase();
-    const status = content.querySelector('[data-pr-status]')?.value || '';
-    const filtered = payments.filter(payment => {
-      const haystack = [payment.number, payment.reference, payment.party, payment.customer_name, payment.invoice_number, payment.mode_label].join(' ').toLowerCase();
-      return (!search || haystack.includes(search)) && (!status || payment.status === status);
-    });
-    rows.innerHTML = filtered.length ? filtered.map(rowMarkup).join('') : '';
+    rows.innerHTML = payments.length ? payments.map(rowMarkup).join('') : '';
     const count = content.querySelector('[data-pr-count]');
-    if (count) count.textContent = `${filtered.length} payment${filtered.length === 1 ? '' : 's'}`;
+    if (count) count.textContent = `${totalCount} payment${totalCount === 1 ? '' : 's'}`;
     const noResults = content.querySelector('[data-pr-no-results]');
-    if (noResults) noResults.hidden = filtered.length > 0;
+    if (noResults) noResults.hidden = payments.length > 0;
+    const pageInfo = content.querySelector('[data-pr-page-info]');
+    if (pageInfo) pageInfo.textContent = `Page ${page} of ${pageCount}`;
+    const previous = content.querySelector('[data-pr-action="previous-page"]');
+    const next = content.querySelector('[data-pr-action="next-page"]');
+    if (previous) previous.disabled = page <= 1;
+    if (next) next.disabled = page >= pageCount;
   };
   const renderDetail = () => {
     const pane = content.querySelector('.pr-detail-pane');
@@ -6461,11 +6557,27 @@ async function paymentsReceivedPage(root, selectedId = '') {
       </div>
       <div class="pr-receipt-area">${receiptMarkup(detail)}</div>`;
   };
+  let searchTimer;
   root.addEventListener('input', event => {
-    if (event.target.matches('[data-pr-search]')) updateRows();
+    if (!event.target.matches('[data-pr-search]')) return;
+    searchQuery = event.target.value.trim();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      page = 1;
+      loadPayments();
+    }, 250);
   });
   root.addEventListener('change', async event => {
-    if (event.target.matches('[data-pr-status]')) updateRows();
+    if (event.target.matches('[data-pr-status]')) {
+      statusFilter = event.target.value;
+      page = 1;
+      loadPayments();
+    }
+    if (event.target.matches('[data-pr-page-size]')) {
+      pageSize = Number(event.target.value) || 25;
+      page = 1;
+      loadPayments();
+    }
     if (event.target.matches('.pr-select-all')) {
       content.querySelectorAll('.pr-row-select').forEach(input => { input.checked = event.target.checked; });
     }
@@ -6510,6 +6622,18 @@ async function paymentsReceivedPage(root, selectedId = '') {
     }
     if (!action) return;
     const type = action.dataset.prAction;
+    if (type === 'sort') {
+      const key = action.dataset.sort;
+      ordering = ordering === key ? `-${key}` : key;
+      page = 1;
+      loadPayments();
+      return;
+    }
+    if (type === 'previous-page' || type === 'next-page') {
+      page += type === 'next-page' ? 1 : -1;
+      loadPayments();
+      return;
+    }
     if (type === 'new') return openNewPayment();
     if (type === 'unpaid') { location.hash = '#/sales/invoices'; return; }
     if (type === 'import') return openUniversalImportModal('payments-received', 'Payments Received');
@@ -6524,7 +6648,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
       const statusFilter = content.querySelector('[data-pr-status]');
       if (statusFilter) {
         statusFilter.value = action.dataset.status;
-        updateRows();
+        statusFilter.dispatchEvent(new Event('change', { bubbles: true }));
       }
       root.querySelector('[data-pr-menu="views"]').hidden = true;
       return;

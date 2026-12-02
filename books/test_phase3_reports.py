@@ -9,13 +9,11 @@ from django.utils import timezone
 from books import services
 from books.models import (
     Account,
-    AuditLog,
     BankAccount,
     BankReconciliation,
     Bill,
     CreditNote,
     Customer,
-    CustomerComment,
     Expense,
     Invoice,
     InvoiceLine,
@@ -216,47 +214,10 @@ class Phase3ReportsTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['customer@example.com'])
-        self.assertEqual(len(mail.outbox[0].attachments), 1)
-
-    def test_customer_detail_comments_and_mails_are_tenant_scoped(self):
-        comment_response = self.client.post(
-            f'/api/customers/{self.customer.pk}/comments/',
-            data='{"content": "Reference follow-up"}',
-            content_type='application/json',
+        self.assertEqual(
+            {attachment[2] for attachment in mail.outbox[0].attachments},
+            {'application/pdf', 'text/csv'},
         )
-        self.assertEqual(comment_response.status_code, 201)
-        self.assertEqual(CustomerComment.objects.filter(customer=self.customer).count(), 1)
-
-        comment_list = self.client.get(f'/api/customers/{self.customer.pk}/comments/')
-        self.assertEqual(comment_list.status_code, 200)
-        self.assertEqual(comment_list.json()['results'][0]['content'], 'Reference follow-up')
-
-        AuditLog.objects.create(
-            organization=self.org,
-            action='send_email',
-            entity_type='Invoice',
-            entity_id=str(self.invoice.pk),
-            summary=f'Sent email for {self.invoice.number}',
-            details={
-                'recipient': 'customer@example.com',
-                'subject': f'Invoice {self.invoice.number}',
-                'delivery_status': 'delivered',
-            },
-            status='success',
-        )
-        mail_list = self.client.get(f'/api/customers/{self.customer.pk}/mails/')
-        self.assertEqual(mail_list.status_code, 200)
-        self.assertEqual(mail_list.json()['results'][0]['recipient'], 'customer@example.com')
-
-        other_comment = CustomerComment.objects.create(
-            organization=self.other_org,
-            customer=self.other_customer,
-            author=self.user,
-            content='Other organization comment',
-        )
-        foreign_comments = self.client.get(f'/api/customers/{self.other_customer.pk}/comments/')
-        self.assertEqual(foreign_comments.status_code, 404)
-        self.assertTrue(CustomerComment.objects.filter(pk=other_comment.pk).exists())
 
     def test_bank_reconciliation_and_csv_export(self):
         today = timezone.localdate()

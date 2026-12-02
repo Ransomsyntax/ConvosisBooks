@@ -1,9 +1,11 @@
 import base64
 import binascii
 import io
+import math
 import os
 import re
 from decimal import Decimal
+from types import SimpleNamespace
 from xml.sax.saxutils import escape
 
 from django.core.exceptions import ValidationError
@@ -23,6 +25,7 @@ MODULE_LABELS = {
     'payments-received': 'Payment Received',
     'payments-made': 'Payment Made',
     'vendor-credits': 'Vendor Credit',
+    'customer-statements': 'Customer Statement',
 }
 
 DEFAULT_SECTIONS = [
@@ -30,6 +33,68 @@ DEFAULT_SECTIONS = [
     'payment', 'custom_fields', 'custom_text', 'notes', 'terms', 'signature',
 ]
 DEFAULT_COLUMNS = ['description', 'hsn_sac', 'quantity', 'rate', 'discount', 'tax', 'total']
+CANVAS_ELEMENT_DEFAULTS = {
+    'logo': (0.06, 0.045, 0.16, 0.075),
+    'company_name': (0.25, 0.045, 0.69, 0.035),
+    'company_details': (0.25, 0.082, 0.69, 0.07),
+    'header_text': (0.06, 0.14, 0.86, 0.025),
+    'document_title': (0.06, 0.18, 0.50, 0.04),
+    'document_number': (0.06, 0.23, 0.40, 0.025),
+    'document_date': (0.60, 0.23, 0.34, 0.045),
+    'customer_vendor': (0.06, 0.29, 0.40, 0.03),
+    'billing_address': (0.06, 0.33, 0.40, 0.08),
+    'shipping_address': (0.52, 0.33, 0.40, 0.08),
+    'party_contact': (0.06, 0.42, 0.86, 0.025),
+    'items_table': (0.06, 0.47, 0.88, 0.20),
+    'payment_details': (0.06, 0.69, 0.42, 0.06),
+    'custom_fields': (0.06, 0.76, 0.42, 0.05),
+    'custom_text': (0.06, 0.82, 0.42, 0.04),
+    'notes': (0.06, 0.86, 0.42, 0.035),
+    'terms': (0.06, 0.90, 0.42, 0.04),
+    'signature': (0.56, 0.91, 0.38, 0.035),
+    'subtotal': (0.56, 0.69, 0.38, 0.022),
+    'cgst': (0.56, 0.715, 0.38, 0.022),
+    'sgst': (0.56, 0.740, 0.38, 0.022),
+    'igst': (0.56, 0.765, 0.38, 0.022),
+    'tax_amount': (0.56, 0.790, 0.38, 0.022),
+    'tds_amount': (0.56, 0.815, 0.38, 0.022),
+    'adjustment': (0.56, 0.840, 0.38, 0.022),
+    'total': (0.56, 0.865, 0.38, 0.022),
+    'balance_due': (0.56, 0.890, 0.38, 0.022),
+    'footer_text': (0.06, 0.955, 0.65, 0.02),
+    'page_number': (0.82, 0.955, 0.12, 0.02),
+}
+CANVAS_ELEMENT_LABELS = {
+    'logo': 'Company logo',
+    'company_name': 'Company name',
+    'company_details': 'Company address and contact',
+    'header_text': 'Header text',
+    'document_title': 'Document title',
+    'document_number': 'Document number',
+    'document_date': 'Document date and status',
+    'customer_vendor': 'Customer or vendor',
+    'billing_address': 'Billing address',
+    'shipping_address': 'Shipping address',
+    'party_contact': 'Customer/vendor contact',
+    'items_table': 'Items table',
+    'payment_details': 'Payment details',
+    'custom_fields': 'Custom fields',
+    'custom_text': 'Custom text',
+    'notes': 'Notes',
+    'terms': 'Terms and conditions',
+    'signature': 'Authorized signature',
+    'subtotal': 'Subtotal',
+    'cgst': 'CGST',
+    'sgst': 'SGST',
+    'igst': 'IGST',
+    'tax_amount': 'Tax',
+    'tds_amount': 'TDS',
+    'adjustment': 'Adjustment',
+    'total': 'Total',
+    'balance_due': 'Balance due',
+    'footer_text': 'Footer',
+    'page_number': 'Page number',
+}
 COLUMN_LABELS = {
     'item_number': '#',
     'description': 'Description',
@@ -166,7 +231,27 @@ LABEL_TRANSLATIONS = {
 
 
 def default_configuration():
+    canvas_elements = {
+        key: {
+            'x': bounds[0],
+            'y': bounds[1],
+            'width': bounds[2],
+            'height': bounds[3],
+            'visible': True,
+            'alignment': 'right' if key in (
+                'subtotal', 'cgst', 'sgst', 'igst', 'tax_amount',
+                'tds_amount', 'adjustment', 'total', 'balance_due',
+                'page_number',
+            ) else 'left',
+            'font_size': 9,
+            'bold': key in ('document_title', 'total'),
+            'color': '#1e293b',
+        }
+        for key, bounds in CANVAS_ELEMENT_DEFAULTS.items()
+    }
     return {
+        'layout_mode': 'flow',
+        'canvas_elements': canvas_elements,
         'page_size': 'A4',
         'custom_page_size': {'width': 210, 'height': 297},
         'orientation': 'portrait',
@@ -243,6 +328,54 @@ def validate_configuration(value):
         raise ValidationError('Template configuration must be an object.')
 
     config = default_configuration()
+    layout_mode = value.get('layout_mode', config['layout_mode'])
+    if layout_mode not in ('flow', 'canvas'):
+        raise ValidationError('Choose a supported PDF layout mode.')
+    config['layout_mode'] = layout_mode
+
+    canvas_elements = value.get('canvas_elements', {})
+    if not isinstance(canvas_elements, dict) or set(canvas_elements) - set(CANVAS_ELEMENT_DEFAULTS):
+        raise ValidationError('Canvas layout contains an unsupported element.')
+    checked_canvas_elements = {}
+    for key, default in config['canvas_elements'].items():
+        element = canvas_elements.get(key, {})
+        if not isinstance(element, dict):
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} settings must be an object.')
+        checked = default.copy()
+        for dimension in ('x', 'y', 'width', 'height'):
+            try:
+                number = float(element.get(dimension, checked[dimension]))
+            except (TypeError, ValueError):
+                raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} {dimension} must be a number.')
+            if not math.isfinite(number) or not 0 <= number <= 1:
+                raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} {dimension} must be between 0 and 1.')
+            checked[dimension] = number
+        if checked['x'] + checked['width'] > 1.000001 or checked['y'] + checked['height'] > 1.000001:
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} must fit within the page.')
+        visible = element.get('visible', checked['visible'])
+        bold = element.get('bold', checked['bold'])
+        if not isinstance(visible, bool) or not isinstance(bold, bool):
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} visibility and weight must be true or false.')
+        checked['visible'] = visible
+        checked['bold'] = bold
+        alignment = element.get('alignment', checked['alignment'])
+        if alignment not in ('left', 'center', 'right'):
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} alignment must be left, center, or right.')
+        checked['alignment'] = alignment
+        try:
+            font_size = int(element.get('font_size', checked['font_size']))
+        except (TypeError, ValueError):
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} font size must be a whole number.')
+        if not 6 <= font_size <= 36:
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} font size must be between 6 and 36 points.')
+        checked['font_size'] = font_size
+        color = str(element.get('color', checked['color']))
+        if not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+            raise ValidationError(f'{CANVAS_ELEMENT_LABELS[key]} color must be a six-digit hex color.')
+        checked['color'] = color
+        checked_canvas_elements[key] = checked
+    config['canvas_elements'] = checked_canvas_elements
+
     page_size = value.get('page_size', config['page_size'])
     if page_size not in PAGE_SIZES:
         raise ValidationError('Choose a supported page size.')
@@ -675,6 +808,360 @@ def _plain(value):
     return escape(str(value if value is not None else '')).replace('\r\n', '\n').replace('\n', '<br/>')
 
 
+def _render_canvas_document_pdf(doc, kind, organization, config):
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+    from reportlab.lib.pagesizes import A4, A5, LEGAL, LETTER, landscape, portrait
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.platypus import Paragraph, Table, TableStyle
+
+    if config['page_size'] == 'Custom':
+        page_size = (
+            config['custom_page_size']['width'] * mm,
+            config['custom_page_size']['height'] * mm,
+        )
+    else:
+        page_size = {'A4': A4, 'A5': A5, 'Letter': LETTER, 'Legal': LEGAL}[config['page_size']]
+    page_size = landscape(page_size) if config['orientation'] == 'landscape' else portrait(page_size)
+    page_width, page_height = page_size
+    elements = config['canvas_elements']
+    business_location = getattr(doc, 'business_location', None)
+    if config['logo_source'] == 'custom':
+        logo_data = config['logo_data']
+    elif config['logo_source'] == 'organization':
+        branch_logo = getattr(business_location, 'logo_data', '') if business_location else ''
+        logo_data = '' if branch_logo == '__no_logo__' else (
+            branch_logo or getattr(organization, 'logo_data', '')
+        )
+    else:
+        logo_data = ''
+    logo_reader = None
+    if config['show_logo'] and elements['logo']['visible'] and logo_data.startswith('data:image/') and ',' in logo_data:
+        try:
+            logo_bytes = base64.b64decode(logo_data.split(',', 1)[1], validate=True)
+            logo_reader = ImageReader(io.BytesIO(logo_bytes))
+            logo_reader.getSize()
+        except (ValueError, OSError, binascii.Error):
+            raise ValidationError('The configured company logo is not a valid image.')
+
+    regular_font, bold_font = _pdf_font(config['font_family'], config['language'])
+    shaping = config['language'] != 'en'
+    styles = getSampleStyleSheet()
+    output = io.BytesIO()
+    pdf = Canvas(output, pagesize=page_size, pageCompression=1)
+    number = getattr(doc, 'number', '') or getattr(doc, 'profile_name', str(doc.pk))
+    title = config['document_title'].replace(
+        '{document}', _label(config['language'], MODULE_LABELS[kind]),
+    ).replace('{number}', str(number))
+    pdf.setTitle(title or f'{MODULE_LABELS[kind]} {number}')
+    pdf.setAuthor(organization.name or organization.display_name or 'ConvosisBooks')
+    background = colors.HexColor(config['page_background'])
+    border = colors.HexColor(config['page_border_color'])
+    alignments = {'left': TA_LEFT, 'center': TA_CENTER, 'right': TA_RIGHT}
+
+    def page_chrome():
+        pdf.saveState()
+        pdf.setFillColor(background)
+        pdf.rect(0, 0, page_width, page_height, stroke=0, fill=1)
+        if config['page_border_enabled']:
+            pdf.setStrokeColor(border)
+            pdf.setLineWidth(0.7)
+            pdf.rect(5 * mm, 5 * mm, page_width - 10 * mm, page_height - 10 * mm, stroke=1, fill=0)
+        if config['footer_style'] == 'line':
+            pdf.setStrokeColor(colors.HexColor(config['secondary_color']))
+            pdf.setLineWidth(0.5)
+            pdf.line(config['margins']['left'] * mm, 13 * mm, page_width - config['margins']['right'] * mm, 13 * mm)
+        elif config['footer_style'] == 'band':
+            pdf.setFillColor(colors.HexColor(config['header_background']))
+            pdf.rect(0, 0, page_width, 15 * mm, stroke=0, fill=1)
+        pdf.restoreState()
+
+    def paragraph_style(key):
+        element = elements[key]
+        return ParagraphStyle(
+            f'Canvas{key}',
+            parent=styles['BodyText'],
+            fontName=bold_font if element['bold'] else regular_font,
+            fontSize=element['font_size'],
+            leading=element['font_size'] + 2,
+            textColor=colors.HexColor(element['color']),
+            alignment=alignments[element['alignment']],
+            spaceAfter=0,
+            shaping=shaping,
+        )
+
+    def draw_text(key, value):
+        element = elements[key]
+        if not element['visible'] or value is None or value == '':
+            return
+        x = element['x'] * page_width
+        y_top = element['y'] * page_height
+        width = element['width'] * page_width
+        height = element['height'] * page_height
+        paragraph = Paragraph(_plain(value), paragraph_style(key))
+        _wrapped_width, wrapped_height = paragraph.wrap(width, height)
+        pdf.saveState()
+        clip = pdf.beginPath()
+        clip.rect(x, page_height - y_top - height, width, height)
+        pdf.clipPath(clip, stroke=0, fill=0)
+        paragraph.drawOn(pdf, x, page_height - y_top - min(height, wrapped_height))
+        pdf.restoreState()
+
+    def draw_logo():
+        element = elements['logo']
+        if not logo_reader or not element['visible']:
+            return
+        pdf.drawImage(
+            logo_reader,
+            element['x'] * page_width,
+            page_height - (element['y'] + element['height']) * page_height,
+            width=element['width'] * page_width,
+            height=element['height'] * page_height,
+            preserveAspectRatio=config['logo_maintain_aspect_ratio'],
+            anchor='c',
+            mask='auto',
+        )
+
+    def draw_header_and_footer():
+        draw_logo()
+        if config['show_company_name']:
+            draw_text('company_name', organization.name or organization.display_name or 'ConvosisBooks')
+        if config['show_company_details']:
+            company_details = [
+                organization.address,
+                ' '.join(filter(None, [organization.city, organization.state, organization.pincode])),
+                organization.country,
+                organization.gstin,
+                organization.phone,
+                organization.email,
+                organization.website,
+            ]
+            if business_location:
+                company_details.extend([
+                    getattr(business_location, 'name', ''),
+                    getattr(business_location, 'address', ''),
+                    ' '.join(filter(None, [
+                        getattr(business_location, 'city', ''),
+                        getattr(business_location, 'state', ''),
+                        getattr(business_location, 'pincode', ''),
+                    ])),
+                    f"GSTIN: {business_location.gstin}" if getattr(business_location, 'gstin', '') else '',
+                ])
+            draw_text('company_details', '\n'.join(item for item in company_details if item))
+        draw_text('header_text', config['header_text'])
+        if config['footer_text']:
+            draw_text('footer_text', config['footer_text'])
+        if config['footer_page_number']:
+            draw_text('page_number', f'{_label(config["language"], "Page")} {pdf.getPageNumber()}')
+
+    party = getattr(doc, 'customer', None) or getattr(doc, 'vendor', None)
+    is_customer = getattr(doc, 'customer_id', None) is not None
+    party_name = getattr(party, 'name', '') if party else ''
+    billing_address = getattr(doc, 'billing_address_data', {}) or {}
+    shipping_address = getattr(doc, 'shipping_address_data', {}) or {}
+
+    def address_text(value, fallback=''):
+        if isinstance(value, dict):
+            fields = (
+                'attention', 'address', 'address_line_1', 'address_line_2',
+                'line_1', 'line_2', 'street', 'city', 'state', 'pincode',
+                'postal_code', 'country',
+            )
+            parts = [str(value.get(field) or '').strip() for field in fields]
+            return '\n'.join(dict.fromkeys(part for part in parts if part)) or str(fallback or '').strip()
+        return str(value or fallback or '').strip()
+
+    billing_address = address_text(billing_address, getattr(party, 'billing_address', ''))
+    shipping_address = address_text(shipping_address, getattr(party, 'shipping_address', ''))
+    date_details = []
+    for attr, label in (('date', 'Date'), ('due_date', 'Due Date'), ('order_number', 'Order Number'), ('status', 'Status')):
+        value = getattr(doc, attr, None)
+        if value:
+            date_details.append(f'{_label(config["language"], label)}: {value}')
+    contact_details = [
+        f'{label}: {getattr(party, attr, "")}'
+        for attr, label in (('email', 'Email'), ('phone', 'Phone'), ('gstin', 'GSTIN'))
+        if party and getattr(party, attr, '')
+    ]
+
+    def draw_items_table():
+        element = elements['items_table']
+        if not element['visible']:
+            return False
+        line_data = getattr(doc, 'lines_data', None)
+        if not isinstance(line_data, list):
+            relation = getattr(doc, 'lines', None)
+            line_data = list(relation.all()) if relation is not None and hasattr(relation, 'all') else []
+        selected_columns = config['columns']
+        total_width = sum(config['column_widths'][key] for key in selected_columns)
+        width = element['width'] * page_width
+        x = element['x'] * page_width
+        body_styles = {
+            key: ParagraphStyle(
+                f'CanvasItem{key}',
+                parent=paragraph_style('items_table'),
+                alignment=alignments[config['column_alignments'][key]],
+            )
+            for key in selected_columns
+        }
+        headings = [
+            Paragraph(
+                _plain(config['column_labels'].get(key, _label(config['language'], COLUMN_LABELS[key]))),
+                ParagraphStyle(
+                    f'CanvasItemHeading{key}',
+                    parent=body_styles[key],
+                    fontName=bold_font,
+                    textColor=colors.HexColor(config['table_header_text_color']),
+                ),
+            )
+            for key in selected_columns
+        ]
+        rows = [headings]
+        currency = (getattr(organization, 'base_currency', '') or 'INR').upper()
+        for line in line_data:
+            def line_value(key):
+                if isinstance(line, dict):
+                    return line.get(key, '')
+                if key == 'unit':
+                    return getattr(getattr(line, 'item', None), 'unit', '')
+                return getattr(line, key, '')
+
+            values = {
+                'description': line_value('description'),
+                'hsn_sac': line_value('hsn_sac'),
+                'quantity': line_value('quantity'),
+                'unit': line_value('unit'),
+                'rate': _money(line_value('rate'), currency),
+                'discount': _money(line_value('discount_amount'), currency) if line_value('discount_amount') else f'{line_value("discount_percent") or 0}%',
+                'tax': _money(line_value('tax_amount'), currency),
+                'total': _money(line_value('line_total') or line_value('amount'), currency),
+            }
+            rows.append([Paragraph(_plain(values[key]), body_styles[key]) for key in selected_columns])
+        if len(rows) == 1:
+            rows.append([Paragraph(_plain(_label(config['language'], 'No line items')), body_styles[key]) for key in selected_columns])
+        table = Table(
+            rows,
+            colWidths=[width * config['column_widths'][key] / total_width for key in selected_columns],
+            repeatRows=1,
+            splitByRow=1,
+        )
+        table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(config['table_header_background'])),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor(config['table_header_text_color'])),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor(config['alternate_row_background'])]),
+            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor(config['table_border_color'])),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ('RIGHTPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ('TOPPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), config['table_padding']),
+        ]))
+        top = element['y'] * page_height
+        available = max(30 * mm, page_height - top - config['margins']['bottom'] * mm)
+        parts = table.split(width, available)
+        if len(parts) <= 1:
+            table.wrapOn(pdf, width, available)
+            table.drawOn(pdf, x, page_height - top - table._height)
+            return False
+        for index, part in enumerate(parts):
+            part.wrapOn(pdf, width, available)
+            part.drawOn(pdf, x, page_height - top - part._height)
+            if index < len(parts) - 1:
+                pdf.showPage()
+                page_chrome()
+                draw_header_and_footer()
+                top = config['margins']['top'] * mm
+                available = page_height - top - config['margins']['bottom'] * mm
+        return True
+
+    page_chrome()
+    draw_header_and_footer()
+    draw_text('document_title', title or _label(config['language'], MODULE_LABELS[kind]))
+    draw_text('document_number', f'Number: {number}')
+    draw_text('document_date', '\n'.join(date_details))
+    draw_text('customer_vendor', f"{_label(config['language'], 'CUSTOMER' if is_customer else 'VENDOR')}: {party_name}")
+    draw_text('billing_address', f"{_label(config['language'], 'Billing Address')}\n{billing_address}" if billing_address else '')
+    draw_text('shipping_address', f"{_label(config['language'], 'Shipping Address')}\n{shipping_address}" if shipping_address else '')
+    draw_text('party_contact', '\n'.join(contact_details))
+
+    split_table = draw_items_table()
+    if split_table:
+        pdf.showPage()
+        page_chrome()
+        draw_header_and_footer()
+
+    currency = (getattr(organization, 'base_currency', '') or 'INR').upper()
+    total_values = {
+        'subtotal': ('subtotal', 'Subtotal'),
+        'cgst': ('cgst', 'CGST'),
+        'sgst': ('sgst', 'SGST'),
+        'igst': ('igst', 'IGST'),
+        'tax_amount': ('tax_amount', 'Tax'),
+        'tds_amount': ('tds_amount', 'TDS'),
+        'adjustment': ('adjustment', 'Adjustment'),
+        'total': ('total', 'Total'),
+        'balance_due': ('balance_due', 'Balance Due'),
+    }
+    for key, (attribute, label) in total_values.items():
+        element = elements[key]
+        value = getattr(doc, attribute, None)
+        if key == 'total' and value is None:
+            value = getattr(doc, 'amount', None)
+        if key == 'balance_due' and value is None:
+            value = getattr(doc, 'total', 0)
+        if (
+            value is None
+            or (key == 'balance_due' and kind not in ('invoices', 'bills'))
+            or (key not in ('subtotal', 'total', 'balance_due') and Decimal(str(value or 0)) == 0)
+            or not config['totals_visibility'].get(key, True)
+        ):
+            continue
+        draw_text(key, f"{config['totals_labels'].get(key, _label(config['language'], label))}: {_money(value, currency)}")
+
+    payment_details = ''
+    organization_settings = getattr(organization, 'general_settings', {}) or {}
+    if isinstance(organization_settings, dict):
+        payment_details = organization_settings.get('bank_details', '')
+    draw_text('payment_details', payment_details)
+    custom_fields = getattr(doc, 'custom_fields_data', {}) or {}
+    if isinstance(custom_fields, dict):
+        draw_text('custom_fields', '\n'.join(f'{key}: {value}' for key, value in custom_fields.items()))
+    draw_text('custom_text', config['custom_text'])
+    draw_text('notes', getattr(doc, 'notes', ''))
+    draw_text('terms', getattr(doc, 'terms', ''))
+
+    signature = getattr(doc, 'signature_data', '') or getattr(organization, 'signature_data', '')
+    signature_element = elements['signature']
+    if signature and signature_element['visible']:
+        if signature.startswith('data:image/') and ',' in signature:
+            try:
+                signature_bytes = base64.b64decode(signature.split(',', 1)[1], validate=True)
+                signature_reader = ImageReader(io.BytesIO(signature_bytes))
+                signature_reader.getSize()
+                pdf.drawImage(
+                    signature_reader,
+                    signature_element['x'] * page_width,
+                    page_height - (signature_element['y'] + signature_element['height']) * page_height,
+                    width=signature_element['width'] * page_width,
+                    height=signature_element['height'] * page_height,
+                    preserveAspectRatio=True,
+                    anchor='c',
+                    mask='auto',
+                )
+            except (ValueError, OSError, binascii.Error):
+                raise ValidationError('The configured signature is not a valid image.')
+        draw_text('signature', '\n'.join(filter(None, [
+            getattr(doc, 'signature_title', '') or organization.signature_title or 'Authorized Signature',
+            getattr(doc, 'signed_by', ''),
+        ])))
+
+    pdf.save()
+    return output.getvalue()
+
+
 def render_document_pdf(doc, kind, organization, template):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -685,6 +1172,8 @@ def render_document_pdf(doc, kind, organization, template):
 
     config = validate_configuration(template.configuration or {})
     convosis_layout = config['layout_variant'] == 'convosis_invoice'
+    if config['layout_mode'] == 'canvas':
+        return _render_canvas_document_pdf(doc, kind, organization, config)
     if config['page_size'] == 'Custom':
         page_size = (
             config['custom_page_size']['width'] * mm,
@@ -1401,3 +1890,78 @@ def render_document_pdf(doc, kind, organization, template):
 
     document.build(story, onFirstPage=draw_footer, onLaterPages=draw_footer)
     return output.getvalue()
+
+
+def render_customer_statement_pdf(statement, organization, template):
+    customer_data = statement.get('customer') or {}
+    customer = SimpleNamespace(
+        name=customer_data.get('name', ''),
+        email=customer_data.get('email', ''),
+        phone=customer_data.get('phone', ''),
+        gstin=customer_data.get('gstin', ''),
+        billing_address=customer_data.get('billing_address', ''),
+        shipping_address=customer_data.get('shipping_address', ''),
+    )
+    lines_data = []
+    for row in statement.get('results', []):
+        description = ' · '.join(
+            str(row[key]) for key in ('date', 'type', 'number', 'reference')
+            if row.get(key)
+        )
+        lines_data.append({
+            'description': description,
+            'rate': row.get('debit', 0),
+            'tax_amount': row.get('credit', 0),
+            'line_total': row.get('balance', 0),
+        })
+
+    start = statement.get('start', '')
+    end = statement.get('end', '')
+    configuration = validate_configuration(template.configuration or {})
+    configuration['columns'] = ['description', 'rate', 'tax', 'total']
+    configuration['column_widths'].update({
+        'description': 55,
+        'rate': 15,
+        'tax': 15,
+        'total': 15,
+    })
+    configuration['column_labels'].update({
+        'description': 'Date / Type / Number / Reference',
+        'rate': 'Debit',
+        'tax': 'Credit',
+        'total': 'Balance',
+    })
+    configuration['totals_labels'].update({
+        'subtotal': 'Opening balance',
+        'total': 'Closing balance',
+    })
+
+    document = SimpleNamespace(
+        pk=customer_data.get('id') or 0,
+        number=f'{start} to {end}',
+        date=end,
+        customer=customer,
+        customer_id=customer_data.get('id') or 0,
+        vendor=None,
+        vendor_id=None,
+        lines_data=lines_data,
+        subtotal=statement.get('opening_balance', 0),
+        total=statement.get('closing_balance', 0),
+        notes='',
+        terms='',
+        custom_fields_data={
+            'Statement period': f'{start} to {end}',
+            'Outstanding invoices': statement.get('outstanding_total', 0),
+        },
+        billing_address_data={},
+        shipping_address_data={},
+        signature_data='',
+        signature_title='Authorized Signature',
+        signed_by='',
+    )
+    return render_document_pdf(
+        document,
+        'customer-statements',
+        organization,
+        SimpleNamespace(configuration=configuration),
+    )

@@ -1,8 +1,10 @@
 import base64
 import io
 import json
+import re
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -11,8 +13,11 @@ from django.test import TestCase
 from PIL import Image as PILImage
 from reportlab.lib.units import mm
 
-from . import pdf_templates, services
-from .models import Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine, RecurringInvoice, UserProfile
+from . import api, pdf_templates, services
+from .models import (
+    Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine,
+    RecurringInvoice, RetainerInvoice, UserProfile,
+)
 
 
 class PDFTemplateTests(TestCase):
@@ -58,13 +63,11 @@ class PDFTemplateTests(TestCase):
         response = self.client.get('/api/pdf-templates/')
         self.assertEqual(response.status_code, 200)
         templates = response.json()['templates']
-        self.assertEqual(len(templates), 13)
-        self.assertEqual({template['module_type'] for template in templates}, {
-            'quotes', 'sales-orders', 'invoices', 'recurring-invoices',
-            'retainer-invoices', 'delivery-challans', 'credit-notes',
-            'purchase-orders', 'bills', 'expenses', 'payments-received',
-            'payments-made', 'vendor-credits',
-        })
+        self.assertEqual(len(templates), len(PDFTemplate.MODULES))
+        self.assertEqual(
+            {template['module_type'] for template in templates},
+            {module for module, _label in PDFTemplate.MODULES},
+        )
         self.assertTrue(all(template['is_default'] for template in templates))
 
         quote_templates = self.client.get('/api/pdf-templates/?module=quotes').json()['templates']
@@ -147,6 +150,139 @@ class PDFTemplateTests(TestCase):
             f'/api/pdf-templates/quotes/{self.quote.pk}/render/?template_id=invalid',
         )
         self.assertEqual(invalid_template.status_code, 400)
+
+    def test_unsaved_template_preview_renders_without_persisting_configuration(self):
+        template_data = self.client.get('/api/pdf-templates/?module=quotes').json()['templates'][0]
+        saved = PDFTemplate.objects.get(pk=template_data['id'])
+        original_color = saved.configuration['primary_color']
+        configuration = {
+            **saved.configuration,
+            'layout_mode': 'canvas',
+            'primary_color': '#123456',
+        }
+        response = self.client.post(
+            f'/api/pdf-templates/quotes/{self.quote.pk}/render/',
+            data={'configuration': configuration},
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.content.startswith(b'%PDF-'))
+        saved.refresh_from_db()
+        self.assertEqual(saved.configuration['primary_color'], original_color)
+        self.assertEqual(saved.configuration['layout_mode'], 'flow')
+
+        invalid = self.client.post(
+            f'/api/pdf-templates/quotes/{self.quote.pk}/render/',
+            data={'configuration': {'layout_mode': 'canvas', 'canvas_elements': {'invalid': {}}}},
+            content_type='application/json',
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_canvas_layout_renders_saved_quote_pdf(self):
+        configuration = pdf_templates.default_configuration()
+        configuration['layout_mode'] = 'canvas'
+        document = pdf_templates.render_document_pdf(
+            self.quote,
+            'quotes',
+            self.organization,
+            SimpleNamespace(configuration=configuration),
+        )
+        self.assertTrue(document.startswith(b'%PDF-'))
+
+    def test_canvas_renderer_renders_every_supported_module_sample(self):
+        configuration = pdf_templates.default_configuration()
+        configuration['layout_mode'] = 'canvas'
+        template = SimpleNamespace(configuration=configuration)
+        for module, _label in PDFTemplate.MODULES:
+            if module == 'customer-statements':
+                statement = {
+                    'customer': {'id': self.customer.pk, 'name': self.customer.name},
+                    'start': date(2026, 1, 1),
+                    'end': date(2026, 1, 31),
+                    'opening_balance': Decimal('100.00'),
+                    'closing_balance': Decimal('200.00'),
+                    'outstanding_total': Decimal('200.00'),
+                    'results': [{
+                        'date': date(2026, 1, 15),
+                        'type': 'Invoice',
+                        'number': 'INV-001',
+                        'reference': '',
+                        'debit': Decimal('100.00'),
+                        'credit': Decimal('0.00'),
+                        'balance': Decimal('200.00'),
+                    }],
+                }
+                document = pdf_templates.render_customer_statement_pdf(
+                    statement, self.organization, template,
+                )
+            else:
+                document = pdf_templates.render_document_pdf(
+                    api._pdf_theme_sample_document(self.organization, module),
+                    module,
+                    self.organization,
+                    template,
+                )
+            self.assertTrue(document.startswith(b'%PDF-'), module)
+
+    def test_canvas_layout_paginates_long_item_tables(self):
+        configuration = pdf_templates.default_configuration()
+        configuration['layout_mode'] = 'canvas'
+        document_data = api._pdf_theme_sample_document(self.organization, 'quotes')
+        document_data.lines_data = [{
+            'description': f'Long-table service line {index} with a full-width explanatory description.',
+            'quantity': '1',
+            'rate': '10.00',
+            'tax_amount': '1.80',
+            'line_total': '11.80',
+        } for index in range(80)]
+        rendered = pdf_templates.render_document_pdf(
+            document_data,
+            'quotes',
+            self.organization,
+            SimpleNamespace(configuration=configuration),
+        )
+        self.assertGreater(len(re.findall(rb'/Type\s*/Page\b', rendered)), 1)
+
+    def test_customer_statement_pdf_uses_its_template(self):
+        image_bytes = io.BytesIO()
+        PILImage.new('RGB', (32, 16), color='blue').save(image_bytes, format='PNG')
+        logo_data = 'data:image/png;base64,' + base64.b64encode(image_bytes.getvalue()).decode('ascii')
+        configuration = pdf_templates.default_configuration()
+        configuration.update({
+            'layout_mode': 'canvas',
+            'logo_source': 'custom',
+            'logo_data': logo_data,
+        })
+        created = self.client.post('/api/pdf-templates/', data={
+            'name': 'Customer Statement Template',
+            'module_type': 'customer-statements',
+            'configuration': configuration,
+        }, content_type='application/json')
+        self.assertEqual(created.status_code, 201)
+        template_id = created.json()['template']['id']
+
+        statement_url = (
+            f'/api/pdf-templates/customer-statements/{self.customer.pk}/render/'
+            '?start=2026-01-01&end=2026-01-31'
+        )
+        preview = self.client.post(
+            statement_url,
+            data={'configuration': configuration},
+            content_type='application/json',
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview['Content-Type'], 'application/pdf')
+        self.assertIn(b'/Subtype /Image', preview.content)
+
+        download = self.client.get(
+            '/api/reports/customer-statement/'
+            f'?customer={self.customer.pk}&start=2026-01-01&end=2026-01-31'
+            f'&export=pdf&template_id={template_id}'
+        )
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download['Content-Type'], 'application/pdf')
+        self.assertIn('attachment;', download['Content-Disposition'])
+        self.assertIn(b'/Subtype /Image', download.content)
 
     def test_configuration_rejects_invalid_values_and_formats_indian_currency(self):
         with self.assertRaises(ValidationError):

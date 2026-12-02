@@ -4564,15 +4564,8 @@ class PaymentReceivedResource(PaymentResource):
         ).first() if bank_account_id else None
         if not bank_account:
             bank_account = BankAccount.objects.filter(organization=org, active=True).first()
-        if not bank_account and org:
-            bank_account = BankAccount.objects.create(
-                organization=org,
-                name='Bank Account',
-                account_type='bank',
-                bank_name='Default Bank',
-                account_number='0000000000',
-                active=True
-            )
+        if not bank_account:
+            c.err('bank_account_id', 'Select an active bank or cash account in your organization.')
 
         place_of_supply = re.sub(
             r'^\[\d+\]\s*', '',
@@ -4896,8 +4889,8 @@ class PaymentReceivedResource(PaymentResource):
 
     @transaction.atomic
     def update(self, obj, data, user):
-        if obj.status != 'draft':
-            raise ApiError(409, 'Paid receipts cannot be edited. Delete and recreate the receipt if permitted.')
+        if obj.status in ('void', 'refunded', 'partially_refunded'):
+            raise ApiError(409, 'Void or refunded receipts cannot be edited.')
         parsed = self._parse_payment(data, user, existing=obj)
         rows = self._normalize_allocations(
             parsed['customer'], obj.organization, parsed['allocations']
@@ -4951,6 +4944,27 @@ class PaymentReceivedResource(PaymentResource):
             pay = PaymentReceived.objects.select_for_update().get(
                 pk=obj.pk, organization=obj.organization
             )
+            old_was_paid = pay.status == 'paid'
+            if old_was_paid:
+                old_invoices = list(pay.allocations.select_related('invoice').values_list('invoice_id', flat=True))
+                old_cash = self._cash_received(pay.amount, pay.payment_type, pay.tax_amount)
+                old_net = q2(old_cash - pay.bank_charges)
+                if pay.bank_account:
+                    pay.bank_account.current_balance -= old_net
+                    pay.bank_account.bank_balance -= old_net
+                    pay.bank_account.save(update_fields=['current_balance', 'bank_balance'])
+                pay.allocations.all().delete()
+                BankTransaction.objects.filter(
+                    organization=pay.organization, matched_entity_type='payment_received',
+                    matched_entity_id=pay.pk,
+                ).delete()
+                Journal.objects.filter(organization=pay.organization, reference=pay.number).delete()
+                Journal.objects.filter(
+                    organization=pay.organization, entry_type='payment_advance_apply',
+                    reference__startswith=f'{pay.number}:',
+                ).delete()
+            else:
+                old_invoices = []
             pay.customer = parsed['customer']
             pay.payment_type = parsed['payment_type']
             pay.status = parsed['status']
@@ -4982,6 +4996,11 @@ class PaymentReceivedResource(PaymentResource):
             pay.thank_you_recipients = parsed['thank_you_recipients']
             pay.save()
             self._save_attachments(pay, data.get('attachments'))
+            if old_was_paid:
+                for invoice in Invoice.objects.filter(
+                    pk__in=old_invoices, organization=pay.organization
+                ):
+                    self._sync_invoice_status(invoice)
             if pay.status == 'paid':
                 self._record_paid(pay, rows, user)
             services.log_audit(
@@ -4998,15 +5017,18 @@ class PaymentReceivedResource(PaymentResource):
         gross = q2(o.amount + (tax_amount if o.payment_type == 'customer_advance' else tds_amount))
         cash_received = self._cash_received(o.amount, o.payment_type, tax_amount)
         party = o.customer
+        first_allocations = list(o.allocations.select_related('invoice').values_list('invoice__number', flat=True)[:5])
         return {
             'id': o.pk, 'number': o.number, 'party_id': party.pk, 'party': party.name,
             'customer_id': party.pk, 'customer_name': party.name,
+            'invoice_number': ', '.join(first_allocations),
             'date': o.date, 'mode': o.mode, 'mode_label': MODE_LABEL.get(o.mode, o.mode),
             'account': o.account, 'bank_account_id': o.bank_account_id,
             'bank_account_name': o.bank_account.name if o.bank_account else '',
             'bank_name': o.bank_account.bank_name if o.bank_account else '',
             'amount': o.amount, 'total_received': cash_received,
             'applied': applied, 'unapplied': max(Z, gross - applied),
+            'refunded_amount': o.refunded_amount,
             'reference': o.reference, 'notes': o.notes,
             'payment_type': o.payment_type, 'payment_type_label': o.get_payment_type_display(),
             'status': o.status, 'status_label': o.get_status_display(),
@@ -5174,6 +5196,90 @@ class PaymentReceivedResource(PaymentResource):
                 )
                 sent.append(recipient)
             return j({'status': 'ok', 'sent_to': sent, 'message': 'Thank-you email sent.'})
+        elif name == 'refund':
+            if obj.status == 'draft':
+                raise ApiError(409, 'A draft receipt cannot be refunded.')
+            if obj.status == 'void':
+                raise ApiError(409, 'A voided receipt cannot be refunded.')
+            raw_amount = body(request).get('amount')
+            if raw_amount in (None, ''):
+                raise ApiError(400, 'Enter a refund amount.', {'amount': 'Refund amount is required.'})
+            try:
+                amount = q2(Decimal(str(raw_amount)))
+            except (ArithmeticError, ValueError, TypeError):
+                raise ApiError(400, 'Enter a valid refund amount.', {'amount': 'Refund amount is invalid.'})
+            if amount <= Z:
+                raise ApiError(400, 'Refund amount must be greater than zero.', {'amount': 'Refund amount must be greater than zero.'})
+            with transaction.atomic():
+                pay = PaymentReceived.objects.select_for_update().get(pk=obj.pk, organization=obj.organization)
+                cash_received = self._cash_received(pay.amount, pay.payment_type, pay.tax_amount)
+                refunded = q2(pay.refunded_amount)
+                refundable = q2(cash_received - refunded)
+                if amount > refundable:
+                    raise ApiError(400, 'Refund amount exceeds the refundable balance.', {
+                        'amount': f'Only {refundable} is refundable.'
+                    })
+                remaining_refund = amount
+                for allocation in pay.allocations.select_for_update().select_related('invoice').order_by('id'):
+                    if remaining_refund <= Z:
+                        break
+                    released = min(allocation.amount, remaining_refund)
+                    allocation.amount -= released
+                    remaining_refund = q2(remaining_refund - released)
+                    if allocation.amount <= Z:
+                        allocation.delete()
+                    else:
+                        allocation.save(update_fields=['amount'])
+                    self._sync_invoice_status(allocation.invoice)
+
+                if pay.bank_account:
+                    pay.bank_account.current_balance -= amount
+                    pay.bank_account.bank_balance -= amount
+                    pay.bank_account.save(update_fields=['current_balance', 'bank_balance'])
+                    BankTransaction.objects.create(
+                        organization=pay.organization,
+                        bank_account=pay.bank_account,
+                        date=timezone.localdate(),
+                        description=f'Refund of Payment Received {pay.number}',
+                        reference=pay.reference or pay.number,
+                        transaction_type='Payment Refund',
+                        payee=pay.customer.name,
+                        withdrawal=amount,
+                        deposit=Z,
+                        balance=pay.bank_account.current_balance,
+                        status='categorized',
+                        matched_entity_type='payment_received_refund',
+                        matched_entity_id=pay.pk,
+                        business_location=pay.business_location,
+                    )
+                acc_code = '1000' if pay.mode == 'cash' else '1010'
+                if pay.bank_account and getattr(pay.bank_account, 'gl_account', None):
+                    acc_code = pay.bank_account.gl_account.code
+                services.post_journal_entry(
+                    timezone.localdate(), 'payment_in_refund', pay.number,
+                    f'Refund of payment {pay.number}',
+                    [
+                        ('1200', amount, Z, f'Refund receivable adjustment for {pay.number}'),
+                        (acc_code, Z, amount, f'Refund payout for {pay.number}'),
+                    ],
+                    request.user,
+                    org=pay.organization,
+                    business_location=pay.business_location,
+                )
+                pay.refunded_amount = q2(refunded + amount)
+                pay.status = 'refunded' if pay.refunded_amount >= cash_received else 'partially_refunded'
+                pay.save(update_fields=['refunded_amount', 'status'])
+                services.log_audit(
+                    request.user, 'refund', 'PaymentReceived', pay.pk,
+                    f'Refunded ₹{amount} on payment {pay.number}',
+                    org=pay.organization, module='sales', submodule='payments_received',
+                )
+                return j({
+                    'status': 'ok',
+                    'refunded_amount': str(pay.refunded_amount),
+                    'remaining_refundable': str(q2(cash_received - pay.refunded_amount)),
+                    'payment_status': pay.status,
+                })
         elif name in ('void', 'reverse'):
             if obj.status == 'void':
                 raise ApiError(400, f'Payment {obj.number} is already void.')
@@ -5184,8 +5290,10 @@ class PaymentReceivedResource(PaymentResource):
                 for inv in invoices_to_sync:
                     self._sync_invoice_status(inv)
                 if pay.bank_account:
-                    pay.bank_account.current_balance -= pay.amount
-                    pay.bank_account.bank_balance -= pay.amount
+                    cash_received = self._cash_received(pay.amount, pay.payment_type, pay.tax_amount)
+                    net = q2(cash_received - pay.bank_charges)
+                    pay.bank_account.current_balance -= net
+                    pay.bank_account.bank_balance -= net
                     pay.bank_account.save(update_fields=['current_balance', 'bank_balance'])
                 acc_code = '1000' if pay.mode == 'cash' else '1010'
                 if pay.bank_account and getattr(pay.bank_account, 'gl_account', None):
@@ -13612,14 +13720,48 @@ def _generic_document_pdf(doc, kind, org):
     document.build(elements)
     return output.getvalue()
 
-def _pdf_template_data(template):
+def _customer_statement_pdf_template(org, template_id=None):
+    if not org:
+        raise ApiError(404, 'Organization not found.')
+    _ensure_pdf_template_defaults(org)
+    if template_id:
+        try:
+            template_id = int(template_id)
+        except (TypeError, ValueError):
+            raise ApiError(400, 'A valid PDF template id is required.')
+        template = PDFTemplate.objects.filter(
+            pk=template_id, organization=org, module_type='customer-statements',
+        ).first()
+        if not template:
+            raise ApiError(404, 'PDF template not found for customer statements.')
+        return template
+    return _default_pdf_template(org, 'customer-statements')
+
+def _customer_statement_pdf_response(statement, org, template, disposition='attachment'):
+    pdf_bytes = pdf_template_engine.render_customer_statement_pdf(statement, org, template)
+    customer_name = statement.get('customer', {}).get('name', 'customer')
+    filename = slugify(
+        f'customer-statement-{customer_name}-{statement.get("start", "")}-{statement.get("end", "")}'
+    ) or 'customer-statement'
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
+    response['Content-Disposition'] = f'{disposition}; filename="{filename}.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+def _pdf_template_data(template, include_logo_data=True):
+    configuration = template.configuration or {}
+    if not include_logo_data and isinstance(configuration, dict):
+        configuration = {
+            key: value for key, value in configuration.items()
+            if key != 'logo_data'
+        }
     return {
         'id': template.pk,
         'name': template.name,
         'description': template.description,
         'module_type': template.module_type,
         'template_type': 'system' if template.is_system else 'custom',
-        'configuration': template.configuration,
+        'configuration': configuration,
         'theme': _pdf_theme_data(template.theme) if template.theme_id else None,
         'is_default': template.is_default,
         'is_system': template.is_system,
@@ -14318,6 +14460,7 @@ def pdf_template_theme_preview_view(request, pk):
         'purchase-orders': 'purchase-orders', 'bills': 'bills', 'expenses': 'expenses',
         'payments-received': 'payments-received', 'payments-made': 'payments-made',
         'vendor-credits': 'vendor-credits',
+        'customer-statements': 'customers',
     }
     check_permission(request, resource_name=resource_permissions[module], action_name='view')
     template = SimpleNamespace(
@@ -14325,9 +14468,47 @@ def pdf_template_theme_preview_view(request, pk):
             pdf_template_engine.default_configuration(), theme.configuration,
         ),
     )
-    content = pdf_template_engine.render_document_pdf(
-        _pdf_theme_sample_document(org, module), module, org, template,
-    )
+    if module == 'customer-statements':
+        sample_statement = {
+            'customer': {
+                'id': 1,
+                'name': 'Northwind Atelier',
+                'email': 'accounts@example.test',
+                'gstin': '',
+            },
+            'start': datetime.date(2026, 1, 1),
+            'end': datetime.date(2026, 1, 31),
+            'opening_balance': Decimal('250.00'),
+            'closing_balance': Decimal('1230.00'),
+            'outstanding_total': Decimal('430.00'),
+            'results': [
+                {
+                    'date': datetime.date(2026, 1, 15),
+                    'type': 'Invoice',
+                    'number': 'INV-001',
+                    'reference': '',
+                    'debit': Decimal('1180.00'),
+                    'credit': Decimal('0.00'),
+                    'balance': Decimal('1430.00'),
+                },
+                {
+                    'date': datetime.date(2026, 1, 20),
+                    'type': 'Payment',
+                    'number': 'PAY-001',
+                    'reference': '',
+                    'debit': Decimal('0.00'),
+                    'credit': Decimal('200.00'),
+                    'balance': Decimal('1230.00'),
+                },
+            ],
+        }
+        content = pdf_template_engine.render_customer_statement_pdf(
+            sample_statement, org, template,
+        )
+    else:
+        content = pdf_template_engine.render_document_pdf(
+            _pdf_theme_sample_document(org, module), module, org, template,
+        )
     response = HttpResponse(content, content_type='application/pdf')
     response['Content-Disposition'] = f'inline; filename="theme-{theme.theme_key}-sample.pdf"'
     response['Cache-Control'] = 'private, no-store'
@@ -14335,6 +14516,8 @@ def pdf_template_theme_preview_view(request, pk):
 
 @api_view
 def pdf_template_render_view(request, module, document_id):
+    if request.method not in ('GET', 'POST'):
+        raise ApiError(405, 'Method not allowed.')
     module = _pdf_template_module(module)
     if request.method not in ('GET', 'POST'):
         raise ApiError(405, 'Method not allowed.')
@@ -14352,40 +14535,57 @@ def pdf_template_render_view(request, module, document_id):
         'payments-received': 'payments-received',
         'payments-made': 'payments-made',
         'vendor-credits': 'vendor-credits',
+        'customer-statements': 'customers',
     }
     check_permission(request, resource_name=resource_permissions[module], action_name='view')
     if request.method == 'POST':
         check_permission(request, allowed_roles=[UserProfile.ADMIN], resource_name='settings')
     org = get_user_org(request.user, request=request)
+    if module == 'customer-statements':
+        customer = Customer.objects.filter(pk=document_id, organization=org).first()
+        if not customer:
+            raise ApiError(404, 'Customer not found.')
+        start, end = parse_range(request)
+        statement = services.customer_statement_report(customer.pk, start, end, org=org)
+        if request.method == 'POST':
+            data = body(request)
+            template = SimpleNamespace(
+                configuration=_pdf_template_config(data.get('configuration') or {}),
+            )
+        else:
+            template = _customer_statement_pdf_template(org, request.GET.get('template_id'))
+        disposition = 'attachment' if request.method == 'GET' and request.GET.get('download') == '1' else 'inline'
+        return _customer_statement_pdf_response(statement, org, template, disposition)
     model = COMMUNICATION_MODELS[module]
     doc = model.objects.filter(pk=document_id, organization=org).first()
     if not doc:
         raise ApiError(404, 'Document not found.')
-    _ensure_pdf_template_defaults(org)
-    template_id = request.GET.get('template_id')
-    if template_id:
-        try:
-            template_id = int(template_id)
-        except (TypeError, ValueError):
-            raise ApiError(400, 'A valid PDF template id is required.')
-        template = PDFTemplate.objects.filter(
-            pk=template_id, organization=org, module_type=module,
-        ).first()
-        if not template:
-            raise ApiError(404, 'PDF template not found for this module.')
-    else:
-        template = getattr(doc, 'pdf_template', None) if module == 'invoices' else None
-        if not template or template.organization_id != org.pk or template.module_type != module:
-            template = _default_pdf_template(org, module)
     if request.method == 'POST':
         data = body(request)
         template = SimpleNamespace(
             configuration=_pdf_template_config(data.get('configuration') or {}),
         )
+    else:
+        _ensure_pdf_template_defaults(org)
+        template_id = request.GET.get('template_id')
+        if template_id:
+            try:
+                template_id = int(template_id)
+            except (TypeError, ValueError):
+                raise ApiError(400, 'A valid PDF template id is required.')
+            template = PDFTemplate.objects.filter(
+                pk=template_id, organization=org, module_type=module,
+            ).first()
+            if not template:
+                raise ApiError(404, 'PDF template not found for this module.')
+        else:
+            template = getattr(doc, 'pdf_template', None) if module == 'invoices' else None
+            if not template or template.organization_id != org.pk or template.module_type != module:
+                template = _default_pdf_template(org, module)
     pdf_bytes = pdf_template_engine.render_document_pdf(doc, module, org, template)
     filename = slugify(f'{module}-{getattr(doc, "number", "") or getattr(doc, "profile_name", doc.pk)}') or 'document'
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
-    disposition = 'attachment' if request.GET.get('download') == '1' else 'inline'
+    disposition = 'attachment' if request.method == 'GET' and request.GET.get('download') == '1' else 'inline'
     response['Content-Disposition'] = f'{disposition}; filename="{filename}.pdf"'
     response['Cache-Control'] = 'private, no-store'
     return response
@@ -14777,6 +14977,15 @@ def customer_statement_email_view(request):
         body='\\n'.join(lines),
         to=[recipient],
     )
+    statement_template = _customer_statement_pdf_template(user_org)
+    statement_pdf = pdf_template_engine.render_customer_statement_pdf(
+        statement, user_org, statement_template,
+    )
+    message.attach(
+        f'customer_statement_{customer_id}_{start}_{end}.pdf',
+        statement_pdf,
+        'application/pdf',
+    )
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(['Date', 'Type', 'Number', 'Reference', 'Debit', 'Credit', 'Balance'])
@@ -14864,6 +15073,11 @@ def reports_view(request, name):
             int(customer_id), start, end, org=user_org,
             business_location=report_business_location(),
         )
+        if (request.GET.get('export') or '').lower() == 'pdf':
+            template = _customer_statement_pdf_template(
+                user_org, request.GET.get('template_id'),
+            )
+            return _customer_statement_pdf_response(data, user_org, template)
         export = _report_export_response(request, name, data)
         return export if export is not None else j(data)
     elif name == 'customer-balances':

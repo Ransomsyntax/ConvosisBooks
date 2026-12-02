@@ -11,7 +11,8 @@ const PDF_TEMPLATE_MODULES = [
   { key: 'expenses', label: 'Expenses' },
   { key: 'payments-received', label: 'Payments Received' },
   { key: 'payments-made', label: 'Payments Made' },
-  { key: 'vendor-credits', label: 'Vendor Credits' }
+  { key: 'vendor-credits', label: 'Vendor Credits' },
+  { key: 'customer-statements', label: 'Customer Statements' }
 ];
 
 const PDF_TEMPLATE_CATEGORIES = [
@@ -46,7 +47,46 @@ const PDF_TEMPLATE_COLUMNS = [
   ['total', 'Amount']
 ];
 
+const PDF_TEMPLATE_CANVAS_ELEMENTS = [
+  ['logo', 'Company logo', 'LOGO', 6, 4.5, 16, 7.5, 'left', 9, false],
+  ['company_name', 'Company name', 'Company name', 25, 4.5, 69, 3.5, 'left', 12, true],
+  ['company_details', 'Company address and contact', 'Address · Phone · Email', 25, 8.2, 69, 7, 'left', 8, false],
+  ['header_text', 'Header text', 'Header text', 6, 14, 86, 2.5, 'left', 8, false],
+  ['document_title', 'Document title', 'Document title', 6, 18, 50, 4, 'left', 16, true],
+  ['document_number', 'Document number', 'Document number', 6, 23, 40, 2.5, 'left', 9, false],
+  ['document_date', 'Document date and status', 'Date · Due date · Status', 60, 23, 34, 4.5, 'right', 9, false],
+  ['customer_vendor', 'Customer or vendor', 'Customer / Vendor', 6, 29, 40, 3, 'left', 10, true],
+  ['billing_address', 'Billing address', 'Billing address', 6, 33, 40, 8, 'left', 8, false],
+  ['shipping_address', 'Shipping address', 'Shipping address', 52, 33, 40, 8, 'left', 8, false],
+  ['party_contact', 'Customer/vendor contact', 'Email · Phone · GSTIN', 6, 42, 86, 2.5, 'left', 8, false],
+  ['items_table', 'Items table', 'Items table · Qty · Rate · Tax · Amount', 6, 47, 88, 20, 'left', 8, false],
+  ['payment_details', 'Payment details', 'Payment details', 6, 69, 42, 6, 'left', 8, false],
+  ['custom_fields', 'Custom fields', 'Custom fields', 6, 76, 42, 5, 'left', 8, false],
+  ['custom_text', 'Custom text', 'Custom text', 6, 82, 42, 4, 'left', 8, false],
+  ['notes', 'Notes', 'Notes', 6, 86, 42, 3.5, 'left', 8, false],
+  ['terms', 'Terms and conditions', 'Terms and conditions', 6, 90, 42, 4, 'left', 8, false],
+  ['signature', 'Authorized signature', 'Authorized signature', 56, 91, 38, 3.5, 'left', 8, false],
+  ['subtotal', 'Subtotal', 'Subtotal', 56, 69, 38, 2.2, 'right', 9, false],
+  ['cgst', 'CGST', 'CGST', 56, 71.5, 38, 2.2, 'right', 9, false],
+  ['sgst', 'SGST', 'SGST', 56, 74, 38, 2.2, 'right', 9, false],
+  ['igst', 'IGST', 'IGST', 56, 76.5, 38, 2.2, 'right', 9, false],
+  ['tax_amount', 'Tax', 'Tax', 56, 79, 38, 2.2, 'right', 9, false],
+  ['tds_amount', 'TDS', 'TDS', 56, 81.5, 38, 2.2, 'right', 9, false],
+  ['adjustment', 'Adjustment', 'Adjustment', 56, 84, 38, 2.2, 'right', 9, false],
+  ['total', 'Total', 'Total', 56, 86.5, 38, 2.2, 'right', 10, true],
+  ['balance_due', 'Balance due', 'Balance due', 56, 89, 38, 2.2, 'right', 9, false],
+  ['footer_text', 'Footer', 'Footer', 6, 95.5, 65, 2, 'left', 8, false],
+  ['page_number', 'Page number', 'Page 1', 82, 95.5, 12, 2, 'right', 8, false]
+];
+
 const PDF_TEMPLATE_DEFAULT_CONFIG = {
+  layout_mode: 'flow',
+  canvas_elements: Object.fromEntries(PDF_TEMPLATE_CANVAS_ELEMENTS.map(
+    ([key, _label, _text, x, y, width, height, alignment, font_size, bold]) => [key, {
+      x: x / 100, y: y / 100, width: width / 100, height: height / 100,
+      visible: true, alignment, font_size, bold, color: '#1e293b'
+    }]
+  )),
   page_size: 'A4',
   custom_page_size: { width: 210, height: 297 },
   orientation: 'portrait',
@@ -116,6 +156,8 @@ const PDF_TEMPLATE_DEFAULT_CONFIG = {
 
 function pdfTemplateConfig(source) {
   const config = source || {};
+  const logoWidth = Number(config.logo_width_mm) || PDF_TEMPLATE_DEFAULT_CONFIG.logo_width_mm;
+  const logoHeight = Number(config.logo_height_mm) || PDF_TEMPLATE_DEFAULT_CONFIG.logo_height_mm;
   return {
     ...PDF_TEMPLATE_DEFAULT_CONFIG,
     ...config,
@@ -124,6 +166,14 @@ function pdfTemplateConfig(source) {
     visibility: { ...PDF_TEMPLATE_DEFAULT_CONFIG.visibility, ...(config.visibility || {}) },
     totals_visibility: { ...PDF_TEMPLATE_DEFAULT_CONFIG.totals_visibility, ...(config.totals_visibility || {}) },
     totals_labels: { ...PDF_TEMPLATE_DEFAULT_CONFIG.totals_labels, ...(config.totals_labels || {}) },
+    canvas_elements: Object.fromEntries(PDF_TEMPLATE_CANVAS_ELEMENTS.map(([key]) => [
+      key,
+      { ...PDF_TEMPLATE_DEFAULT_CONFIG.canvas_elements[key], ...(config.canvas_elements?.[key] || {}) }
+    ])),
+    logo_width_mm: logoWidth,
+    logo_height_mm: logoHeight,
+    logo_alignment: config.logo_alignment || config.logo_position || 'left',
+    logo_aspect_ratio: Number(config.logo_aspect_ratio) || logoWidth / logoHeight,
     column_widths: { ...PDF_TEMPLATE_DEFAULT_CONFIG.column_widths, ...(config.column_widths || {}) },
     column_alignments: { ...PDF_TEMPLATE_DEFAULT_CONFIG.column_alignments, ...(config.column_alignments || {}) },
     section_order: Array.isArray(config.section_order) ? config.section_order.slice() : PDF_TEMPLATE_DEFAULT_CONFIG.section_order.slice(),
@@ -143,8 +193,11 @@ function pdfTemplatePageDimensions(config) {
   return config.orientation === 'landscape' ? [dimensions[1], dimensions[0]] : dimensions;
 }
 
-function pdfTemplateRenderUrl(module, documentId, templateId, download = false) {
+function pdfTemplateRenderUrl(module, documentId, templateId, download = false, filters = {}) {
   const params = new URLSearchParams();
+  Object.entries(filters || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+  });
   if (templateId) params.set('template_id', templateId);
   if (download) params.set('download', '1');
   const query = params.toString();
@@ -189,7 +242,7 @@ async function safeDisposePdfDocument(documentProxy, loadingTask) {
   await safeDisposePdfLoadingTask(loadingTask);
 }
 
-function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', getUrl, onCustomize }) {
+function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', getUrl, getRequest, onCustomize }) {
   const overlay = document.createElement('div');
   overlay.className = 'pdf-template-preview-overlay';
   overlay.innerHTML = `
@@ -302,7 +355,9 @@ function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', g
     controller = new AbortController();
     try {
       const activeId = overlay.querySelector('#pdfPreviewTemplateSelect')?.value || selectedId;
+      const request = getRequest ? getRequest(activeId) : {};
       const response = await fetch(getUrl(activeId), {
+        ...request,
         credentials: 'same-origin',
         signal: controller.signal
       });
@@ -394,7 +449,7 @@ function openPdfCanvasViewer({ title, subtitle, options = [], selectedId = '', g
   loadDocument();
 }
 
-window.openPdfTemplatePreview = async function openPdfTemplatePreview(module, documentId, templateId) {
+window.openPdfTemplatePreview = async function openPdfTemplatePreview(module, documentId, templateId, filters = {}) {
   if (!PDF_TEMPLATE_MODULES.some(entry => entry.key === module)) {
     toast('PDF preview is not available for this document type.', 'error');
     return;
@@ -426,7 +481,9 @@ window.openPdfTemplatePreview = async function openPdfTemplatePreview(module, do
     getUrl: selectedTemplateId => pdfTemplateRenderUrl(
       module,
       documentId,
-      selectedTemplateId || selected.id
+      selectedTemplateId || selected.id,
+      false,
+      filters
     ),
     onCustomize: close => {
       window.__pdfTemplateEditId = document.querySelector('#pdfPreviewTemplateSelect')?.value || selected.id;
@@ -453,9 +510,16 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
   let previewDocuments = [];
   let inlinePreviewController = null;
   let inlinePreviewRequest = 0;
+  let inlinePreviewTimer = null;
   let inlinePreviewLoadingTask = null;
   let inlinePreviewRenderTask = null;
   let themeThumbnailObserver = null;
+  let logoStageObserver = null;
+  let canvasStageObserver = null;
+  let canvasUndoStack = [];
+  let canvasRedoStack = [];
+  let selectedCanvasElement = 'document_title';
+  let editorDirty = false;
   const themeThumbnailCache = new Map();
   const themeRecentKey = 'pdf-template-recent-themes';
 
@@ -903,7 +967,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     container.querySelector('#pdfTemplateCreate').addEventListener('click', () => {
       editor = {
         id: null, name: '', description: '', module_type: 'invoices',
-        is_default: false, configuration: pdfTemplateConfig()
+        is_default: false, configuration: pdfTemplateConfig({ layout_mode: 'canvas' })
       };
       renderEditor();
     });
@@ -961,7 +1025,11 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
   }
 
   async function loadDocuments(module) {
-    const response = await api(`${module}/?page_size=100&ordering=-date`);
+    const endpoint = module === 'customer-statements' ? 'customers' : module;
+    const query = module === 'customer-statements'
+      ? '?page_size=100'
+      : '?page_size=100&ordering=-date';
+    const response = await api(`${endpoint}/${query}`);
     return Array.isArray(response) ? response : (response.results || []);
   }
 
@@ -979,6 +1047,11 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       if (input.value.trim()) columnLabels[input.dataset.columnLabel] = input.value.trim();
     });
     return {
+      layout_mode: container.querySelector('#pdfTemplateLayoutMode').value,
+      canvas_elements: Object.fromEntries(PDF_TEMPLATE_CANVAS_ELEMENTS.map(([key]) => [
+        key,
+        { ...editor.configuration.canvas_elements[key] }
+      ])),
       page_size: container.querySelector('#pdfTemplatePageSize').value,
       custom_page_size: {
         width: Number(container.querySelector('#pdfTemplateCustomWidth').value),
@@ -1062,6 +1135,523 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     };
   }
 
+  function currentLogoData(config) {
+    if (config.logo_mode === 'custom') return config.logo_data || '';
+    if (config.logo_mode === 'organization') return window.APP?.org?.logo_data || '';
+    return '';
+  }
+
+  function updateLogoStage() {
+    renderCanvasStage();
+    const stage = container.querySelector('#pdfTemplateLogoStage');
+    if (!stage) return;
+    const config = readConfiguration();
+    const [pageWidth, pageHeight] = pdfTemplatePageDimensions(config);
+    stage.style.aspectRatio = `${pageWidth} / ${pageHeight}`;
+    const stageWidth = stage.clientWidth;
+    if (!stageWidth) return;
+    const scale = stageWidth / pageWidth;
+    const box = stage.querySelector('[data-logo-drag-box]');
+    const image = stage.querySelector('#pdfTemplateLogoStageImage');
+    const empty = stage.querySelector('[data-logo-stage-empty]');
+    const data = currentLogoData(config);
+    const visible = Boolean(config.show_logo && data);
+    const width = Math.min(config.logo_width_mm, pageWidth);
+    const height = Math.min(config.logo_height_mm, pageHeight);
+    let x = config.logo_x_mm;
+    let y = config.logo_y_mm;
+    if (config.logo_placement_mode === 'header') {
+      x = config.logo_alignment === 'right'
+        ? pageWidth - config.margins.right - width
+        : config.logo_alignment === 'center'
+          ? (pageWidth - width) / 2
+          : config.margins.left;
+      y = config.margins.top;
+    }
+    x = Math.max(0, Math.min(x, pageWidth - width));
+    y = Math.max(0, Math.min(y, pageHeight - height));
+    const xInput = container.querySelector('#pdfTemplateLogoX');
+    const yInput = container.querySelector('#pdfTemplateLogoY');
+    if (Number(xInput.value) !== x) xInput.value = x.toFixed(1);
+    if (Number(yInput.value) !== y) yInput.value = y.toFixed(1);
+    const company = stage.querySelector('.pdf-template-logo-stage-company');
+    let companyLeft = config.margins.left;
+    let companyTop = config.margins.top;
+    let companyWidth = pageWidth - config.margins.left - config.margins.right;
+    if (config.logo_placement_mode === 'header' && visible) {
+      if (config.logo_alignment === 'left') {
+        companyLeft = x + width + 7;
+        companyWidth = Math.max(20, pageWidth - companyLeft - config.margins.right);
+      } else if (config.logo_alignment === 'right') {
+        companyWidth = Math.max(20, x - config.margins.left - 7);
+      } else {
+        companyTop = y + height + 5;
+      }
+    }
+    company.style.left = `${companyLeft * scale}px`;
+    company.style.top = `${companyTop * scale}px`;
+    company.style.width = `${companyWidth * scale}px`;
+    box.hidden = !visible;
+    empty.hidden = visible;
+    if (!visible) {
+      empty.textContent = config.show_logo ? 'Choose or upload a logo to position it.' : 'Logo is hidden. Enable Show logo to preview it.';
+      return;
+    }
+    if (image.src !== data) image.src = data;
+    box.style.left = `${x * scale}px`;
+    box.style.top = `${y * scale}px`;
+    box.style.width = `${width * scale}px`;
+    box.style.height = `${height * scale}px`;
+    image.style.objectFit = config.logo_aspect_ratio_locked ? 'contain' : 'fill';
+  }
+
+  function markEditorDirty() {
+    editorDirty = true;
+  }
+
+  function scheduleInlinePreview() {
+    if (inlinePreviewTimer) clearTimeout(inlinePreviewTimer);
+    inlinePreviewTimer = setTimeout(() => {
+      inlinePreviewTimer = null;
+      updateInlinePreview();
+    }, 350);
+  }
+
+  function canvasElementSnapshot() {
+    return JSON.stringify(editor.configuration.canvas_elements);
+  }
+
+  function storeCanvasHistory(snapshot = canvasElementSnapshot()) {
+    canvasUndoStack.push(snapshot);
+    if (canvasUndoStack.length > 50) canvasUndoStack.shift();
+    canvasRedoStack = [];
+  }
+
+  function canvasElementValues(element) {
+    const config = pdfTemplateConfig(editor.configuration);
+    editor.configuration = config;
+    const [pageWidth, pageHeight] = pdfTemplatePageDimensions(config);
+    const [key, label, sample] = PDF_TEMPLATE_CANVAS_ELEMENTS.find(([itemKey]) => itemKey === element);
+    const item = editor.configuration.canvas_elements[key];
+    return { key, label, sample, item, pageWidth, pageHeight };
+  }
+
+  function renderCanvasStage() {
+    const stage = container.querySelector('#pdfTemplateFreeCanvasStage');
+    if (!stage || !editor) return;
+    const config = pdfTemplateConfig(editor.configuration);
+    const [pageWidth, pageHeight] = pdfTemplatePageDimensions(config);
+    stage.style.aspectRatio = `${pageWidth} / ${pageHeight}`;
+    stage.classList.toggle(
+      'is-snap-active',
+      Boolean(container.querySelector('#pdfTemplateCanvasSnap')?.checked),
+    );
+    PDF_TEMPLATE_CANVAS_ELEMENTS.forEach(([key, _label, sample]) => {
+      const node = stage.querySelector(`[data-canvas-element="${key}"]`);
+      if (!node) return;
+      const item = config.canvas_elements[key];
+      const visible = item.visible && (key !== 'logo' || config.show_logo);
+      node.classList.toggle('is-hidden', !visible);
+      node.classList.toggle('is-selected', key === selectedCanvasElement);
+      node.style.left = `${item.x * 100}%`;
+      node.style.top = `${item.y * 100}%`;
+      node.style.width = `${item.width * 100}%`;
+      node.style.height = `${item.height * 100}%`;
+      node.style.textAlign = item.alignment;
+      node.style.fontSize = `${item.font_size}px`;
+      node.style.fontWeight = item.bold ? '700' : '400';
+      node.style.color = item.color;
+      const content = node.querySelector('span');
+      if (key === 'logo') {
+        const data = currentLogoData(config);
+        content.innerHTML = data ? `<img src="${esc(data)}" alt="">` : esc(sample);
+      }
+    });
+  }
+
+  function syncCanvasElementControls() {
+    const select = container.querySelector('#pdfTemplateCanvasElement');
+    if (!select) return;
+    select.value = selectedCanvasElement;
+    const { item } = canvasElementValues(selectedCanvasElement);
+    container.querySelector('#pdfTemplateCanvasX').value = (item.x * 100).toFixed(1);
+    container.querySelector('#pdfTemplateCanvasY').value = (item.y * 100).toFixed(1);
+    container.querySelector('#pdfTemplateCanvasWidth').value = (item.width * 100).toFixed(1);
+    container.querySelector('#pdfTemplateCanvasHeight').value = (item.height * 100).toFixed(1);
+    container.querySelector('#pdfTemplateCanvasFontSize').value = item.font_size;
+    container.querySelector('#pdfTemplateCanvasAlignment').value = item.alignment;
+    container.querySelector('#pdfTemplateCanvasColor').value = item.color;
+    container.querySelector('#pdfTemplateCanvasVisible').checked = item.visible;
+    container.querySelector('#pdfTemplateCanvasBold').checked = item.bold;
+  }
+
+  function syncCanvasLogoToLegacyFields() {
+    const { item } = canvasElementValues('logo');
+    const widthMm = pdfTemplatePageDimensions(pdfTemplateConfig(editor.configuration))[0];
+    const heightMm = pdfTemplatePageDimensions(pdfTemplateConfig(editor.configuration))[1];
+    container.querySelector('#pdfTemplateLogoX').value = (item.x * widthMm).toFixed(1);
+    container.querySelector('#pdfTemplateLogoY').value = (item.y * heightMm).toFixed(1);
+    container.querySelector('#pdfTemplateLogoWidth').value = (item.width * widthMm).toFixed(1);
+    container.querySelector('#pdfTemplateLogoHeight').value = (item.height * heightMm).toFixed(1);
+    editor.configuration.logo_placement_mode = 'free';
+  }
+
+  function wireCanvasEditor() {
+    const stage = container.querySelector('#pdfTemplateFreeCanvasStage');
+    if (!stage) return;
+    canvasUndoStack = [];
+    canvasRedoStack = [];
+    syncCanvasElementControls();
+    renderCanvasStage();
+    let pointerState = null;
+    let controlStartSnapshot = null;
+    stage.addEventListener('pointerdown', event => {
+      const node = event.target.closest('[data-canvas-element]');
+      if (!node || (event.button !== undefined && event.button !== 0)) return;
+      const key = node.dataset.canvasElement;
+      const item = editor.configuration.canvas_elements[key];
+      if (!item.visible) return;
+      selectedCanvasElement = key;
+      syncCanvasElementControls();
+      const rect = stage.getBoundingClientRect();
+      pointerState = {
+        key,
+        startX: event.clientX,
+        startY: event.clientY,
+        stageWidth: rect.width,
+        stageHeight: rect.height,
+        item: { ...item },
+        corner: event.target.closest('[data-canvas-resize]')?.dataset.canvasResize || ''
+      };
+      storeCanvasHistory();
+      node.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      renderCanvasStage();
+    });
+    stage.addEventListener('pointermove', event => {
+      if (!pointerState) return;
+      const { key, item: start, stageWidth, stageHeight, corner } = pointerState;
+      const selected = editor.configuration.canvas_elements[key];
+      const snap = container.querySelector('#pdfTemplateCanvasSnap').checked;
+      const snapValue = value => snap ? Math.round(value * 100) / 100 : value;
+      const deltaX = (event.clientX - pointerState.startX) / stageWidth;
+      const deltaY = (event.clientY - pointerState.startY) / stageHeight;
+      let x = start.x;
+      let y = start.y;
+      let width = start.width;
+      let height = start.height;
+      if (!corner) {
+        x = snapValue(start.x + deltaX);
+        y = snapValue(start.y + deltaY);
+      } else {
+        if (corner.endsWith('w')) {
+          x = snapValue(start.x + deltaX);
+          width = start.width - (x - start.x);
+        } else {
+          width = snapValue(start.width + deltaX);
+        }
+        if (corner.startsWith('n')) {
+          y = snapValue(start.y + deltaY);
+          height = start.height - (y - start.y);
+        } else {
+          height = snapValue(start.height + deltaY);
+        }
+      }
+      width = Math.max(0.01, Math.min(width, 1 - x));
+      height = Math.max(0.01, Math.min(height, 1 - y));
+      x = Math.max(0, Math.min(x, 1 - width));
+      y = Math.max(0, Math.min(y, 1 - height));
+      Object.assign(selected, { x, y, width, height });
+      if (key === 'logo') syncCanvasLogoToLegacyFields();
+      markEditorDirty();
+      syncCanvasElementControls();
+      renderCanvasStage();
+    });
+    const stopDrag = () => {
+      if (!pointerState) return;
+      pointerState = null;
+      scheduleInlinePreview();
+    };
+    stage.addEventListener('pointerup', stopDrag);
+    stage.addEventListener('pointercancel', stopDrag);
+    container.querySelector('#pdfTemplateCanvasElement').addEventListener('change', event => {
+      selectedCanvasElement = event.target.value;
+      syncCanvasElementControls();
+      renderCanvasStage();
+    });
+    const canvasInputs = [
+      '#pdfTemplateCanvasX', '#pdfTemplateCanvasY', '#pdfTemplateCanvasWidth',
+      '#pdfTemplateCanvasHeight', '#pdfTemplateCanvasFontSize',
+      '#pdfTemplateCanvasAlignment', '#pdfTemplateCanvasColor',
+      '#pdfTemplateCanvasVisible', '#pdfTemplateCanvasBold'
+    ].map(selector => container.querySelector(selector));
+    canvasInputs.forEach(input => {
+      input.addEventListener('focus', () => { controlStartSnapshot = canvasElementSnapshot(); });
+      const update = () => {
+        const { item } = canvasElementValues(selectedCanvasElement);
+        item.x = Number(container.querySelector('#pdfTemplateCanvasX').value) / 100;
+        item.y = Number(container.querySelector('#pdfTemplateCanvasY').value) / 100;
+        item.width = Number(container.querySelector('#pdfTemplateCanvasWidth').value) / 100;
+        item.height = Number(container.querySelector('#pdfTemplateCanvasHeight').value) / 100;
+        item.font_size = Number(container.querySelector('#pdfTemplateCanvasFontSize').value);
+        item.alignment = container.querySelector('#pdfTemplateCanvasAlignment').value;
+        item.color = container.querySelector('#pdfTemplateCanvasColor').value;
+        item.visible = container.querySelector('#pdfTemplateCanvasVisible').checked;
+        item.bold = container.querySelector('#pdfTemplateCanvasBold').checked;
+        if (selectedCanvasElement === 'logo') syncCanvasLogoToLegacyFields();
+        markEditorDirty();
+        renderCanvasStage();
+      };
+      input.addEventListener('input', () => {
+        update();
+        scheduleInlinePreview();
+      });
+      input.addEventListener('change', () => {
+        if (controlStartSnapshot && controlStartSnapshot !== canvasElementSnapshot()) {
+          storeCanvasHistory(controlStartSnapshot);
+        }
+        controlStartSnapshot = null;
+        update();
+        scheduleInlinePreview();
+      });
+    });
+    container.querySelector('#pdfTemplateCanvasSnap').addEventListener('change', renderCanvasStage);
+    container.querySelector('#pdfTemplateCanvasUndo').addEventListener('click', () => {
+      if (!canvasUndoStack.length) return;
+      canvasRedoStack.push(canvasElementSnapshot());
+      editor.configuration.canvas_elements = JSON.parse(canvasUndoStack.pop());
+      syncCanvasElementControls();
+      renderCanvasStage();
+      markEditorDirty();
+      scheduleInlinePreview();
+    });
+    container.querySelector('#pdfTemplateCanvasRedo').addEventListener('click', () => {
+      if (!canvasRedoStack.length) return;
+      canvasUndoStack.push(canvasElementSnapshot());
+      editor.configuration.canvas_elements = JSON.parse(canvasRedoStack.pop());
+      syncCanvasElementControls();
+      renderCanvasStage();
+      markEditorDirty();
+      scheduleInlinePreview();
+    });
+    container.querySelector('#pdfTemplateCanvasReset').addEventListener('click', () => {
+      if (!window.confirm('Reset all free-position elements to the default layout?')) return;
+      storeCanvasHistory();
+      editor.configuration.canvas_elements = JSON.parse(JSON.stringify(PDF_TEMPLATE_DEFAULT_CONFIG.canvas_elements));
+      syncCanvasElementControls();
+      renderCanvasStage();
+      markEditorDirty();
+      scheduleInlinePreview();
+    });
+    if (window.ResizeObserver) {
+      canvasStageObserver = new ResizeObserver(renderCanvasStage);
+      canvasStageObserver.observe(stage);
+    }
+  }
+
+  function clampLogoSize(value) {
+    return Math.max(1, Math.min(80, Number(value) || 1));
+  }
+
+  function updateLockedLogoDimensions(targetId) {
+    const widthInput = container.querySelector('#pdfTemplateLogoWidth');
+    const heightInput = container.querySelector('#pdfTemplateLogoHeight');
+    if (!container.querySelector('#pdfTemplateLogoAspectRatio').checked) return;
+    const aspectRatio = Number(editor.configuration.logo_aspect_ratio) || 35 / 22;
+    if (targetId === 'pdfTemplateLogoHeight') {
+      widthInput.value = clampLogoSize(Number(heightInput.value) * aspectRatio).toFixed(1);
+    } else {
+      heightInput.value = clampLogoSize(Number(widthInput.value) / aspectRatio).toFixed(1);
+    }
+  }
+
+  function wireLogoEditor() {
+    const logoStage = container.querySelector('#pdfTemplateLogoStage');
+    if (!logoStage) return;
+    let pointerState = null;
+    logoStage.addEventListener('pointerdown', event => {
+      const box = event.target.closest('[data-logo-drag-box]');
+      if (!box || box.hidden || (event.button !== undefined && event.button !== 0)) return;
+      const config = readConfiguration();
+      const [pageWidth, pageHeight] = pdfTemplatePageDimensions(config);
+      const rect = logoStage.getBoundingClientRect();
+      pointerState = {
+        startX: event.clientX,
+        startY: event.clientY,
+        scale: rect.width / pageWidth,
+        x: config.logo_x_mm,
+        y: config.logo_y_mm,
+        width: config.logo_width_mm,
+        height: config.logo_height_mm,
+        ratio: Number(editor.configuration.logo_aspect_ratio) || 35 / 22,
+        corner: event.target.closest('[data-logo-resize]')?.dataset.logoResize || ''
+      };
+      box.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    logoStage.addEventListener('pointermove', event => {
+      if (!pointerState) return;
+      const config = readConfiguration();
+      const [pageWidth, pageHeight] = pdfTemplatePageDimensions(config);
+      const deltaX = (event.clientX - pointerState.startX) / pointerState.scale;
+      const deltaY = (event.clientY - pointerState.startY) / pointerState.scale;
+      let x = pointerState.x;
+      let y = pointerState.y;
+      let width = pointerState.width;
+      let height = pointerState.height;
+      const corner = pointerState.corner;
+      if (!corner) {
+        x += deltaX;
+        y += deltaY;
+      } else if (config.logo_aspect_ratio_locked) {
+        const horizontalDelta = corner.endsWith('e') ? deltaX : -deltaX;
+        const verticalDelta = corner.startsWith('s') ? deltaY : -deltaY;
+        if (Math.abs(horizontalDelta) >= Math.abs(verticalDelta * pointerState.ratio)) {
+          width = Math.max(
+            Math.max(1, pointerState.ratio),
+            Math.min(Math.min(80, 80 * pointerState.ratio), pointerState.width + horizontalDelta)
+          );
+          height = width / pointerState.ratio;
+        } else {
+          height = Math.max(
+            Math.max(1, 1 / pointerState.ratio),
+            Math.min(Math.min(80, 80 / pointerState.ratio), pointerState.height + verticalDelta)
+          );
+          width = height * pointerState.ratio;
+        }
+        if (corner.endsWith('w')) x += pointerState.width - width;
+        if (corner.startsWith('n')) y += pointerState.height - height;
+      } else {
+        if (corner.endsWith('w')) {
+          width -= deltaX;
+          x += deltaX;
+        } else {
+          width += deltaX;
+        }
+        if (corner.startsWith('n')) {
+          height -= deltaY;
+          y += deltaY;
+        } else {
+          height += deltaY;
+        }
+        width = clampLogoSize(width);
+        height = clampLogoSize(height);
+      }
+      width = Math.min(width, pageWidth);
+      height = Math.min(height, pageHeight);
+      x = Math.max(0, Math.min(x, pageWidth - width));
+      y = Math.max(0, Math.min(y, pageHeight - height));
+      container.querySelector('#pdfTemplateLogoX').value = x.toFixed(1);
+      container.querySelector('#pdfTemplateLogoY').value = y.toFixed(1);
+      container.querySelector('#pdfTemplateLogoWidth').value = width.toFixed(1);
+      container.querySelector('#pdfTemplateLogoHeight').value = height.toFixed(1);
+      editor.configuration.logo_placement_mode = 'free';
+      markEditorDirty();
+      updateLogoStage();
+    });
+    const stopLogoDrag = () => {
+      if (!pointerState) return;
+      pointerState = null;
+      scheduleInlinePreview();
+    };
+    logoStage.addEventListener('pointerup', stopLogoDrag);
+    logoStage.addEventListener('pointercancel', stopLogoDrag);
+    updateLogoStage();
+    if (window.ResizeObserver) {
+      logoStageObserver = new ResizeObserver(updateLogoStage);
+      logoStageObserver.observe(logoStage);
+    }
+
+    container.querySelector('#pdfTemplateLogoUpload').addEventListener('click', () => {
+      container.querySelector('#pdfTemplateLogoFile').click();
+    });
+    container.querySelector('#pdfTemplateLogoReplace').addEventListener('click', () => {
+      container.querySelector('#pdfTemplateLogoFile').click();
+    });
+    container.querySelector('#pdfTemplateLogoRemove').addEventListener('click', () => {
+      editor.configuration.logo_data = '';
+      container.querySelector('#pdfTemplateLogoMode').value = 'none';
+      markEditorDirty();
+      updateLogoStage();
+      scheduleInlinePreview();
+    });
+    container.querySelector('#pdfTemplateLogoFile').addEventListener('change', async event => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const logo = await readPdfTemplateLogo(file);
+        const widthInput = container.querySelector('#pdfTemplateLogoWidth');
+        const heightInput = container.querySelector('#pdfTemplateLogoHeight');
+        editor.configuration = {
+          ...editor.configuration,
+          logo_data: logo.data,
+          logo_mode: 'custom',
+          logo_aspect_ratio: logo.aspectRatio,
+          logo_aspect_ratio_locked: true,
+          logo_placement_mode: editor.configuration.logo_placement_mode || 'header'
+        };
+        container.querySelector('#pdfTemplateLogoMode').value = 'custom';
+        container.querySelector('#pdfTemplateShowLogo').checked = true;
+        container.querySelector('#pdfTemplateLogoAspectRatio').checked = true;
+        if (editor.configuration.layout_mode === 'canvas') {
+          const [pageWidth, pageHeight] = pdfTemplatePageDimensions(readConfiguration());
+          const logoElement = editor.configuration.canvas_elements.logo;
+          logoElement.width = Number(widthInput.value) / pageWidth;
+          logoElement.height = Number(heightInput.value) / pageHeight;
+          syncCanvasElementControls();
+        }
+        markEditorDirty();
+        updateLogoStage();
+        scheduleInlinePreview();
+        toast('Logo added to this template. Save the template to keep it.', 'success');
+      } catch (error) {
+        toast(error.message || 'The logo could not be uploaded.', 'error');
+      } finally {
+        event.target.value = '';
+      }
+    });
+    container.querySelector('#pdfTemplateLogoReset').addEventListener('click', () => {
+      container.querySelector('#pdfTemplateLogoX').value = '14';
+      container.querySelector('#pdfTemplateLogoY').value = '14';
+      editor.configuration.logo_placement_mode = 'header';
+      markEditorDirty();
+      updateLogoStage();
+      scheduleInlinePreview();
+    });
+
+    container.querySelectorAll('.pdf-template-editor-meta input, .pdf-template-editor-meta select, .pdf-template-properties input, .pdf-template-properties select, .pdf-template-properties textarea').forEach(input => {
+      const handleChange = () => {
+        markEditorDirty();
+        if (input.id === 'pdfTemplateLogoWidth' || input.id === 'pdfTemplateLogoHeight') {
+          updateLockedLogoDimensions(input.id);
+        }
+        if (input.id === 'pdfTemplateLogoX' || input.id === 'pdfTemplateLogoY') {
+          editor.configuration.logo_placement_mode = 'free';
+        }
+        if (input.id === 'pdfTemplateLogoAspectRatio') {
+          editor.configuration.logo_aspect_ratio_locked = input.checked;
+          if (input.checked) updateLockedLogoDimensions('pdfTemplateLogoWidth');
+        }
+        if (
+          editor.configuration.layout_mode === 'canvas'
+          && ['pdfTemplateLogoX', 'pdfTemplateLogoY', 'pdfTemplateLogoWidth', 'pdfTemplateLogoHeight'].includes(input.id)
+        ) {
+          const [pageWidth, pageHeight] = pdfTemplatePageDimensions(readConfiguration());
+          const logoElement = editor.configuration.canvas_elements.logo;
+          logoElement.x = Number(container.querySelector('#pdfTemplateLogoX').value) / pageWidth;
+          logoElement.y = Number(container.querySelector('#pdfTemplateLogoY').value) / pageHeight;
+          logoElement.width = Number(container.querySelector('#pdfTemplateLogoWidth').value) / pageWidth;
+          logoElement.height = Number(container.querySelector('#pdfTemplateLogoHeight').value) / pageHeight;
+          syncCanvasElementControls();
+        }
+        updateLogoStage();
+        scheduleInlinePreview();
+      };
+      input.addEventListener('input', handleChange);
+      input.addEventListener('change', handleChange);
+    });
+  }
+
   async function updateInlinePreview() {
     const holder = container.querySelector('#pdfTemplateInlinePreview');
     const record = container.querySelector('#pdfTemplateDocument');
@@ -1075,8 +1665,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
     const canvas = holder.querySelector('canvas');
     const status = holder.querySelector('[data-inline-preview-status]');
     const requestId = ++inlinePreviewRequest;
-    if (!record || !editor.id || !record.value) {
-      status.textContent = 'Save this template, then choose a saved transaction to preview the generated PDF.';
+    if (!record || !record.value) {
+      status.textContent = 'Choose a saved transaction to preview the current template settings.';
       status.classList.remove('is-hidden', 'is-error');
       return;
     }
@@ -1294,6 +1884,15 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
   }
 
   async function renderEditor() {
+    if (logoStageObserver) {
+      logoStageObserver.disconnect();
+      logoStageObserver = null;
+    }
+    if (canvasStageObserver) {
+      canvasStageObserver.disconnect();
+      canvasStageObserver = null;
+    }
+    editorDirty = false;
     inlinePreviewRequest++;
     if (inlinePreviewController) inlinePreviewController.abort();
     if (inlinePreviewRenderTask) inlinePreviewRenderTask.cancel();
@@ -1302,6 +1901,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       inlinePreviewLoadingTask = null;
     }
     const config = pdfTemplateConfig(editor.configuration);
+    editor.configuration = config;
+    const canvasLogoData = currentLogoData(config);
     const order = [...config.section_order, ...PDF_TEMPLATE_SECTIONS.map(([key]) => key)]
       .filter((key, index, list) => PDF_TEMPLATE_SECTIONS.some(([section]) => section === key) && list.indexOf(key) === index);
     container.innerHTML = `
@@ -1320,6 +1921,7 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
         <label>Template Name<input class="form-control" id="pdfTemplateName" maxlength="120" value="${esc(editor.name)}" required></label>
         <label>Description<input class="form-control" id="pdfTemplateDescription" maxlength="2000" value="${esc(editor.description || '')}"></label>
         <label>Document Type<select class="form-control" id="pdfTemplateModule">${PDF_TEMPLATE_MODULES.map(item => `<option value="${item.key}" ${item.key === editor.module_type ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}</select></label>
+        <label>Layout Mode<select class="form-control" id="pdfTemplateLayoutMode"><option value="flow" ${config.layout_mode === 'flow' ? 'selected' : ''}>Classic flow layout</option><option value="canvas" ${config.layout_mode === 'canvas' ? 'selected' : ''}>Free-position canvas</option></select></label>
         <label class="pdf-template-default-toggle"><input type="checkbox" id="pdfTemplateDefault" ${editor.is_default ? 'checked' : ''}> Set as module default</label>
       </div>
       <div class="pdf-template-editor-grid">
@@ -1338,8 +1940,51 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
             <label>Preview real transaction
               <select class="form-control" id="pdfTemplateDocument"><option value="">Select a saved transaction</option></select>
             </label>
-            <button type="button" class="btn" id="pdfTemplatePreview" ${editor.id ? '' : 'disabled'}>Open PDF Preview</button>
-            ${editor.id ? `<a class="btn" id="pdfTemplateDownload">Download PDF</a>` : ''}
+            <button type="button" class="btn" id="pdfTemplatePreview">Open PDF Preview</button>
+            <button type="button" class="btn" id="pdfTemplateDownload">Download PDF</button>
+          </div>
+          <div class="pdf-template-logo-stage-wrap ${config.layout_mode === 'canvas' ? 'is-hidden' : ''}" id="pdfTemplateFlowStage">
+            <p>Drag the logo to position it. Resize from any corner; save to apply it to generated PDFs.</p>
+            <div class="pdf-template-logo-stage" id="pdfTemplateLogoStage" aria-label="PDF page logo placement preview">
+              <div class="pdf-template-logo-stage-company">
+                <strong>${esc(window.APP?.org?.name || 'Organization Name')}</strong>
+                <span>Organization details and address</span>
+              </div>
+              <div class="pdf-template-logo-stage-document">Document title · Transaction number</div>
+              <div class="pdf-template-logo-drag-box" data-logo-drag-box hidden>
+                <img id="pdfTemplateLogoStageImage" alt="Logo placement preview" draggable="false">
+                ${['nw', 'ne', 'sw', 'se'].map(corner => `<button type="button" class="pdf-template-logo-resize" data-logo-resize="${corner}" aria-label="Resize logo from ${corner} corner"></button>`).join('')}
+              </div>
+              <div class="pdf-template-logo-stage-empty" data-logo-stage-empty>Choose or upload a logo to position it.</div>
+            </div>
+          </div>
+          <div class="pdf-template-free-canvas-wrap ${config.layout_mode === 'canvas' ? '' : 'is-hidden'}" id="pdfTemplateFreeCanvasWrap">
+            <p>Drag or resize individual elements. Use snapping to align them; the PDF preview below shows the rendered result.</p>
+            <div class="pdf-template-free-canvas-stage" id="pdfTemplateFreeCanvasStage" aria-label="Free-position PDF layout">
+              ${PDF_TEMPLATE_CANVAS_ELEMENTS.map(([key, label, sample]) => {
+                const element = config.canvas_elements[key];
+                const content = key === 'logo' && canvasLogoData
+                  ? `<img src="${esc(canvasLogoData)}" alt="">`
+                  : esc(sample);
+                return `<div class="pdf-template-canvas-element${element.visible ? '' : ' is-hidden'}" data-canvas-element="${key}" tabindex="0" aria-label="${esc(label)}"><span>${content}</span>${['nw', 'ne', 'sw', 'se'].map(corner => `<button type="button" class="pdf-template-canvas-resize" data-canvas-resize="${corner}" aria-label="Resize ${esc(label)} from ${corner} corner"></button>`).join('')}</div>`;
+              }).join('')}
+            </div>
+            <div class="pdf-template-canvas-controls">
+              <label>Selected element<select class="form-control" id="pdfTemplateCanvasElement">${PDF_TEMPLATE_CANVAS_ELEMENTS.map(([key, label]) => `<option value="${key}">${esc(label)}</option>`).join('')}</select></label>
+              <label>X (%)<input type="number" class="form-control" id="pdfTemplateCanvasX" min="0" max="100" step="0.5"></label>
+              <label>Y (%)<input type="number" class="form-control" id="pdfTemplateCanvasY" min="0" max="100" step="0.5"></label>
+              <label>Width (%)<input type="number" class="form-control" id="pdfTemplateCanvasWidth" min="1" max="100" step="0.5"></label>
+              <label>Height (%)<input type="number" class="form-control" id="pdfTemplateCanvasHeight" min="1" max="100" step="0.5"></label>
+              <label>Font Size<input type="number" class="form-control" id="pdfTemplateCanvasFontSize" min="6" max="36" step="1"></label>
+              <label>Alignment<select class="form-control" id="pdfTemplateCanvasAlignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+              <label>Text Color<input type="color" class="form-control pdf-template-color" id="pdfTemplateCanvasColor"></label>
+              <label><input type="checkbox" id="pdfTemplateCanvasVisible"> Visible</label>
+              <label><input type="checkbox" id="pdfTemplateCanvasBold"> Bold</label>
+              <label><input type="checkbox" id="pdfTemplateCanvasSnap" checked> Snap to grid</label>
+              <button type="button" class="btn" id="pdfTemplateCanvasUndo">Undo</button>
+              <button type="button" class="btn" id="pdfTemplateCanvasRedo">Redo</button>
+              <button type="button" class="btn" id="pdfTemplateCanvasReset">Reset Layout</button>
+            </div>
           </div>
           ${editor.id ? '<div id="pdfTemplateInlinePreview" class="pdf-template-inline-preview"><div data-inline-preview-status role="status">Choose a saved transaction to preview the generated PDF.</div><div class="pdf-template-logo-drag-layer"><canvas aria-label="Generated PDF page preview"></canvas><div id="pdfTemplateInlineLogoBox" aria-label="Movable PDF logo"><img id="pdfTemplateInlineLogo" alt="" draggable="false"><button class="pdf-template-logo-resize-handle nw" type="button" data-logo-resize="nw" aria-label="Resize logo from top left"></button><button class="pdf-template-logo-resize-handle ne" type="button" data-logo-resize="ne" aria-label="Resize logo from top right"></button><button class="pdf-template-logo-resize-handle sw" type="button" data-logo-resize="sw" aria-label="Resize logo from bottom left"></button><button class="pdf-template-logo-resize-handle se" type="button" data-logo-resize="se" aria-label="Resize logo from bottom right"></button></div></div></div>' : '<div class="pdf-template-preview-empty">Save this template, then choose a saved transaction to preview the generated PDF.</div>'}
         </section>
@@ -1432,7 +2077,13 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       </div>
     `;
 
-    container.querySelector('#pdfTemplateBack').addEventListener('click', () => { editor = null; renderList(); });
+    wireLogoEditor();
+    wireCanvasEditor();
+    container.querySelector('#pdfTemplateBack').addEventListener('click', () => {
+      if (editorDirty && !window.confirm('Discard unsaved PDF template changes?')) return;
+      editor = null;
+      renderList();
+    });
     container.querySelector('#pdfTemplateReset')?.addEventListener('click', () => {
       if (!window.confirm('Reset this template to the default configuration?')) return;
       editor.configuration = pdfTemplateConfig(PDF_TEMPLATE_DEFAULT_CONFIG);
@@ -1442,6 +2093,23 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       editor.module_type = event.target.value;
       previewDocuments = [];
       await refreshDocumentOptions();
+    });
+    container.querySelector('#pdfTemplateLayoutMode').addEventListener('change', event => {
+      if (event.target.value === 'canvas') {
+        const [pageWidth, pageHeight] = pdfTemplatePageDimensions(readConfiguration());
+        const logoElement = editor.configuration.canvas_elements.logo;
+        logoElement.x = Number(container.querySelector('#pdfTemplateLogoX').value) / pageWidth;
+        logoElement.y = Number(container.querySelector('#pdfTemplateLogoY').value) / pageHeight;
+        logoElement.width = Number(container.querySelector('#pdfTemplateLogoWidth').value) / pageWidth;
+        logoElement.height = Number(container.querySelector('#pdfTemplateLogoHeight').value) / pageHeight;
+      }
+      editor.configuration.layout_mode = event.target.value;
+      if (event.target.value === 'canvas') editor.configuration.logo_placement_mode = 'free';
+      container.querySelector('#pdfTemplateFlowStage').classList.toggle('is-hidden', event.target.value === 'canvas');
+      container.querySelector('#pdfTemplateFreeCanvasWrap').classList.toggle('is-hidden', event.target.value !== 'canvas');
+      renderCanvasStage();
+      markEditorDirty();
+      scheduleInlinePreview();
     });
 
     container.querySelectorAll('[data-sort-section], [data-sort-column]').forEach(row => {
@@ -1456,6 +2124,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
         const dragged = container.querySelector(`[data-sort-section="${draggedKey}"], [data-sort-column="${draggedKey}"]`);
         if (dragged && dragged !== row && dragged.parentElement === row.parentElement) {
           row.parentElement.insertBefore(dragged, row);
+          markEditorDirty();
+          scheduleInlinePreview();
         }
       });
     });
@@ -1467,7 +2137,8 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       try {
         previewDocuments = await loadDocuments(editor.module_type);
         select.innerHTML = '<option value="">Select a saved transaction</option>' + previewDocuments.map(doc => {
-          const title = doc.number || doc.profile_name || `#${doc.id}`;
+          const title = doc.number || doc.profile_name
+            || (editor.module_type === 'customer-statements' ? doc.name : `#${doc.id}`);
           const party = doc.customer_name || doc.vendor_name || doc.party || '';
           return `<option value="${doc.id}">${esc(title)}${party ? ` · ${esc(party)}` : ''}</option>`;
         }).join('');
@@ -1632,24 +2303,61 @@ window.renderPdfTemplatesPage = async function renderPdfTemplatesPage(container)
       control.addEventListener('change', () => updateInlinePreview());
     });
 
-    if (editor.id) {
-      await refreshDocumentOptions();
-      container.querySelector('#pdfTemplateDocument').addEventListener('change', async event => {
-        await updateInlinePreview();
-        const download = container.querySelector('#pdfTemplateDownload');
-        if (download && event.target.value) {
-          download.href = pdfTemplateRenderUrl(editor.module_type, event.target.value, editor.id, true);
+    await refreshDocumentOptions();
+    container.querySelector('#pdfTemplateDocument').addEventListener('change', async event => {
+      await updateInlinePreview();
+    });
+    container.querySelector('#pdfTemplateDownload').addEventListener('click', async () => {
+      const documentId = container.querySelector('#pdfTemplateDocument').value;
+      if (!documentId) {
+        toast('Select a saved transaction.', 'error');
+        return;
+      }
+      try {
+        const response = await fetch(pdfTemplateRenderUrl(editor.module_type, documentId), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': window.csrf?.() || ''
+          },
+          body: JSON.stringify({ configuration: readConfiguration() })
+        });
+        if (!response.ok) throw new Error(`PDF download failed (${response.status}).`);
+        if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/pdf')) {
+          throw new Error('The download endpoint did not return a PDF document.');
         }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${editor.module_type}-${documentId}.pdf`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        toast(error.message || 'Unable to download the PDF preview.', 'error');
+      }
+    });
+    container.querySelector('#pdfTemplatePreview').addEventListener('click', () => {
+      const documentId = container.querySelector('#pdfTemplateDocument').value;
+      if (!documentId) {
+        toast('Select a saved transaction.', 'error');
+        return;
+      }
+      const moduleLabel = PDF_TEMPLATE_MODULES.find(item => item.key === editor.module_type)?.label || editor.module_type;
+      openPdfCanvasViewer({
+        title: 'PDF Preview',
+        subtitle: `${moduleLabel} · ${documentId} · Unsaved settings`,
+        getUrl: () => pdfTemplateRenderUrl(editor.module_type, documentId),
+        getRequest: () => ({
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': window.csrf?.() || ''
+          },
+          body: JSON.stringify({ configuration: readConfiguration() })
+        })
       });
-      container.querySelector('#pdfTemplatePreview').addEventListener('click', () => {
-        const documentId = container.querySelector('#pdfTemplateDocument').value;
-        if (!documentId) {
-          toast('Select a saved transaction to preview.', 'error');
-          return;
-        }
-        window.openPdfTemplatePreview(editor.module_type, documentId, editor.id);
-      });
-    }
+    });
 
     container.querySelector('#pdfTemplateSave').addEventListener('click', async () => {
       const name = container.querySelector('#pdfTemplateName').value.trim();

@@ -3,6 +3,7 @@ ALL_MODULES = [
     'retainer-invoices', 'delivery-challans', 'credit-notes',
     'purchase-orders', 'bills', 'expenses', 'payments-received',
     'payments-made', 'vendor-credits',
+    'customer-statements',
 ]
 PURCHASE_MODULES = [
     'purchase-orders', 'bills', 'expenses', 'payments-made', 'vendor-credits',

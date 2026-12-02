@@ -1992,8 +1992,18 @@ const LISTS = {
     onAction: (a, r) => a === 'view' ? docMasterDetail($('#pg'), 'bills', r.id) : a === 'edit' ? docMasterDetail($('#pg'), 'bills', r.id, true) : null,
   },
   'payments-received': {
-    api: 'payments-received', title: 'Payments Received', bc: 'Sales', newLabel: 'Record payment', onNew: () => paymentForm('payments-received'), ordering: '-date', empty: 'No payments recorded yet.',
-    cols: [{ h: 'Date', s: 'date', f: r => fd(r.date) }, { h: 'Receipt#', s: 'number', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.number)}</button>` }, { h: 'Customer', f: r => esc(r.party) }, { h: 'Mode', f: r => esc(r.mode_label) }, { h: 'Reference', f: r => esc(r.reference || '—') }, { h: 'Amount', s: 'amount', ...money(r => inr(r.amount)) }, { h: 'Unapplied', ...money(r => inr(r.unapplied)) }],
+    api: 'payments-received', title: 'All Received Payments', bc: 'Sales', newLabel: 'New', onNew: () => paymentForm('payments-received'), ordering: '-date', empty: 'No payments received, yet.',
+    cols: [
+      { h: 'Selection', f: r => `<input type="checkbox" class="row-select" data-select-id="${r.id}" aria-label="Select payment ${esc(r.number)}">` },
+      { h: 'Date', s: 'date', f: r => fd(r.date) },
+      { h: 'Payment #', s: 'number', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.number)}</button>` },
+      { h: 'Reference Number', f: r => esc(r.reference || '—') },
+      { h: 'Customer Name', f: r => `<button class="lk" type="button" data-customer-id="${r.customer_id}">${esc(r.party)}</button>` },
+      { h: 'Invoice #', f: r => esc(r.invoice_number || '—') },
+      { h: 'Mode', f: r => esc(r.mode_label) },
+      { h: 'Amount', s: 'amount', ...money(r => inr(r.amount)) },
+      { h: 'Unused Amount', ...money(r => inr(r.unapplied)) },
+    ],
     actions: r => r.status === 'void' ? [['view', 'View']] : [['view', 'View'], ['edit', 'Edit'], ['void', 'Void Payment']],
     onAction: async (a, r) => {
       if (a === 'view') return paymentDetail('payments-received', r.id);
@@ -6153,9 +6163,39 @@ async function paymentDetail(kind, id) {
     body: `${kvBox([[rec ? 'Customer' : 'Vendor', esc(d.party)], ['Date', fd(d.date)], ['Mode', esc(d.mode_label)], ['Account', esc(d.account)], ['Reference', esc(d.reference || '—')], ['Amount', inr(d.amount)], ['Applied', inr(d.applied)], ['Unapplied', inr(d.unapplied)]])}
 ${d.allocations.length ? `<table><thead><tr><th>${rec ? 'Invoice' : 'Bill'}</th><th class="r">Applied</th></tr></thead><tbody>${d.allocations.map(a => `<tr><td>${esc(a.number)}</td><td class="r">${inr(a.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Not applied to any document.</p>'}${d.notes ? `<p><span class="sub">Notes:</span> ${esc(d.notes)}</p>` : ''}
 <p class="hp">Deleting or voiding a payment restores the balance due on the documents it was applied to.</p>`,
-    footer: `<button class="btn" type="button" data-close>Close</button><button class="btn" type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Receipt</button>${rec && !isVoid ? '<button class="btn" type="button" data-do="void" style="color:#d97706;"><i class="fa-solid fa-ban"></i> Void payment</button>' : ''}<button class="btn d" type="button" data-do="delete">Delete payment</button>`,
+    footer: `<button class="btn" type="button" data-close>Close</button><button class="btn" type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Receipt</button>${rec && !isVoid ? '<button class="btn" type="button" data-do="refund">Refund</button><button class="btn" type="button" data-do="view-journal">View Journal</button><button class="btn" type="button" data-do="void" style="color:#d97706;"><i class="fa-solid fa-ban"></i> Void payment</button>' : ''}<button class="btn d" type="button" data-do="delete">Delete payment</button>`,
   });
   m.el.addEventListener('click', async e => {
+    if (e.target.closest('[data-do=view-journal]')) {
+      if (typeof openViewJournalModal === 'function') openViewJournalModal(d, kind);
+      return;
+    }
+    if (e.target.closest('[data-do=refund]')) {
+      const refundable = num(d.amount) - num(d.refunded_amount || 0);
+      const rm = Modal.open({
+        title: `Refund Payment ${d.number}`,
+        body: `<label class="fld"><span>Refund amount (₹)</span><input class="in" id="payment-refund-amount" type="number" min="0.01" step="0.01" value="${refundable.toFixed(2)}"></label><label class="fld"><span>Reason</span><textarea class="in" id="payment-refund-reason" rows="3"></textarea></label>`,
+        footer: '<button class="btn" type="button" data-close>Cancel</button><button class="btn d" type="button" data-confirm-refund>Refund</button>',
+      });
+      rm.el.addEventListener('click', async ev => {
+        if (!ev.target.closest('[data-confirm-refund]')) return;
+        const amount = num(rm.el.querySelector('#payment-refund-amount').value);
+        if (amount <= 0 || amount > refundable) {
+          toast(`Enter an amount from 0.01 to ${inr(refundable)}.`, 'err');
+          return;
+        }
+        try {
+          await api(`${kind}/${id}/refund/`, {
+            method: 'POST',
+            body: { amount, reason: rm.el.querySelector('#payment-refund-reason').value || '' },
+          });
+          rm.close(); m.close();
+          toast('Payment refunded successfully', 'ok');
+          refresh();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+      return;
+    }
     if (e.target.closest('[data-do=void]')) {
       try {
         const conf = await confirmBox({
@@ -6788,22 +6828,17 @@ async function customerMasterDetail(root, id, splitMode = false) {
       return;
     }
     if (event.target.closest('[data-customer-statement-pdf]') && statementRange) {
-      window.open(`/api/reports/customer-statement/?${qs({
-        customer: id, start: statementRange.start, end: statementRange.end, export: 'pdf',
-      })}`, '_blank');
+      window.openPdfTemplatePreview('customer-statements', id, undefined, {
+        start: statementRange.start,
+        end: statementRange.end,
+      });
       return;
     }
     if (event.target.closest('[data-customer-statement-print]') && statementData) {
-      const printWindow = window.open('', '_blank');
-      if (!printWindow) {
-        toast('Allow pop-ups to print the statement.', 'err');
-        return;
-      }
-      const rows = (statementData.results || []).map(row => `<tr><td>${esc(fd(row.date))}</td><td>${esc(row.type)}</td><td>${esc(row.number)}</td><td>${esc(row.reference || '—')}</td><td>${esc(inr(row.debit))}</td><td>${esc(inr(row.credit))}</td><td>${esc(inr(row.balance))}</td></tr>`).join('');
-      printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Statement - ${esc(customer.name)}</title><style>body{font:14px Arial,sans-serif;color:#111;padding:24px}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #ccc;padding:7px;text-align:left}th{text-align:left;background:#f3f4f6}.right{text-align:right}</style></head><body><h1>Customer Statement - ${esc(customer.name)}</h1><p>${esc(statementRange.start)} to ${esc(statementRange.end)}</p><p>Opening balance: ${esc(inr(statementData.opening_balance))} &middot; Closing balance: ${esc(inr(statementData.closing_balance))}</p><table><thead><tr><th>Date</th><th>Type</th><th>Number</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
-      printWindow.document.close();
-      printWindow.focus();
-      printWindow.print();
+      window.openPdfTemplatePreview('customer-statements', id, undefined, {
+        start: statementRange.start,
+        end: statementRange.end,
+      });
       return;
     }
     if (event.target.closest('[data-customer-statement-send]') && statementRange) {

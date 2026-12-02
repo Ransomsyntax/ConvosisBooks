@@ -451,12 +451,16 @@ class PaymentReceived(Payment):
         (INVOICE_PAYMENT, 'Invoice Payment'),
         (CUSTOMER_ADVANCE, 'Customer Advance'),
     ]
-    DRAFT, PAID = 'draft', 'paid'
-    PAYMENT_STATUSES = [(DRAFT, 'Draft'), (PAID, 'Paid')]
+    DRAFT, PAID, VOID, REFUNDED, PARTIALLY_REFUNDED = 'draft', 'paid', 'void', 'refunded', 'partially_refunded'
+    PAYMENT_STATUSES = [
+        (DRAFT, 'Draft'), (PAID, 'Paid'), (VOID, 'Void'),
+        (REFUNDED, 'Refunded'), (PARTIALLY_REFUNDED, 'Partially Refunded'),
+    ]
 
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name='payments')
     payment_type = models.CharField(max_length=24, choices=PAYMENT_TYPES, default=INVOICE_PAYMENT)
-    status = models.CharField(max_length=10, choices=PAYMENT_STATUSES, default=PAID)
+    status = models.CharField(max_length=24, choices=PAYMENT_STATUSES, default=PAID)
+    refunded_amount = models.DecimalField(default=Decimal('0.00'), **MONEY)
     bank_charges = models.DecimalField(default=Decimal('0.00'), **MONEY)
     income_tds = models.BooleanField(default=False)
     tds_amount = models.DecimalField(default=Decimal('0.00'), **MONEY)
@@ -2959,6 +2963,7 @@ class PDFTemplate(models.Model):
         ('payments-received', 'Payments Received'),
         ('payments-made', 'Payments Made'),
         ('vendor-credits', 'Vendor Credits'),
+        ('customer-statements', 'Customer Statements'),
     ]
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='pdf_template_records')

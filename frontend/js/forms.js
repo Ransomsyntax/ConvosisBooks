@@ -9337,7 +9337,7 @@ async function accountForm(id, onDone, onCancel) {
 
 async function journalForm(id) {
   const [accounts, rec, businessLocations, currencies, customers, vendors] = await Promise.all([
-    api('lookup/accounts/'),
+    api('lookup/accounts/?posting=1'),
     id ? api(`manual-journals/${id}/`).catch(() => null) : Promise.resolve(null),
     api('lookup/branches/').catch(() => []),
     api('lookup/currencies/').catch(() => []),
@@ -9423,6 +9423,8 @@ async function journalForm(id) {
 
   const form = $('#jrn-form', m.el);
   const uploadedAttachmentKeys = new Set();
+  let saveInProgress = false;
+  let createIdempotencyKey = '';
   function updateTotals() {
     let totD = 0, totC = 0;
     $$('.line-deb', form).forEach(inp => totD += num(inp.value));
@@ -9438,8 +9440,12 @@ async function journalForm(id) {
     }
   }
 
-  form.addEventListener('input', updateTotals);
+  form.addEventListener('input', () => {
+    if (!saveInProgress) createIdempotencyKey = '';
+    updateTotals();
+  });
   form.addEventListener('change', e => {
+    if (!saveInProgress) createIdempotencyKey = '';
     if (e.target.classList.contains('line-acc') && e.target.value === '__new_account__') {
       accountForm(null, newAcc => {
         if (newAcc && newAcc.id) {
@@ -9475,6 +9481,7 @@ async function journalForm(id) {
   });
 
   async function saveJournal(status) {
+    if (saveInProgress) return;
     clearErrors(form);
     const dt = $('input[name="date"]', form).value;
     const ref = $('input[name="reference"]', form).value;
@@ -9489,6 +9496,11 @@ async function journalForm(id) {
       showErrors(form, { notes: 'Notes must not exceed 500 characters.' }, 'Notes must not exceed 500 characters.');
       return;
     }
+    saveInProgress = true;
+    const submitButton = $('#jrn-submit-btn', m.el);
+    const draftButton = $('#jrn-draft-btn', m.el);
+    submitButton.disabled = true;
+    draftButton.disabled = true;
     const reverseDate = $('input[name="reverse_journal_date"]', form)?.value || null;
     const publishReverseOnDate = !!$('input[name="publish_reverse_on_date"]', form)?.checked;
     const reportingMethod = $('select[name="reporting_method"]', form)?.value || 'accrual_cash';
@@ -9531,6 +9543,14 @@ async function journalForm(id) {
         branch_id: selectedBusinessLocationId(form, '#jrn-business-location'),
         lines: outLines
       };
+      if (!id) {
+        if (!createIdempotencyKey) {
+          createIdempotencyKey = window.crypto?.randomUUID
+            ? window.crypto.randomUUID()
+            : `manual-journal-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        }
+        payload.idempotency_key = createIdempotencyKey;
+      }
       let saved;
       if (id) saved = await api(`manual-journals/${id}/`, { method: 'PUT', body: payload });
       else saved = await api('manual-journals/', { method: 'POST', body: payload });
@@ -9559,6 +9579,12 @@ async function journalForm(id) {
       refresh();
     } catch (err) {
       showErrors(form, err.errors, err.message);
+    } finally {
+      saveInProgress = false;
+      if (m.el.isConnected) {
+        submitButton.disabled = false;
+        draftButton.disabled = false;
+      }
     }
   }
   $('#jrn-submit-btn', m.el).addEventListener('click', () => saveJournal('published'));

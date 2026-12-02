@@ -270,6 +270,14 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         self.assertEqual(journal.status, 'published')
         self.assertEqual(JournalItem.objects.filter(journal=journal).count(), 2)
 
+        repeated_publish = self.client.post(
+            f'/api/manual-journals/{journal.pk}/publish/',
+            data=json.dumps({}),
+            content_type='application/json',
+        )
+        self.assertEqual(repeated_publish.status_code, 409, repeated_publish.content)
+        self.assertEqual(JournalItem.objects.filter(journal=journal).count(), 2)
+
         deleted = self.client.delete(f'/api/manual-journals/{journal.pk}/')
         self.assertEqual(deleted.status_code, 409)
 
@@ -327,6 +335,330 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
             sum((item.debit for item in journal.items.all()), Decimal('0.00')),
             Decimal('125.00'),
         )
+
+    def test_edited_draft_journal_does_not_affect_posted_reports(self):
+        self.client.force_login(self.admin_user)
+        today = timezone.localdate()
+        created = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps({
+                'date': today.isoformat(),
+                'notes': 'Draft must not affect posted reports',
+                'status': 'draft',
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '125.00', 'credit': '0.00'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '125.00'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+
+        updated = self.client.put(
+            f"/api/manual-journals/{created.json()['id']}/",
+            data=json.dumps({
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '125.00', 'credit': '0.00'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '125.00'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+
+        self.assertEqual(JournalItem.objects.filter(journal__status='draft').count(), 0)
+        self.assertEqual(
+            services.account_transactions_report(today, today, org=self.org)['count'],
+            0,
+        )
+        self.assertEqual(
+            services.day_book_report(today, today, org=self.org)['count'],
+            0,
+        )
+        self.assertEqual(
+            services.profit_and_loss_report(today, today, org=self.org)['total_income'],
+            Decimal('0.00'),
+        )
+        trial_balance = services.trial_balance_report(
+            as_of_date=today, include_zero=False, org=self.org
+        )
+        self.assertEqual(trial_balance['total_debit'], Decimal('0.00'))
+        self.assertEqual(trial_balance['total_credit'], Decimal('0.00'))
+
+    def test_incomplete_draft_can_be_saved_but_not_published(self):
+        self.client.force_login(self.admin_user)
+        created = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps({
+                'date': timezone.localdate().isoformat(),
+                'notes': 'Incomplete draft',
+                'status': 'draft',
+                'lines': [],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+
+        updated = self.client.put(
+            f"/api/manual-journals/{created.json()['id']}/",
+            data=json.dumps({
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '25.00', 'credit': '0.00'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        self.assertFalse(JournalItem.objects.filter(journal_id=created.json()['id']).exists())
+
+        publish = self.client.post(
+            f"/api/manual-journals/{created.json()['id']}/publish/",
+            data=json.dumps({}),
+            content_type='application/json',
+        )
+        self.assertEqual(publish.status_code, 400, publish.content)
+        self.assertEqual(
+            Journal.objects.get(pk=created.json()['id']).status,
+            'draft',
+        )
+
+    def test_general_ledger_current_period_is_filtered_by_business_location(self):
+        today = timezone.localdate()
+        north = BusinessLocation.objects.create(organization=self.org, name='North Ledger Office')
+        south = BusinessLocation.objects.create(organization=self.org, name='South Ledger Office')
+        for location, reference in (
+            (north, 'NORTH-LEDGER-TEST'),
+            (south, 'SOUTH-LEDGER-TEST'),
+        ):
+            services.post_journal_entry(
+                today,
+                'manual',
+                reference,
+                'Branch-specific ledger test',
+                [
+                    (self.gl_cash, Decimal('50.00'), Decimal('0.00'), 'Debit cash'),
+                    (self.gl_sales, Decimal('0.00'), Decimal('50.00'), 'Credit sales'),
+                ],
+                self.admin_user,
+                org=self.org,
+                business_location=location,
+            )
+
+        report = services.general_ledger_report(
+            account_id=self.gl_cash.pk,
+            start=today,
+            end=today,
+            org=self.org,
+            business_location=north,
+        )
+        self.assertEqual(
+            [txn['reference'] for txn in report['accounts'][0]['transactions']],
+            ['NORTH-LEDGER-TEST'],
+        )
+
+    def test_manual_journal_draft_update_rejects_another_organizations_account(self):
+        self.client.force_login(self.admin_user)
+        created = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps({
+                'date': timezone.localdate().isoformat(),
+                'notes': 'Tenant isolation draft test',
+                'status': 'draft',
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '100.00', 'credit': '0.00'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '100.00'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        other_org = Organization.objects.create(name='Journal Isolation Org')
+        foreign_account = Account.objects.create(
+            organization=other_org,
+            code='9010',
+            name='Private Foreign Account',
+            account_type='asset',
+        )
+
+        updated = self.client.put(
+            f"/api/manual-journals/{created.json()['id']}/",
+            data=json.dumps({
+                'lines': [
+                    {'account': foreign_account.pk, 'debit': '100.00', 'credit': '0.00'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '100.00'},
+                ],
+            }),
+            content_type='application/json',
+        )
+
+        self.assertEqual(updated.status_code, 400, updated.content)
+        self.assertFalse(JournalItem.objects.filter(journal_id=created.json()['id']).exists())
+
+    def test_manual_journal_rejects_inactive_and_parent_accounts(self):
+        self.client.force_login(self.admin_user)
+        inactive = Account.objects.create(
+            organization=self.org,
+            code='9011',
+            name='Inactive Posting Account',
+            account_type='asset',
+            active=False,
+        )
+        parent = Account.objects.create(
+            organization=self.org,
+            code='9012',
+            name='Parent Posting Account',
+            account_type='asset',
+        )
+        Account.objects.create(
+            organization=self.org,
+            code='9013',
+            name='Child Posting Account',
+            account_type='asset',
+            parent=parent,
+        )
+
+        for account in (inactive, parent):
+            response = self.client.post(
+                '/api/manual-journals/',
+                data=json.dumps({
+                    'date': timezone.localdate().isoformat(),
+                    'notes': 'Invalid posting account test',
+                    'status': 'published',
+                    'lines': [
+                        {'account': account.pk, 'debit': '100.00', 'credit': '0.00'},
+                        {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '100.00'},
+                    ],
+                }),
+                content_type='application/json',
+            )
+            self.assertEqual(response.status_code, 400, response.content)
+
+        choices = self.client.get('/api/lookup/accounts/?posting=1')
+        self.assertEqual(choices.status_code, 200, choices.content)
+        choice_ids = {row['id'] for row in choices.json()}
+        self.assertNotIn(inactive.pk, choice_ids)
+        self.assertNotIn(parent.pk, choice_ids)
+
+    def test_manual_journal_draft_update_uses_its_organizations_lock_date(self):
+        self.client.force_login(self.admin_user)
+        other_org = Organization.objects.create(name='Separate Lock Org')
+        LockDate.objects.create(
+            organization=other_org,
+            lock_date=timezone.localdate(),
+            reason='Only this organization is locked',
+        )
+        created = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps({
+                'date': (timezone.localdate() + timedelta(days=1)).isoformat(),
+                'notes': 'Organization-specific lock test',
+                'status': 'draft',
+                'lines': [],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+
+        updated = self.client.put(
+            f"/api/manual-journals/{created.json()['id']}/",
+            data=json.dumps({'date': timezone.localdate().isoformat()}),
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+
+    def test_manual_journal_retries_with_same_idempotency_key_create_once(self):
+        self.client.force_login(self.admin_user)
+        payload = {
+            'date': timezone.localdate().isoformat(),
+            'notes': 'Idempotent journal request',
+            'status': 'published',
+            'idempotency_key': 'manual-journal-retry-test',
+            'lines': [
+                {'account': self.gl_cash.pk, 'debit': '35.00', 'credit': '0.00'},
+                {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '35.00'},
+            ],
+        }
+
+        first = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        retry = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+
+        self.assertEqual(first.status_code, 201, first.content)
+        self.assertEqual(retry.status_code, 200, retry.content)
+        self.assertEqual(first.json()['id'], retry.json()['id'])
+        self.assertEqual(retry.json()['date'], first.json()['date'])
+        self.assertEqual(Journal.objects.filter(notes='Idempotent journal request').count(), 1)
+
+    def test_manual_journal_reverse_rejects_invalid_date(self):
+        self.client.force_login(self.admin_user)
+        created = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps({
+                'date': timezone.localdate().isoformat(),
+                'notes': 'Reversal date validation test',
+                'status': 'published',
+                'lines': [
+                    {'account': self.gl_cash.pk, 'debit': '40.00', 'credit': '0.00'},
+                    {'account': self.gl_sales.pk, 'debit': '0.00', 'credit': '40.00'},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+
+        response = self.client.post(
+            f"/api/manual-journals/{created.json()['id']}/reverse/",
+            data=json.dumps({'reverse_journal_date': 'not-a-date'}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(Journal.objects.filter(entry_type='manual_reversal').count(), 0)
+
+    def test_manual_journal_create_respects_active_suborganization_context(self):
+        self.client.force_login(self.admin_user)
+        child_org = Organization.objects.create(
+            name='Journal Context Suborganization',
+            org_type='SUB',
+            parent=self.org,
+        )
+        child_cash = Account.objects.create(
+            organization=child_org,
+            code='1010',
+            name='Suborganization Cash',
+            account_type='asset',
+        )
+        child_sales = Account.objects.create(
+            organization=child_org,
+            code='4010',
+            name='Suborganization Revenue',
+            account_type='income',
+        )
+
+        response = self.client.post(
+            '/api/manual-journals/',
+            data=json.dumps({
+                'date': timezone.localdate().isoformat(),
+                'notes': 'Active organization context test',
+                'status': 'published',
+                'lines': [
+                    {'account': child_cash.pk, 'debit': '75.00', 'credit': '0.00'},
+                    {'account': child_sales.pk, 'debit': '0.00', 'credit': '75.00'},
+                ],
+            }),
+            content_type='application/json',
+            HTTP_X_ORGANIZATION_ID=str(child_org.pk),
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(Journal.objects.get(pk=response.json()['id']).organization_id, child_org.pk)
 
     def test_account_code_is_optional_and_parent_must_match_type(self):
         self.client.force_login(self.admin_user)

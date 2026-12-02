@@ -871,7 +871,7 @@ class Resource:
                 elif isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
                     records = data
                 else:
-                    user_org = get_user_org(request.user)
+                    user_org = get_user_org(request.user, request)
                     idemp_key = (
                         request.headers.get('Idempotency-Key') or
                         request.headers.get('X-Idempotency-Key') or
@@ -1167,7 +1167,7 @@ class Resource:
                 pass
             if self.name != 'stock-transfers':
                 try:
-                    user_org = get_user_org(request.user)
+                    user_org = get_user_org(request.user, request)
                     ent_label = getattr(new_obj, 'number', getattr(new_obj, 'name', getattr(new_obj, 'code', f'#{new_obj.pk}')))
                     services.log_audit(
                         request.user, 'update', self.model.__name__ if self.model else self.name, new_obj.pk,
@@ -1191,7 +1191,7 @@ class Resource:
                 prev_row = self.row(obj)
             except Exception:
                 pass
-            user_org = get_user_org(request.user)
+            user_org = get_user_org(request.user, request)
             try:
                 with transaction.atomic():
                     self.destroy(obj)
@@ -1224,7 +1224,7 @@ class Resource:
                 res = self.action(request, obj, name)
         if self.name != 'stock-transfers':
             try:
-                user_org = get_user_org(request.user)
+                user_org = get_user_org(request.user, request)
                 ent_label = getattr(obj, 'number', getattr(obj, 'name', getattr(obj, 'code', f'#{pk}')))
                 services.log_audit(
                     request.user, name, self.model.__name__ if self.model else self.name, pk,
@@ -5767,7 +5767,11 @@ class AccountResource(Resource):
         return qs
 
     def row(self, o):
-        items = JournalItem.objects.filter(account=o)
+        items = JournalItem.objects.filter(
+            account=o,
+            journal__organization=o.organization,
+            journal__status='published',
+        )
         d_sum = items.aggregate(s=Sum('debit'))['s'] or Z
         c_sum = items.aggregate(s=Sum('credit'))['s'] or Z
         bal = (d_sum - c_sum) if o.account_type in ('asset', 'expense') else (c_sum - d_sum)
@@ -5809,7 +5813,7 @@ class AccountResource(Resource):
             'parent_name': o.parent.name if o.parent else '',
             'parent_code': o.parent.code if o.parent else '',
             'has_children': o.children.exists(),
-            'document_count': o.journal_items.count(),
+            'document_count': items.count(),
             'active': o.active, 'balance': bal
         }
 
@@ -5944,6 +5948,31 @@ class JournalResource(Resource):
     search_fields = ('number', 'reference', 'notes')
     default_ordering = ('-date', '-id')
 
+    def _posting_account(self, account_ref, org):
+        if not org:
+            raise ApiError(403, 'An active organization is required for journal accounts.')
+        accounts = Account.objects.filter(
+            organization=org, active=True, children__isnull=True
+        )
+        account = None
+        if isinstance(account_ref, Account):
+            account = accounts.filter(pk=account_ref.pk).first()
+        elif str(account_ref).isdigit():
+            account = accounts.filter(pk=int(account_ref)).first()
+        if not account:
+            account = accounts.filter(code=str(account_ref)).first()
+        if not account:
+            account = accounts.filter(name__iexact=str(account_ref)).first()
+        if not account:
+            raise ApiError(
+                400,
+                'Select an active posting account in your organization.',
+            )
+        return account
+
+    def create_for_request(self, data, user, request):
+        return self.create(data, user, organization=get_user_org(user, request))
+
     def _draft_lines(self, journal):
         if getattr(journal, 'status', 'published') != 'draft':
             return []
@@ -6012,7 +6041,7 @@ class JournalResource(Resource):
         ]
         return r
 
-    def create(self, data, user):
+    def create(self, data, user, organization=None):
         c = Cleaner(data)
         dt = c.date('date', required=True)
         ref = c.text('reference', max_len=80)
@@ -6029,22 +6058,48 @@ class JournalResource(Resource):
         business_location_id = c.integer('business_location_id', lo=1)
         c.done()
 
+        user_org = organization or get_user_org(user)
+        if not user_org:
+            raise ApiError(403, 'An active organization is required to create a journal.')
+
         lines_in = data.get('lines', [])
-        if not lines_in or len(lines_in) < 2:
+        if not isinstance(lines_in, list):
+            raise ApiError(400, 'Journal lines must be a list.')
+        if status != 'draft' and len(lines_in) < 2:
             raise ApiError(400, 'A journal entry must contain at least two balancing line items.')
 
         items = []
+        draft_lines = []
         for ln in lines_in:
-            acc_id = ln.get('account') or ln.get('account_id')
-            if not acc_id:
-                raise ApiError(400, 'Each line item must specify an account.')
-            debit = q2(ln.get('debit', 0))
-            credit = q2(ln.get('credit', 0))
+            if not isinstance(ln, dict):
+                raise ApiError(400, 'Each journal line must be an object.')
+            line_cleaner = Cleaner(ln)
+            debit = line_cleaner.number(
+                'debit', lo=Z, hi=Decimal('999999999999.99')
+            )
+            credit = line_cleaner.number(
+                'credit', lo=Z, hi=Decimal('999999999999.99')
+            )
+            description = line_cleaner.text('description', max_len=255)
+            line_cleaner.done()
             if debit > 0 and credit > 0:
                 raise ApiError(400, 'A journal line cannot contain both debit and credit.')
-            items.append((acc_id, ln.get('debit', 0), ln.get('credit', 0), ln.get('description', '')))
+            acc_ref = ln.get('account') or ln.get('account_id')
+            if not acc_ref:
+                if debit == 0 and credit == 0:
+                    continue
+                raise ApiError(400, 'Each non-zero line item must specify an account.')
+            account = self._posting_account(acc_ref, user_org)
+            if status == 'draft' or debit > 0 or credit > 0:
+                items.append((account, debit, credit, description))
+                draft_lines.append([
+                    account.pk, str(debit), str(credit), description,
+                    ln.get('contact_id'), str(ln.get('contact_name') or '')[:200],
+                    str(ln.get('contact_currency') or '')[:10],
+                ])
+        if status != 'draft' and len(items) < 2:
+            raise ApiError(400, 'A journal entry must contain at least two non-zero line items.')
 
-        user_org = get_user_org(user)
         business_location = BusinessLocation.objects.filter(
             pk=business_location_id, organization=user_org, active=True
         ).first() if business_location_id else None
@@ -6066,11 +6121,7 @@ class JournalResource(Resource):
                 reporting_method=reporting_method,
                 currency=currency,
                 publish_reverse_on_date=publish_reverse_on_date,
-                draft_data={'lines': [
-                    [line[0], str(line[1]), str(line[2]), line[3],
-                     ln.get('contact_id'), ln.get('contact_name', ''), ln.get('contact_currency', '')]
-                    for line, ln in zip(items, lines_in)
-                ]},
+                draft_data={'lines': draft_lines},
                 created_by=user,
             )
         else:
@@ -6088,10 +6139,17 @@ class JournalResource(Resource):
                     journal_item.contact_currency = str(ln.get('contact_currency') or '')[:10]
                     journal_item.save(update_fields=['contact_id', 'contact_name', 'contact_currency'])
         tot_deb = sum((it.debit for it in jrn.items.all()), Z)
-        services.log_audit(user, 'create', 'Journal', jrn.number, f"Created manual journal {jrn.number} for ₹{tot_deb}")
+        services.log_audit(
+            user, 'create', 'Journal', jrn.number,
+            f"Created manual journal {jrn.number} for ₹{tot_deb}",
+            org=user_org, module='accounting', submodule='manual_journals',
+        )
         return jrn
 
     def update(self, obj, data, user):
+        obj = Journal.objects.select_for_update().get(
+            pk=obj.pk, organization=obj.organization
+        )
         if getattr(obj, 'status', 'published') == 'published':
             raise ApiError(409, 'Published journals cannot be overwritten. Use reversal or clone instead.')
         if 'payment_terms' in data and isinstance(data['payment_terms'], str):
@@ -6104,7 +6162,7 @@ class JournalResource(Resource):
         c = Cleaner(data)
         if 'date' in data:
             obj.date = c.date('date', required=True)
-            services.check_transaction_lock(obj.date)
+            services.check_transaction_lock(obj.date, org=obj.organization)
         if 'reference' in data:
             obj.reference = c.text('reference', max_len=80)
         if 'notes' in data:
@@ -6136,62 +6194,42 @@ class JournalResource(Resource):
 
         lines_in = data.get('lines')
         if lines_in is not None:
-            if len(lines_in) < 2:
-                raise ApiError(400, 'A journal entry must contain at least two balancing line items.')
+            if not isinstance(lines_in, list):
+                raise ApiError(400, 'Journal lines must be a list.')
             clean_items = []
-            tot_debit = Decimal('0.00')
-            tot_credit = Decimal('0.00')
             for ln in lines_in:
+                if not isinstance(ln, dict):
+                    raise ApiError(400, 'Each journal line must be an object.')
+                line_cleaner = Cleaner(ln)
+                d_val = line_cleaner.number(
+                    'debit', lo=Z, hi=Decimal('999999999999.99')
+                )
+                c_val = line_cleaner.number(
+                    'credit', lo=Z, hi=Decimal('999999999999.99')
+                )
+                description = line_cleaner.text('description', max_len=255)
+                line_cleaner.done()
+                if d_val > 0 and c_val > 0:
+                    raise ApiError(400, 'A journal line cannot contain both debit and credit.')
                 acc_ref = ln.get('account') or ln.get('account_id')
-                if not acc_ref:
-                    raise ApiError(400, 'Each line item must specify an account.')
-                if isinstance(acc_ref, Account):
-                    acc = acc_ref
-                else:
-                    acc = None
-                    if str(acc_ref).isdigit():
-                        acc = Account.objects.filter(pk=int(acc_ref)).first()
-                    if not acc:
-                        acc = Account.objects.filter(code=str(acc_ref)).first()
-                    if not acc:
-                        acc = Account.objects.filter(name__iexact=str(acc_ref)).first()
-                    if not acc:
-                        raise ApiError(400, f"Account '{acc_ref}' not found in Chart of Accounts.")
-                d_val = q2(ln.get('debit', 0))
-                c_val = q2(ln.get('credit', 0))
-                if d_val < 0 or c_val < 0:
-                    raise ApiError(400, 'Debits and credits cannot be negative.')
-                if d_val == 0 and c_val == 0:
+                if not acc_ref and d_val == 0 and c_val == 0:
                     continue
-                tot_debit += d_val
-                tot_credit += c_val
+                if not acc_ref:
+                    raise ApiError(400, 'Each non-zero line item must specify an account.')
+                acc = self._posting_account(acc_ref, obj.organization)
                 clean_items.append((
                     acc,
                     d_val,
                     c_val,
-                    ln.get('description', ''),
+                    description,
                     ln.get('contact_id'),
                     str(ln.get('contact_name') or '')[:200],
                     str(ln.get('contact_currency') or '')[:10],
                 ))
-            if not clean_items:
-                raise ApiError(400, 'A journal entry must contain non-zero items.')
-            if tot_debit != tot_credit:
-                raise ApiError(400, f"Unbalanced Journal: Total Debits (₹{tot_debit}) must equal Total Credits (₹{tot_credit}).")
 
             obj.items.all().delete()
             draft_lines = []
             for acc, deb, cred, desc, contact_id, contact_name, contact_currency in clean_items:
-                JournalItem.objects.create(
-                    journal=obj,
-                    account=acc,
-                    debit=deb,
-                    credit=cred,
-                    description=desc,
-                    contact_id=contact_id,
-                    contact_name=contact_name,
-                    contact_currency=contact_currency,
-                )
                 draft_lines.append([
                     acc.pk,
                     str(deb),
@@ -6210,38 +6248,58 @@ class JournalResource(Resource):
         return obj
 
     def action(self, request, obj, name):
+        if name in ('publish', 'reverse'):
+            obj = Journal.objects.select_for_update().get(
+                pk=obj.pk, organization=obj.organization
+            )
         if name == 'publish':
             if getattr(obj, 'status', 'published') == 'published':
                 raise ApiError(409, 'Journal is already published.')
             draft_lines = (getattr(obj, 'draft_data', {}) or {}).get('lines', [])
-            if len(draft_lines) < 2:
-                raise ApiError(400, 'A journal must contain at least two line items.')
-            debit = sum((q2(line[1]) for line in draft_lines), Z)
-            credit = sum((q2(line[2]) for line in draft_lines), Z)
-            if debit != credit:
-                raise ApiError(400, 'The journal must be balanced before publishing.')
+            if not isinstance(draft_lines, list):
+                raise ApiError(400, 'Draft journal lines are invalid.')
             services.check_transaction_lock(obj.date, org=obj.organization)
             publish_items = []
+            total_debit = Z
+            total_credit = Z
             for draft_line in draft_lines:
-                acc_id = draft_line[0]
-                deb = draft_line[1]
-                cred = draft_line[2]
-                description = draft_line[3]
+                if not isinstance(draft_line, list) or len(draft_line) < 4:
+                    raise ApiError(400, 'A draft journal line is invalid.')
+                line_cleaner = Cleaner({
+                    'debit': draft_line[1],
+                    'credit': draft_line[2],
+                })
+                deb = line_cleaner.number(
+                    'debit', lo=Z, hi=Decimal('999999999999.99')
+                )
+                cred = line_cleaner.number(
+                    'credit', lo=Z, hi=Decimal('999999999999.99')
+                )
+                line_cleaner.done()
+                if deb > 0 and cred > 0:
+                    raise ApiError(400, 'A journal line cannot contain both debit and credit.')
+                if deb == 0 and cred == 0:
+                    continue
+                account = self._posting_account(draft_line[0], obj.organization)
+                description = str(draft_line[3] or '')[:255]
                 contact_id = draft_line[4] if len(draft_line) > 4 else None
                 contact_name = draft_line[5] if len(draft_line) > 5 else ''
                 contact_currency = draft_line[6] if len(draft_line) > 6 else ''
-                account = Account.objects.filter(pk=acc_id, organization=obj.organization).first()
-                if not account:
-                    raise ApiError(400, 'A draft journal line references an invalid account.')
                 publish_items.append((
                     account,
-                    q2(deb),
-                    q2(cred),
-                    str(description or '')[:255],
+                    deb,
+                    cred,
+                    description,
                     contact_id,
                     contact_name,
                     contact_currency,
                 ))
+                total_debit += deb
+                total_credit += cred
+            if len(publish_items) < 2:
+                raise ApiError(400, 'A journal must contain at least two non-zero line items.')
+            if total_debit != total_credit:
+                raise ApiError(400, 'The journal must be balanced before publishing.')
             obj.items.all().delete()
             for account, debit, credit, description, contact_id, contact_name, contact_currency in publish_items:
                 JournalItem.objects.create(
@@ -6249,7 +6307,7 @@ class JournalResource(Resource):
                     account=account,
                     debit=debit,
                     credit=credit,
-                    description=str(description or '')[:255],
+                    description=description,
                     contact_id=contact_id,
                     contact_name=contact_name,
                     contact_currency=contact_currency,
@@ -6266,7 +6324,9 @@ class JournalResource(Resource):
             if obj.reversals.exists():
                 raise ApiError(409, 'This journal has already been reversed.')
             reversal_date = body(request).get('reverse_journal_date') or timezone.localdate().isoformat()
-            reverse_date = datetime.date.fromisoformat(str(reversal_date))
+            reversal_cleaner = Cleaner({'reverse_journal_date': reversal_date})
+            reverse_date = reversal_cleaner.date('reverse_journal_date', required=True)
+            reversal_cleaner.done()
             items = [(item.account, item.credit, item.debit, item.description) for item in obj.items.all()]
             reversal = services.post_journal_entry(
                 reverse_date,
@@ -6288,6 +6348,9 @@ class JournalResource(Resource):
         raise ApiError(404, f'Unknown action "{name}".')
 
     def destroy(self, obj):
+        obj = Journal.objects.select_for_update().get(
+            pk=obj.pk, organization=obj.organization
+        )
         if getattr(obj, 'status', 'published') == 'published':
             raise ApiError(409, 'Published journals cannot be deleted. Create a reversal journal instead.')
         services.check_transaction_lock(obj.date, org=obj.organization)
@@ -13089,8 +13152,11 @@ def lookup(request, name):
             })
     elif name == 'accounts':
         services.ensure_default_accounts(user_org)
+        account_qs = org_filter(Account.objects.filter(active=True))
+        if request.GET.get('posting') in ('1', 'true'):
+            account_qs = account_qs.filter(children__isnull=True)
         data = [{'id': o.pk, 'code': o.code, 'name': o.name, 'type': o.account_type, 'sub_type': o.sub_type}
-                for o in org_filter(Account.objects.filter(active=True)).order_by('code')]
+                for o in account_qs.order_by('code')]
     elif name == 'bank-accounts':
         data = [{'id': o.pk, 'name': o.name, 'bank_name': o.bank_name, 'account_number': o.account_number,
                  'account_type': o.account_type, 'balance': o.current_balance,

@@ -3299,7 +3299,9 @@ def post_journal_entry(date, entry_type, reference, notes, items, user=None, org
 
     for acc_ref, deb, cred, desc in items:
         if isinstance(acc_ref, Account):
-            acc = acc_ref
+            acc = Account.objects.filter(pk=acc_ref.pk, organization=org).first()
+            if not acc:
+                raise ApiError(400, 'Account does not belong to the journal organization.')
         else:
             acc = None
             if str(acc_ref).isdigit():
@@ -3972,7 +3974,7 @@ def trial_balance_report(as_of_date=None, include_zero=True, org=None, business_
     """Compute real-time Trial Balance ensuring sum(Debits) == sum(Credits)."""
     ensure_default_accounts(org)
     as_of = as_of_date or timezone.localdate()
-    qs = JournalItem.objects.filter(journal__date__lte=as_of)
+    qs = JournalItem.objects.filter(journal__status='published', journal__date__lte=as_of)
     accounts = Account.objects.filter(active=True).order_by('code')
     if org:
         qs = qs.filter(journal__organization=org)
@@ -4037,7 +4039,9 @@ def general_ledger_report(account_id=None, start=None, end=None, org=None, busin
 
     ledger = []
     for acc in acc_qs:
-        pre_items = JournalItem.objects.filter(account=acc, journal__date__lt=s)
+        pre_items = JournalItem.objects.filter(
+            account=acc, journal__status='published', journal__date__lt=s
+        )
         if org:
             pre_items = pre_items.filter(journal__organization=org)
         if business_location:
@@ -4047,9 +4051,13 @@ def general_ledger_report(account_id=None, start=None, end=None, org=None, busin
         normal_is_debit = acc.account_type in ('asset', 'expense')
         opening_bal = (pre_d - pre_c) if normal_is_debit else (pre_c - pre_d)
 
-        cur_items = JournalItem.objects.filter(account=acc, journal__date__range=(s, e))
+        cur_items = JournalItem.objects.filter(
+            account=acc, journal__status='published', journal__date__range=(s, e)
+        )
         if org:
             cur_items = cur_items.filter(journal__organization=org)
+        if business_location:
+            cur_items = cur_items.filter(journal__business_location=business_location)
         cur_items = cur_items.select_related('journal').order_by('journal__date', 'journal__id', 'id')
         running = opening_bal
         txns = []
@@ -4085,7 +4093,11 @@ def account_transactions_report(start=None, end=None, account_id=None, org=None,
     today = timezone.localdate()
     s = start or today.replace(day=1)
     e = end or today
-    items = JournalItem.objects.filter(journal__organization=org, journal__date__range=(s, e)).select_related(
+    items = JournalItem.objects.filter(
+        journal__organization=org,
+        journal__status='published',
+        journal__date__range=(s, e),
+    ).select_related(
         'journal', 'account'
     ).order_by('journal__date', 'journal__id', 'id')
     if account_id:
@@ -4117,7 +4129,9 @@ def day_book_report(start=None, end=None, org=None, business_location=None):
     today = timezone.localdate()
     s = start or today.replace(day=1)
     e = end or today
-    journals = Journal.objects.filter(organization=org, date__range=(s, e)).prefetch_related(
+    journals = Journal.objects.filter(
+        organization=org, status='published', date__range=(s, e)
+    ).prefetch_related(
         'items', 'items__account'
     ).order_by('date', 'id')
     if business_location:
@@ -4415,7 +4429,9 @@ def profit_by_item_report(start=None, end=None, item_id=None, org=None, business
 def profit_and_loss_report(start, end, org=None, business_location=None):
     """Accrual and cash operating P&L."""
     ensure_default_accounts(org)
-    qs = JournalItem.objects.filter(journal__date__range=(start, end))
+    qs = JournalItem.objects.filter(
+        journal__status='published', journal__date__range=(start, end)
+    )
     accounts = Account.objects.filter(account_type__in=['income', 'expense'], active=True).order_by('code')
     if org:
         qs = qs.filter(journal__organization=org)
@@ -4472,7 +4488,7 @@ def balance_sheet_report(as_of_date=None, org=None, business_location=None):
     """Assets = Liabilities + Equity (including net current earnings)."""
     ensure_default_accounts(org)
     as_of = as_of_date or timezone.localdate()
-    qs = JournalItem.objects.filter(journal__date__lte=as_of)
+    qs = JournalItem.objects.filter(journal__status='published', journal__date__lte=as_of)
     accounts = Account.objects.filter(active=True).order_by('code')
     if org:
         qs = qs.filter(journal__organization=org)
@@ -8090,8 +8106,9 @@ def run_disaster_recovery_simulation(snapshot_id=None):
 
     start_t = time.time()
 
-    dr_sum = JournalItem.objects.aggregate(s=Coalesce(Sum('debit'), Value(Z), output_field=DEC))['s']
-    cr_sum = JournalItem.objects.aggregate(s=Coalesce(Sum('credit'), Value(Z), output_field=DEC))['s']
+    posted_items = JournalItem.objects.filter(journal__status='published')
+    dr_sum = posted_items.aggregate(s=Coalesce(Sum('debit'), Value(Z), output_field=DEC))['s']
+    cr_sum = posted_items.aggregate(s=Coalesce(Sum('credit'), Value(Z), output_field=DEC))['s']
     gl_balanced = (dr_sum == cr_sum)
     orphaned_lines = InvoiceLine.objects.filter(invoice__isnull=True).count() + BillLine.objects.filter(bill__isnull=True).count()
 

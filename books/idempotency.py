@@ -4,6 +4,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction, IntegrityError
 from django.utils import timezone
 from .models import IdempotencyRecord, Organization
@@ -158,7 +159,8 @@ class IdempotencyManager:
                 rec = IdempotencyRecord.objects.select_for_update().filter(pk=record_or_id).first()
             if rec:
                 rec.status = 'completed'
-                rec.response_data = response_data if isinstance(response_data, dict) else {'result': response_data}
+                response_payload = response_data if isinstance(response_data, dict) else {'result': response_data}
+                rec.response_data = json.loads(json.dumps(response_payload, cls=DjangoJSONEncoder))
                 if resource_id is not None:
                     rec.resource_id = str(resource_id)
                 if resource_type is not None:

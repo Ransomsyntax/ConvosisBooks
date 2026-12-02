@@ -2589,7 +2589,7 @@ const LISTS = {
     onAction: (a, r) => {
       if (a === 'edit') return journalForm(r.id);
       if (a === 'delete') return deleteRecord('manual-journals', r, 'Manual Journal');
-      if (a === 'publish') return api(`manual-journals/${r.id}/`, { method: 'PATCH', body: { status: 'published' } }).then(() => { toast('Journal published'); refresh(); });
+      if (a === 'publish') return api(`manual-journals/${r.id}/publish/`, { method: 'POST', body: {} }).then(() => { toast('Journal published'); refresh(); });
       if (a === 'reverse') return reverseJournalModal(r);
     },
   },

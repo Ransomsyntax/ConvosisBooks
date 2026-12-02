@@ -6174,123 +6174,21 @@ def compute_txn_hash(dt, withdrawal, deposit, ref, desc):
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()
 
 @transaction.atomic
-def sync_live_bank_feed(bank_account_id, provider='setu_aa', user=None):
-    """
-    Simulate/execute live Open Banking aggregator feed sync (Setu/ICICI/HDFC/Account Aggregator).
-    Implements:
-    - PostgreSQL row-level locking (select_for_update) to prevent lost updates and race conditions
-    - Database-backed unique constraint deduplication via (bank_account, transaction_hash)
-    - Statement batch tracking
-    - Real-time balance updating
-    - Automatic bank rule categorization
-    """
-    acc = BankAccount.objects.select_for_update().filter(pk=bank_account_id).first()
+def sync_live_bank_feed(bank_account_id, provider='setu_aa', user=None, org=None):
+    """Live-bank sync is available only when a configured provider integration exists."""
+    acc_qs = BankAccount.objects.select_for_update().filter(pk=bank_account_id)
+    if org:
+        acc_qs = acc_qs.filter(organization=org)
+    acc = acc_qs.first()
     if not acc:
         raise ApiError(404, 'Bank account not found.')
-
-    feed, _ = BankFeedConnection.objects.get_or_create(
+    feed = BankFeedConnection.objects.filter(
         bank_account=acc,
-        defaults={
-            'provider': provider,
-            'provider_name': f'{acc.bank_name} Direct Corporate Feed',
-            'consent_id': f'CONSENT-AA-{secrets.token_hex(6).upper()}',
-            'account_mask': f'•••• {acc.account_number[-4:] if len(acc.account_number) >= 4 else "0000"}',
-            'auto_sync': True,
-            'sync_frequency': 'hourly'
-        }
-    )
-
-    batch_num = next_number('FEED')
-    today = timezone.now().date()
-
-    feed_payload = [
-        {'date': today - timedelta(days=1), 'desc': 'NEFT CR-INFOSYS TECHNOLOGIES-INVOICE PAYMENT', 'ref': 'NEFT-INFY-98214', 'dep': Decimal('88500.00'), 'wd': Decimal('0.00')},
-        {'date': today - timedelta(days=2), 'desc': 'UPI/2489028912/SWIGGY-CORP-LUNCH/HDFC', 'ref': 'UPI-SWIGGY-48210', 'dep': Decimal('0.00'), 'wd': Decimal('2450.00')},
-        {'date': today - timedelta(days=3), 'desc': 'IMPS-WIPRO ENTERPRISE-SERVICES Q1', 'ref': 'IMPS-WIPRO-11029', 'dep': Decimal('147500.00'), 'wd': Decimal('0.00')},
-        {'date': today - timedelta(days=4), 'desc': 'ACH DR-AIRTEL BROADBAND FIBRE LEASE', 'ref': 'ACH-AIRTEL-55912', 'dep': Decimal('0.00'), 'wd': Decimal('4999.00')},
-        {'date': today - timedelta(days=5), 'desc': 'RTGS CR-RELIANCE JIO-ANNUAL SUBSCRIPTION', 'ref': 'RTGS-JIO-77291', 'dep': Decimal('295000.00'), 'wd': Decimal('0.00')},
-        {'date': today - timedelta(days=6), 'desc': 'SALARY DISBURSEMENT-OCTOBER BATCH', 'ref': 'SAL-OCT-99014', 'dep': Decimal('0.00'), 'wd': Decimal('185000.00')},
-    ]
-
-    batch = BankStatementBatch.objects.create(
-        organization=acc.organization,
-        bank_account=acc,
-        batch_number=batch_num,
-        filename=f"{feed.provider}_{acc.bank_name}_{today.strftime('%Y%m%d')}.json",
-        source='live_feed',
-        total_rows=len(feed_payload),
-        status='completed'
-    )
-
-    imported = 0
-    duplicates = 0
-    running_balance = acc.current_balance
-
-    for item in feed_payload:
-        dt = item['date']
-        wd = item['wd']
-        dep = item['dep']
-        ref = item['ref']
-        desc = item['desc']
-        thash = compute_txn_hash(dt, wd, dep, ref, desc)
-
-        if BankTransaction.objects.filter(bank_account=acc, transaction_hash=thash).exists():
-            duplicates += 1
-            continue
-
-        try:
-            with transaction.atomic():
-                running_balance = running_balance - wd + dep
-                txn = BankTransaction.objects.create(
-                    organization=acc.organization,
-                    bank_account=acc,
-                    date=dt,
-                    description=desc,
-                    reference=ref,
-                    withdrawal=wd,
-                    deposit=dep,
-                    balance=running_balance,
-                    status='unreconciled',
-                    transaction_hash=thash,
-                    batch=batch,
-                    is_live_feed=True
-                )
-                apply_bank_rules_to_transaction(txn)
-                imported += 1
-        except IntegrityError:
-            # Revert balance calculation for duplicate row blocked by DB unique constraint
-            running_balance = running_balance + wd - dep
-            duplicates += 1
-            continue
-
-    acc.current_balance = running_balance
-    acc.save(update_fields=['current_balance'])
-
-    batch.imported_count = imported
-    batch.duplicate_count = duplicates
-    batch.save(update_fields=['imported_count', 'duplicate_count'])
-
-    feed.last_synced_at = timezone.now()
-    feed.status = 'connected'
-    feed.save(update_fields=['last_synced_at', 'status'])
-
-    log_audit(user, 'sync', 'bank_feed', str(feed.pk),
-              f"Synced live bank feed for {acc.name}: {imported} imported, {duplicates} duplicate entries skipped.")
-
-    return {
-        'status': 'success',
-        'batch_id': batch.pk,
-        'batch_number': batch_num,
-        'provider': feed.provider_name,
-        'account_name': acc.name,
-        'total_fetched': len(feed_payload),
-        'imported_count': imported,
-        'synced_transactions': imported,
-        'duplicate_count': duplicates,
-        'duplicates_skipped': duplicates,
-        'new_balance': str(acc.current_balance),
-        'last_synced_at': feed.last_synced_at.isoformat()
-    }
+        status='connected',
+    ).exclude(consent_id='').first()
+    if not feed:
+        raise ApiError(409, 'No authorized live bank feed is configured for this account. Import a statement instead.')
+    raise ApiError(501, 'No live provider adapter is configured. Statement import remains available.')
 
 def apply_bank_rules_to_transaction(txn):
     """Evaluate active BankRules against an unreconciled transaction."""
@@ -6360,7 +6258,10 @@ def get_advanced_bank_match_suggestions(txn_id):
 
     if txn.deposit > Decimal('0.00'):
 
-        for pay in PaymentReceived.objects.all().order_by('-date')[:40]:
+        pay_qs = PaymentReceived.objects.filter(
+            organization=txn.organization,
+        ) if txn.organization_id else PaymentReceived.objects.none()
+        for pay in pay_qs.select_related('customer').order_by('-date')[:40]:
             confidence = 0
             reasons = []
             if abs(pay.amount - txn.deposit) < Decimal('0.01'):
@@ -6390,7 +6291,10 @@ def get_advanced_bank_match_suggestions(txn_id):
                     'reasons': reasons
                 })
 
-        open_invoices = Invoice.objects.filter(status__in=['sent', 'draft', 'partial']).order_by('-date')[:40]
+        open_invoices = Invoice.objects.filter(
+            organization=txn.organization,
+            status__in=['sent', 'draft', 'partial'],
+        ).order_by('-date')[:40] if txn.organization_id else Invoice.objects.none()
         for inv in open_invoices:
             confidence = 0
             reasons = []
@@ -6452,7 +6356,10 @@ def get_advanced_bank_match_suggestions(txn_id):
 
     elif txn.withdrawal > Decimal('0.00'):
 
-        for pay in PaymentMade.objects.all().order_by('-date')[:40]:
+        pay_made_qs = PaymentMade.objects.filter(
+            organization=txn.organization,
+        ) if txn.organization_id else PaymentMade.objects.none()
+        for pay in pay_made_qs.select_related('vendor').order_by('-date')[:40]:
             confidence = 0
             reasons = []
             if abs(pay.amount - txn.withdrawal) < Decimal('0.01'):
@@ -6482,7 +6389,10 @@ def get_advanced_bank_match_suggestions(txn_id):
                     'reasons': reasons
                 })
 
-        open_bills = Bill.objects.filter(status__in=['open', 'draft', 'partial']).order_by('-date')[:40]
+        open_bills = Bill.objects.filter(
+            organization=txn.organization,
+            status__in=['open', 'draft', 'partial'],
+        ).order_by('-date')[:40] if txn.organization_id else Bill.objects.none()
         for b in open_bills:
             confidence = 0
             reasons = []
@@ -6513,7 +6423,10 @@ def get_advanced_bank_match_suggestions(txn_id):
                     'reasons': reasons
                 })
 
-        for exp in Expense.objects.all().order_by('-date')[:40]:
+        expense_qs = Expense.objects.filter(
+            organization=txn.organization,
+        ) if txn.organization_id else Expense.objects.none()
+        for exp in expense_qs.select_related('vendor').order_by('-date')[:40]:
             confidence = 0
             reasons = []
             if abs(exp.total - txn.withdrawal) < Decimal('0.01'):
@@ -6913,15 +6826,24 @@ def get_monthly_cashflow_report(org=None, bank_account_id=None, start_date=None,
 def get_bank_dashboard_summary(bank_account_id=None, org=None):
     acc = None
     if bank_account_id:
-        acc = BankAccount.objects.filter(pk=bank_account_id).first()
+        acc = BankAccount.objects.filter(pk=bank_account_id)
+        if org:
+            acc = acc.filter(organization=org)
+        acc = acc.first()
     if not acc and org:
         acc = BankAccount.objects.filter(organization=org, active=True).first()
     if not acc:
-        acc = BankAccount.objects.filter(name='Kotak1').first() or BankAccount.objects.filter(active=True).first()
-    if not acc:
-        acc = BankAccount.objects.first()
-    if not acc:
-        raise ApiError(404, 'No bank accounts available.')
+        return {
+            'account': None,
+            'counts': {'all': 0, 'uncategorized': 0, 'matched': 0, 'categorized': 0, 'manually_added': 0, 'excluded': 0},
+            'total_books_balance': '0.00',
+            'total_bank_balance': '0.00',
+            'total_unrec_count': 0,
+            'accounts': [],
+            'all_accounts': [],
+            'recent_transactions': [],
+            'cashflow': get_monthly_cashflow_report(org=org),
+        }
 
     all_txns = BankTransaction.objects.filter(bank_account=acc)
     uncategorized = all_txns.filter(status__in=['unmatched', 'unreconciled']).count()
@@ -6935,7 +6857,10 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
     today = timezone.localdate()
     feed_last_fetched = acc.last_feed_date.strftime('%d/%m/%Y') if acc.last_feed_date else today.strftime('%d/%m/%Y')
 
-    all_active = BankAccount.objects.filter(active=True).order_by('name')
+    all_active = BankAccount.objects.filter(active=True)
+    if org:
+        all_active = all_active.filter(organization=org)
+    all_active = all_active.order_by('name')
     total_books_balance = Decimal('0.00')
     total_bank_balance = Decimal('0.00')
     total_unrec_count = 0
@@ -6962,6 +6887,9 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
             'last_feed_date': a.last_feed_date.strftime('%d/%m/%Y') if a.last_feed_date else '20/10/2026'
         })
 
+    recent_txns_qs = BankTransaction.objects.all()
+    if org:
+        recent_txns_qs = recent_txns_qs.filter(organization=org)
     recent_txns = [
         {
             'id': t.pk,
@@ -6976,7 +6904,7 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
             'balance': str(t.balance),
             'status': t.status
         }
-        for t in BankTransaction.objects.all().order_by('-date', '-id')[:8]
+        for t in recent_txns_qs.order_by('-date', '-id')[:8]
     ]
 
     return {
@@ -7258,23 +7186,23 @@ def match_bank_transaction_action(txn_id, entity_type, entity_id, fee=Decimal('0
 
     entity_label = f"{entity_type.replace('_', ' ').title()} #{entity_id}"
     if entity_type == 'invoice':
-        inv = Invoice.objects.filter(pk=entity_id).first()
+        inv = Invoice.objects.filter(pk=entity_id, organization=txn.organization).first()
         if inv:
             entity_label = f"Invoice {inv.number} ({inv.customer.name})"
     elif entity_type == 'bill':
-        b = Bill.objects.filter(pk=entity_id).first()
+        b = Bill.objects.filter(pk=entity_id, organization=txn.organization).first()
         if b:
             entity_label = f"Bill {b.number} ({b.vendor.name})"
     elif entity_type == 'payment_received':
-        p = PaymentReceived.objects.filter(pk=entity_id).first()
+        p = PaymentReceived.objects.filter(pk=entity_id, organization=txn.organization).first()
         if p:
             entity_label = f"Customer Payment {p.number} ({p.customer.name})"
     elif entity_type == 'payment_made':
-        p = PaymentMade.objects.filter(pk=entity_id).first()
+        p = PaymentMade.objects.filter(pk=entity_id, organization=txn.organization).first()
         if p:
             entity_label = f"Vendor Payment {p.number} ({p.vendor.name})"
     elif entity_type == 'expense':
-        e = Expense.objects.filter(pk=entity_id).first()
+        e = Expense.objects.filter(pk=entity_id, organization=txn.organization).first()
         if e:
             entity_label = f"Expense {e.number} ({e.vendor.name if e.vendor else 'Direct'})"
 
@@ -7337,7 +7265,10 @@ def quick_categorize_bank_transaction(txn_id, data, user=None):
 
     ttype = data.get('transaction_type', 'Expense')
     acc_id = data.get('category_account_id') or data.get('account_id')
-    cat_acc = Account.objects.filter(pk=acc_id).first() if acc_id else None
+    cat_acc = Account.objects.filter(
+        pk=acc_id,
+        organization=txn.organization,
+    ).first() if acc_id and txn.organization_id else None
     if acc_id and not cat_acc:
         raise ApiError(400, 'Choose a valid Chart of Accounts category.')
     if not cat_acc:
@@ -7431,7 +7362,10 @@ def split_categorize_bank_transaction(txn_id, data, user=None):
         if amount <= 0:
             raise ApiError(400, 'Every split amount must be greater than zero.')
         account_id = line.get('account_id') or line.get('category_account_id')
-        account = Account.objects.filter(pk=account_id).first() if account_id else None
+        account = Account.objects.filter(
+            pk=account_id,
+            organization=txn.organization,
+        ).first() if account_id and txn.organization_id else None
         if not account:
             raise ApiError(400, 'Every split line requires a valid Chart of Accounts account.')
         split_total += amount
@@ -7519,7 +7453,11 @@ def toggle_exclude_bank_transaction(txn_id, user=None):
 @transaction.atomic
 def complete_bank_reconciliation(data, user=None):
     acc_id = data.get('bank_account_id') or data.get('bank_account')
-    acc = BankAccount.objects.select_for_update().filter(pk=acc_id).first()
+    org = get_user_org(user)
+    acc_qs = BankAccount.objects.select_for_update().filter(pk=acc_id)
+    if org:
+        acc_qs = acc_qs.filter(organization=org)
+    acc = acc_qs.first()
     if not acc:
         raise ApiError(404, 'Bank account not found.')
 

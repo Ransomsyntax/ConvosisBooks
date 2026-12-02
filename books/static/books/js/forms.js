@@ -10302,7 +10302,7 @@ async function bankAccountForm(id, onDone, onCancel) {
         },
         account_number: v => {
           const s = (v != null ? String(v) : '').trim();
-          if (!s || !/^\d+$/.test(s)) return 'Account number must contain only numeric characters.';
+            if (!s || !/^\d+$/.test(s)) return 'Account number must contain only numeric characters.';
           return null;
         },
         account_type: v => {

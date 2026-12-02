@@ -1195,7 +1195,7 @@ function listPage(root, cfg) {
   }
 
   const hideBulkDel = Boolean(cfg.noDelete || cfg.api === 'stock-transfers');
-  root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onReturnToPreview ? `<button class="btn" data-x="preview-view" type="button" title="Switch to Preview View" aria-label="Switch to Preview View"><i class="fa-solid fa-table-columns"></i> Preview View</button>` : ''}${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
+  root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
 <div class="card" style="margin-top:14px"><div class="tb" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;"><input class="in" type="search" id="tq" placeholder="Search ${esc(cfg.title.toLowerCase())}" aria-label="Search" style="max-width:300px">${(cfg.filters || []).map(f => `<select class="btn" data-f="${f.name}" aria-label="${esc(f.label)}">${opts(f.opts || [], '')}</select>`).join('')}<span class="sub" id="cnt"></span>${hideBulkDel ? '' : `<div id="bulk-bar" style="display:none;margin-left:auto;align-items:center;gap:8px;"><span class="sub" style="font-weight:600;color:var(--text-primary,#111827);"><span id="bulk-cnt">0</span> selected</span><button class="btn dn" type="button" id="btn-bulk-delete" style="display:inline-flex;align-items:center;gap:6px;background:#fee2e2;color:#dc2626;border-color:#fca5a5;font-weight:600;cursor:pointer;"><i class="fa-solid fa-trash-can"></i> Delete</button></div>`}</div><div class="tw" id="lt">${spinner}</div><div class="pager" id="pgr"></div></div>`;
   if (cfg.api === 'items') {
     const toolbar = root.querySelector('.hd > .act');
@@ -1784,7 +1784,6 @@ function listPage(root, cfg) {
         setTimeout(() => { delete x._busy; }, 600);
         cfg.onNew();
       }
-      else if (a === 'preview-view' && cfg.onReturnToPreview) cfg.onReturnToPreview();
       else if (a === 'items-view-mode' && cfg.api === 'items') {
         setItemTableView(!itemTableView);
         clearSelection();
@@ -4132,11 +4131,9 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
         const found = selectedId ? docs.find(d => String(d.id) === String(selectedId)) : null;
         loadDetail((found || docs[0]).id);
       } else {
-        curDoc = null;
-        const splitView = root.querySelector('.split-view-container');
-        if (splitView) splitView.classList.remove('has-selection');
-        renderMasterList();
-        renderDetailPane();
+        $('#detail-col-box', root).innerHTML = `<div class="empty" style="margin:auto;"><div>No ${esc(meta.title.toLowerCase())} found.<br><button class="btn p" id="empty-new-btn" style="margin-top:10px;">+ New ${esc(meta.singular)}</button></div></div>`;
+        const eb = $('#empty-new-btn', root);
+        if (eb) eb.addEventListener('click', () => openForm(null));
       }
     } catch (e) {
       $('#master-list-box', root).innerHTML = errBox(e.message);
@@ -4148,11 +4145,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
   function renderMasterList() {
     const box = $('#master-list-box', root);
     if (!docs.length) {
-      const hasFilter = Boolean(searchQuery || curFilter);
-      const message = hasFilter ? 'No matching records.' : `No ${meta.title.toLowerCase()} yet.`;
-      box.innerHTML = `<div class="empty" style="padding:30px 10px;"><div>${esc(message)}${!hasFilter ? `<br><button class="btn p" id="empty-new-btn" type="button" style="margin-top:10px;">+ New ${esc(meta.singular)}</button>` : ''}</div></div>`;
-      const emptyNew = $('#empty-new-btn', root);
-      if (emptyNew) emptyNew.addEventListener('click', () => openForm(null));
+      box.innerHTML = `<div class="empty" style="padding:30px 10px;"><div>No records matching.</div></div>`;
       updateMasterSelectionUI();
       return;
     }
@@ -4202,8 +4195,6 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
 
   async function loadDetail(id) {
     const detailBox = $('#detail-col-box', root);
-    const splitView = root.querySelector('.split-view-container');
-    if (splitView) splitView.classList.add('has-selection');
     detailBox.innerHTML = `<div style="display:grid;place-items:center;height:100%;">${spinner}</div>`;
     try {
       curDoc = await api(`${kind}/${id}/`);
@@ -5030,10 +5021,7 @@ async function docMasterDetail(root, kind, selectedId, openEdit, extraOpts = {})
   if (vmBtn) {
     vmBtn.addEventListener('click', () => {
       if (LISTS[kind]) {
-        listPage(root, {
-          ...LISTS[kind],
-          onReturnToPreview: () => docMasterDetail(root, kind, curDoc ? curDoc.id : selectedId)
-        });
+        listPage(root, LISTS[kind]);
       }
     });
   }
@@ -8063,8 +8051,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
             <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Real-time balances, auto-match feed stats, and reconciliation progress</div>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-size:12px;color:var(--tx-muted);">Last Synced: <b style="color:var(--tx);">Just Now</b></span>
-            <button type="button" class="btn" id="bnkRefreshFeedsBtn" title="Sync Live Feeds" style="padding:4px 8px;font-size:12px;">
+            <span style="font-size:12px;color:var(--tx-muted);">Balance view: <b style="color:var(--tx);">Ledger</b></span>
+            <button type="button" class="btn" id="bnkRefreshFeedsBtn" title="Refresh banking data" style="padding:4px 8px;font-size:12px;">
               <i class="fa-solid fa-arrows-rotate" style="color:var(--accent);"></i>
             </button>
           </div>
@@ -8077,7 +8065,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
               <i class="fa-solid fa-building-columns" style="color:#2563eb;"></i>
             </div>
             <div style="font-size:22px;font-weight:700;color:var(--tx);margin-top:8px;" id="bnkDashTotalBal">₹${totalBankBalance.toLocaleString('en-IN', {minimumFractionDigits:2})}</div>
-            <div style="font-size:11px;color:var(--tx-muted);margin-top:4px;">Across ${bankAccounts.length} connected account${bankAccounts.length === 1 ? '' : 's'}</div>
+            <div style="font-size:11px;color:var(--tx-muted);margin-top:4px;">Across ${bankAccounts.length} registered account${bankAccounts.length === 1 ? '' : 's'}</div>
           </div>
 
           <div class="glass-card" style="padding:16px;">
@@ -8086,7 +8074,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
               <i class="fa-solid fa-tags" style="color:#f59e0b;"></i>
             </div>
             <div style="font-size:22px;font-weight:700;color:#d97706;margin-top:8px;" id="bnkDashUnrecCount">${uncategorizedFeeds.length} Entries</div>
-            <div style="font-size:11px;color:var(--tx-muted);margin-top:4px;">Requires user review or rule</div>
+            <div style="font-size:11px;color:var(--tx-muted);margin-top:4px;">Requires user review or categorization</div>
           </div>
 
           <div class="glass-card" style="padding:16px;">
@@ -9635,7 +9623,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     }
     if (btn.id === 'bnkRefreshFeedsBtn') {
       renderBankingModule(root, currentTab);
-      toast('Live bank feeds refreshed', 'ok');
+      toast('Banking data refreshed', 'ok');
       return;
     }
 

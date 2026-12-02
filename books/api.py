@@ -6920,13 +6920,15 @@ class BankAccountResource(Resource):
     def create(self, data, user):
         c = self.clean(data)
         user_org = get_user_org(user)
+        if not user_org:
+            raise ApiError(403, 'An active organization is required to create a bank account.')
         if c['is_primary'] and user_org:
             BankAccount.objects.filter(organization=user_org).update(is_primary=False)
         if c['current_balance'] == 0 and c['opening_balance'] != 0:
             c['current_balance'] = c['opening_balance']
         if c['bank_balance'] == 0 and c['current_balance'] != 0:
             c['bank_balance'] = c['current_balance']
-        ba = BankAccount.objects.create(**c)
+        ba = BankAccount.objects.create(organization=user_org, **c)
         services.log_audit(user, 'create', 'BankAccount', ba.pk, f"Created bank account {ba.name} ({ba.bank_name})")
         return ba
 
@@ -16600,7 +16602,12 @@ def banking_feed_sync_view(request, bank_account_id):
         raise ApiError(405, 'Method not allowed.')
     d = body(request)
     provider = d.get('provider', 'setu_aa')
-    res = services.sync_live_bank_feed(bank_account_id, provider=provider, user=request.user)
+    res = services.sync_live_bank_feed(
+        bank_account_id,
+        provider=provider,
+        user=request.user,
+        org=get_user_org(request.user, request),
+    )
     return j(res)
 
 @api_view

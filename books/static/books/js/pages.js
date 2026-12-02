@@ -6368,7 +6368,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
           </div>
         </div>
       </header>
-      <main class="pr-content" id="pr-content">${spinner}</main>
+      <div class="pr-content" id="pr-content">${spinner}</div>
     </div>`;
 
   const content = $('#pr-content', root);
@@ -6540,7 +6540,7 @@ async function paymentsReceivedPage(root, selectedId = '') {
       updateSelectionUI();
       return;
     }
-    content.innerHTML = `<div class="pr-split is-selected">${renderPreviewList()}<section class="pr-detail-pane">${spinner}</section></div>`;
+    content.innerHTML = `<div class="pr-split split-view-container is-selected">${renderPreviewList()}<section class="pr-detail-pane">${spinner}</section></div>`;
     updateSelectionUI();
     renderDetail();
   };

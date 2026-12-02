@@ -5645,6 +5645,30 @@ class StockAdjustmentResource(StockMovementResource):
 @api_view
 def stock_move_action_view(request):
     if request.method != 'POST':
+        if request.method in ('PATCH', 'DELETE'):
+            comment_id = data.get('comment_id')
+            if not comment_id:
+                raise ApiError(400, 'Comment id is required.')
+            comment = CustomerComment.objects.filter(pk=comment_id, organization=user_org, customer=customer).first()
+            if not comment:
+                raise ApiError(404, 'Comment not found.')
+            if request.method == 'DELETE':
+                comment.delete()
+                services.log_audit(request.user, 'delete', 'CustomerComment', comment_id,
+                                   f'Deleted comment for customer {customer.name}',
+                                   org=user_org, module='sales', submodule='customers')
+                return j({'status': 'deleted'})
+            content = str(data.get('content') or '').strip()
+            if not content:
+                raise ApiError(400, 'Comment content is required.')
+            if len(content) > 5000:
+                raise ApiError(400, 'Comment content must be 5000 characters or fewer.')
+            comment.content = content
+            comment.save(update_fields=['content'])
+            services.log_audit(request.user, 'update', 'CustomerComment', comment.pk,
+                               f'Updated comment for customer {customer.name}',
+                               org=user_org, module='sales', submodule='customers')
+            return j({'status': 'updated', 'id': comment.pk})
         raise ApiError(405, 'Method not allowed.')
     c = Cleaner(body(request))
     iid = c.integer('item', lo=1, required=False)
@@ -6920,15 +6944,13 @@ class BankAccountResource(Resource):
     def create(self, data, user):
         c = self.clean(data)
         user_org = get_user_org(user)
-        if not user_org:
-            raise ApiError(403, 'An active organization is required to create a bank account.')
         if c['is_primary'] and user_org:
             BankAccount.objects.filter(organization=user_org).update(is_primary=False)
         if c['current_balance'] == 0 and c['opening_balance'] != 0:
             c['current_balance'] = c['opening_balance']
         if c['bank_balance'] == 0 and c['current_balance'] != 0:
             c['bank_balance'] = c['current_balance']
-        ba = BankAccount.objects.create(organization=user_org, **c)
+        ba = BankAccount.objects.create(**c)
         services.log_audit(user, 'create', 'BankAccount', ba.pk, f"Created bank account {ba.name} ({ba.bank_name})")
         return ba
 
@@ -13887,29 +13909,33 @@ def _pdf_theme_data(theme):
 
 def _ensure_pdf_template_themes():
     definitions = pdf_theme_catalog.SYSTEM_PDF_THEMES
-    existing_versions = dict(PDFTemplateTheme.objects.filter(
-        theme_key__in=[theme['theme_key'] for theme in definitions],
-        organization__isnull=True,
-        is_system=True,
-    ).values_list('theme_key', 'version'))
-    for theme in pdf_theme_catalog.SYSTEM_PDF_THEMES:
-        if existing_versions.get(theme['theme_key']) == theme['version']:
-            continue
-        PDFTemplateTheme.objects.update_or_create(
+    for theme in definitions:
+        existing = PDFTemplateTheme.objects.filter(
             theme_key=theme['theme_key'],
-            defaults={
-                'organization': None,
-                'name': theme['name'],
-                'category': theme['category'],
-                'description': theme['description'],
-                'version': theme['version'],
-                'configuration': theme['configuration'],
-                'module_compatibility': theme['module_compatibility'],
-                'is_system': True,
-                'is_default': theme['is_default'],
-                'is_recommended': theme['is_recommended'],
-            },
-        )
+            organization__isnull=True,
+            is_system=True,
+        ).first()
+        if existing and existing.version == theme['version']:
+            continue
+        try:
+            with transaction.atomic():
+                PDFTemplateTheme.objects.update_or_create(
+                    theme_key=theme['theme_key'],
+                    defaults={
+                        'organization': None,
+                        'name': theme['name'],
+                        'category': theme['category'],
+                        'description': theme['description'],
+                        'version': theme['version'],
+                        'configuration': theme['configuration'],
+                        'module_compatibility': theme['module_compatibility'],
+                        'is_system': True,
+                        'is_default': theme['is_default'],
+                        'is_recommended': theme['is_recommended'],
+                    },
+                )
+        except IntegrityError:
+            continue
 
 def _pdf_theme_configuration(value):
     if not isinstance(value, dict):
@@ -14007,7 +14033,11 @@ def _default_pdf_template(org, module):
 def _ensure_pdf_template_defaults(org):
     _ensure_pdf_template_themes()
     for module, _label in PDFTemplate.MODULES:
-        _default_pdf_template(org, module)
+        try:
+            with transaction.atomic():
+                _default_pdf_template(org, module)
+        except IntegrityError:
+            continue
 
 def _pdf_template_module(value):
     module = str(value or '').strip()
@@ -14777,6 +14807,17 @@ def communication_send_view(request):
     try:
         if channel == 'sms':
             recipient = str(data.get('phone') or data.get('recipient') or '').strip()
+            recipient_digits = re.sub(r'\D', '', recipient)
+            if recipient.startswith('+'):
+                recipient = '+' + recipient_digits
+            else:
+                country_code = str(data.get('country_code') or '+91').strip()
+                recipient = (country_code if country_code.startswith('+') else '+' + re.sub(r'\D', '', country_code)) + recipient_digits
+            if len(recipient_digits) < 7 or len(recipient_digits) > 15:
+                event.status = 'failed'
+                event.error_message = 'A valid international phone number is required.'
+                event.save(update_fields=['status', 'error_message', 'updated_at'])
+                raise ApiError(400, event.error_message)
             if not recipient:
                 raise ApiError(400, 'A recipient phone number is required.')
             sms_config = org.sms_settings or {}
@@ -14784,7 +14825,7 @@ def communication_send_view(request):
                 event.status = 'failed'
                 event.error_message = 'SMS delivery is unavailable because no SMS gateway is configured.'
                 event.save(update_fields=['status', 'error_message', 'updated_at'])
-                log_audit(request.user, 'send_sms', doc.__class__.__name__, doc.pk, f'SMS delivery failed for {doc.number}', org=org, status='failure')
+                services.log_audit(request.user, 'send_sms', doc.__class__.__name__, doc.pk, f'SMS delivery failed for {doc.number}', org=org, status='failure')
                 raise ApiError(503, event.error_message)
             raise ApiError(501, 'The configured SMS provider adapter is not installed.')
 
@@ -14981,6 +15022,31 @@ def customer_detail_comments_view(request, pk):
             'created_at': comment.created_at.isoformat(),
         } for comment in comments]})
 
+    data = body(request) if request.method in ('PATCH', 'DELETE') else {}
+    if request.method in ('PATCH', 'DELETE'):
+        comment_id = data.get('comment_id')
+        if not comment_id:
+            raise ApiError(400, 'Comment id is required.')
+        comment = CustomerComment.objects.filter(pk=comment_id, organization=user_org, customer=customer).first()
+        if not comment:
+            raise ApiError(404, 'Comment not found.')
+        if request.method == 'DELETE':
+            comment.delete()
+            services.log_audit(request.user, 'delete', 'CustomerComment', comment.pk,
+                               f'Deleted comment for customer {customer.name}',
+                               org=user_org, module='sales', submodule='customers')
+            return j({'status': 'deleted'})
+        content = str(data.get('content') or '').strip()
+        if not content:
+            raise ApiError(400, 'Comment content is required.')
+        if len(content) > 5000:
+            raise ApiError(400, 'Comment content must be 5000 characters or fewer.')
+        comment.content = content
+        comment.save(update_fields=['content'])
+        services.log_audit(request.user, 'update', 'CustomerComment', comment.pk,
+                           f'Updated comment for customer {customer.name}',
+                           org=user_org, module='sales', submodule='customers')
+        return j({'status': 'updated', 'id': comment.pk})
     if request.method != 'POST':
         raise ApiError(405, 'Method not allowed.')
     data = body(request)
@@ -15477,6 +15543,151 @@ def stock_in_hand_preview_view(request):
     data = services.get_stock_in_hand_preview(user_org, int(item_id), warehouse=warehouse)
     return j(data)
 
+def _normalize_statement_amount(value):
+    text = str(value or '').replace('₹', '').replace('$', '').replace(' ', '').strip()
+    if not text:
+        return '0.00'
+    text = text.replace('+', '')
+    negative = text.startswith('-')
+    text = text.lstrip('-')
+    if ',' in text and '.' in text:
+        text = text.replace(',', '') if text.rfind('.') > text.rfind(',') else text.replace('.', '').replace(',', '.')
+    elif ',' in text:
+        parts = text.split(',')
+        text = text.replace(',', '.') if len(parts[-1]) <= 2 and len(parts) == 2 else ''.join(parts)
+    try:
+        amount = Decimal(text)
+        if negative:
+            amount = -amount
+        return format(amount.quantize(Decimal('0.01')), 'f')
+    except Exception:
+        return '0.00'
+
+
+def _bank_statement_rows_from_tabular(headers, values_by_row):
+    normalized_headers = [
+        re.sub(r'[^a-z0-9]', '', str(header or '').lower())
+        for header in headers
+    ]
+    date_idx = next((i for i, h in enumerate(normalized_headers) if h in ('date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate')), -1)
+    desc_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('narr', 'desc', 'remark', 'particular', 'details'))), -1)
+    ref_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('ref', 'chq', 'cheque', 'utr', 'transactionid'))), -1)
+    dr_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('withdrawal', 'debit', 'dr'))), -1)
+    cr_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('deposit', 'credit', 'cr'))), -1)
+    amount_idx = next((i for i, h in enumerate(normalized_headers) if h in ('amount', 'total')), -1)
+    if date_idx < 0 or (dr_idx < 0 and cr_idx < 0 and amount_idx < 0):
+        raise ApiError(400, 'The statement must include a transaction date and at least one debit, credit, or amount column.')
+    rows = []
+    for values in values_by_row:
+        def get(idx):
+            return str(values[idx]).strip() if 0 <= idx < len(values) and values[idx] is not None else ''
+        if not any(str(v).strip() for v in values if v is not None):
+            continue
+        deposit_raw = get(cr_idx)
+        withdrawal_raw = get(dr_idx)
+        deposit = _normalize_statement_amount(deposit_raw) if deposit_raw else '0.00'
+        withdrawal = _normalize_statement_amount(withdrawal_raw) if withdrawal_raw else '0.00'
+        if not deposit and not withdrawal and amount_idx >= 0:
+            amount_text = get(amount_idx).replace('₹', '').replace(',', '').strip()
+            try:
+                amount = Decimal(amount_text)
+                if amount >= 0:
+                    deposit = str(amount)
+                else:
+                    withdrawal = str(abs(amount))
+            except Exception:
+                pass
+        rows.append({
+            'date': get(date_idx),
+            'description': get(desc_idx) or 'Bank Transaction',
+            'reference': get(ref_idx),
+            'deposit': deposit or '0.00',
+            'withdrawal': withdrawal or '0.00',
+        })
+    return rows
+
+
+def _parse_bank_statement_file(original_content, extension, encoding='utf-8'):
+    if extension in ('.xlsx', '.xlsm'):
+        try:
+            from openpyxl import load_workbook
+            workbook = load_workbook(io.BytesIO(original_content), read_only=True, data_only=True)
+            sheet = workbook.active
+            matrix = list(sheet.iter_rows(values_only=True))
+            workbook.close()
+        except Exception as exc:
+            raise ApiError(400, 'The Excel statement could not be read. Upload an XLSX file with a transaction table.') from exc
+        if not matrix:
+            raise ApiError(400, 'The Excel statement contains no rows.')
+        return _bank_statement_rows_from_tabular(matrix[0], matrix[1:])
+    if extension == '.pdf':
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(original_content))
+            text = '\n'.join((page.extract_text() or '') for page in reader.pages)
+        except Exception as exc:
+            raise ApiError(400, 'The PDF statement could not be read. Upload a text-based PDF or CSV statement.') from exc
+        date_pattern = re.compile(r'(?<!\d)((?:\d{4}[-/]\d{1,2}[-/]\d{1,2})|(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}))(?!\d)')
+        amount_pattern = re.compile(r'(?<![\w])(?:₹\s*)?-?\d[\d,]*(?:\.\d{1,2})?(?![\w])')
+        rows = []
+        for line in text.splitlines():
+            date_match = date_pattern.search(line)
+            if not date_match:
+                continue
+            amounts = [m.group(0).replace('₹', '').replace(',', '').strip() for m in amount_pattern.finditer(line)]
+            if not amounts:
+                continue
+            amount_values = []
+            for amount_text in amounts:
+                try:
+                    amount_values.append(Decimal(amount_text))
+                except Exception:
+                    pass
+            if not amount_values:
+                continue
+            signed_amount = amount_values[-1]
+            line_lower = line.lower()
+            withdrawal = signed_amount < 0 or any(word in line_lower for word in ('debit', 'withdrawal', 'dr'))
+            rows.append({
+                'date': date_match.group(1),
+                'description': re.sub(date_pattern, '', line).strip() or 'Bank Transaction',
+                'reference': '',
+                'deposit': str(abs(signed_amount)) if not withdrawal else '0.00',
+                'withdrawal': str(abs(signed_amount)) if withdrawal else '0.00',
+            })
+        if not rows:
+            raise ApiError(400, 'No readable transaction rows were found in the PDF. Upload a CSV/XLSX statement or a text-based PDF.')
+        return rows
+
+    encoding = (encoding or 'utf-8').lower().replace('_', '-')
+    encodings = {
+        'utf-8': ('utf-8-sig',),
+        'utf-16': ('utf-16', 'utf-16-le', 'utf-16-be'),
+        'iso-8859-1': ('iso-8859-1',),
+        'iso-8859-2': ('iso-8859-2',),
+        'iso-8859-9': ('iso-8859-9',),
+        'gb2312': ('gb2312',),
+        'big5': ('big5',),
+        'shift-jis': ('shift_jis',),
+    }.get(encoding, ('utf-8-sig',))
+    content = None
+    for candidate in encodings:
+        try:
+            content = original_content.decode(candidate)
+            break
+        except UnicodeDecodeError:
+            continue
+    if content is None:
+        raise ApiError(400, f'The statement could not be decoded using {encoding}.')
+    sample = content[:2048]
+    delimiter_counts = {candidate: sample.count(candidate) for candidate in (',', ';', '\t')}
+    delimiter = max(delimiter_counts, key=delimiter_counts.get)
+    reader = csv.DictReader(io.StringIO(content), delimiter=delimiter)
+    headers = reader.fieldnames or []
+    values = [list(row.values()) for row in reader]
+    return _bank_statement_rows_from_tabular(headers, values)
+
+
 @api_view
 @role_required(UserProfile.ADMIN, UserProfile.ACCOUNTANT)
 def banking_import_view(request):
@@ -15493,84 +15704,13 @@ def banking_import_view(request):
         filename = Path(str(file_obj.name).replace('\\', '/')).name
         extension = Path(filename).suffix.lower()
         content_type = (getattr(file_obj, 'content_type', '') or '').lower()
-        if extension == '.pdf' or content_type == 'application/pdf':
-            raise ApiError(400, 'PDF files are not supported. Please upload a CSV bank statement.')
-        if extension != '.csv':
-            raise ApiError(400, 'Unsupported statement format. Please upload a CSV bank statement.')
         if file_obj.size > 25 * 1024 * 1024:
             raise ApiError(400, 'Bank statement files must be 25 MB or smaller.')
         original_content = file_obj.read()
-        if original_content.startswith(b'%PDF-'):
-            raise ApiError(400, 'PDF files are not supported. Please upload a CSV bank statement.')
-        if b'\x00' in original_content:
-            raise ApiError(400, 'The CSV file contains binary data and could not be read.')
-        try:
-            content = original_content.decode('utf-8-sig')
-        except UnicodeDecodeError as exc:
-            raise ApiError(400, 'The CSV file must contain valid UTF-8 text.') from exc
-        sample = content[:2048]
-        delim = '\t' if '\t' in sample and ',' not in sample else (';' if ';' in sample and ',' not in sample else ',')
-        reader = csv.DictReader(io.StringIO(content), delimiter=delim)
-        normalized_headers = {
-            re.sub(r'[^a-z0-9]', '', str(header).lower())
-            for header in (reader.fieldnames or [])
-            if header
-        }
-        date_headers = {'date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate'}
-        amount_headers = {
-            'deposit', 'credit', 'cr', 'depositamount', 'creditamount',
-            'withdrawal', 'debit', 'dr', 'withdrawalamount', 'debitamount',
-            'amount', 'total',
-        }
-        if not normalized_headers.intersection(date_headers) or not normalized_headers.intersection(amount_headers):
-            raise ApiError(400, 'The CSV must include a transaction date and at least one debit or credit amount column.')
-        for raw in reader:
-            if not raw or all(not str(v).strip() for v in raw.values() if v is not None):
-                continue
-            col_map = {re.sub(r'[^a-z0-9]', '', str(k).lower()): v for k, v in raw.items() if k}
-            date_val = None
-            for dk in ('date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate'):
-                if dk in col_map and col_map[dk]:
-                    date_val = col_map[dk]
-                    break
-            desc_val = ''
-            for nk in ('narration', 'description', 'remarks', 'particulars', 'details', 'transdesc'):
-                if nk in col_map and col_map[nk]:
-                    desc_val = col_map[nk]
-                    break
-            ref_val = ''
-            for rk in ('reference', 'ref', 'chq', 'chequeno', 'utr', 'refno', 'transactionid'):
-                if rk in col_map and col_map[rk]:
-                    ref_val = col_map[rk]
-                    break
-            dep_val = '0.00'
-            for ck in ('deposit', 'credit', 'cr', 'depositamount', 'creditamount'):
-                if ck in col_map and col_map[ck]:
-                    dep_val = str(col_map[ck])
-                    break
-            wd_val = '0.00'
-            for wk in ('withdrawal', 'debit', 'dr', 'withdrawalamount', 'debitamount'):
-                if wk in col_map and col_map[wk]:
-                    wd_val = str(col_map[wk])
-                    break
-            if dep_val == '0.00' and wd_val == '0.00':
-                for ak in ('amount', 'total'):
-                    if ak in col_map and col_map[ak]:
-                        amt_str = str(col_map[ak]).replace('₹', '').replace('$', '').replace(',', '').strip()
-                        try:
-                            a_num = Decimal(amt_str)
-                            if a_num > 0: dep_val = str(a_num)
-                            else: wd_val = str(abs(a_num))
-                        except Exception: pass
-                        break
-
-            rows.append({
-                'date': date_val,
-                'description': desc_val or 'Bank Transaction',
-                'reference': ref_val,
-                'deposit': dep_val,
-                'withdrawal': wd_val
-            })
+        if extension not in ('.csv', '.tsv', '.txt', '.xlsx', '.xlsm', '.pdf'):
+            raise ApiError(400, 'Unsupported statement format. Upload CSV, TSV, TXT, XLSX/XLSM, or PDF.')
+        encoding = request.POST.get('encoding') or 'utf-8'
+        rows = _parse_bank_statement_file(original_content, extension, encoding)
     else:
         try:
             d = body(request)
@@ -16602,12 +16742,7 @@ def banking_feed_sync_view(request, bank_account_id):
         raise ApiError(405, 'Method not allowed.')
     d = body(request)
     provider = d.get('provider', 'setu_aa')
-    res = services.sync_live_bank_feed(
-        bank_account_id,
-        provider=provider,
-        user=request.user,
-        org=get_user_org(request.user, request),
-    )
+    res = services.sync_live_bank_feed(bank_account_id, provider=provider, user=request.user)
     return j(res)
 
 @api_view

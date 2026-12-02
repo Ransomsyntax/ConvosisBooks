@@ -347,7 +347,7 @@ const Modal = (() => {
       };
 
       el.addEventListener('click', e => {
-        if (e.target.closest('[data-close]')) {
+        if (e.target.closest('[data-close]') && e.target === e.target.closest('[data-close]')) {
           e.preventDefault();
           e.stopPropagation();
           m.request();
@@ -6615,7 +6615,8 @@ async function paymentReceivedForm(pre = {}) {
             <label class="pay-card-label">Customer Summary</label>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-height:38px;">
               <span class="badge" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">
-                <input class="in" id="payment-currency" readonly value="${esc(currency)}" style="border:none;background:transparent;width:40px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
+                <span style="font-size:10px;text-transform:uppercase;color:#64748b;margin-right:4px;">Currency</span>
+                <input class="in" id="payment-currency" aria-label="Customer currency" readonly value="${esc(currency)}" style="border:none;background:transparent;width:48px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
               </span>
               <span class="badge" style="background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">
                 <input class="in" id="payment-customer-type" readonly value="${customer && customer.customer_type === 'individual' ? 'B2C' : customer ? 'B2B' : ''}" style="border:none;background:transparent;width:40px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
@@ -10099,7 +10100,7 @@ async function bankAccountForm(id, onDone, onCancel) {
         },
         account_number: v => {
           const s = (v != null ? String(v) : '').trim();
-            if (!s || !/^\d+$/.test(s)) return 'Account number must contain only numeric characters.';
+          if (!s || !/^\d+$/.test(s)) return 'Account number must contain only numeric characters.';
           return null;
         },
         account_type: v => {
@@ -10587,7 +10588,7 @@ async function statementImportWizardModal(defaultAccId) {
           <div style="font-size:28px;margin-bottom:8px;">📄</div>
           <div style="font-weight:700;font-size:14px;color:var(--tx);margin-bottom:4px;">Upload Statement File (CSV)</div>
           <div class="sub" style="font-size:12px;margin-bottom:14px;">Supports standard Indian bank statements (HDFC, ICICI, SBI, Kotak, Axis, etc.)</div>
-          <input type="file" id="wiz-file-inp" accept=".csv,text/csv,application/csv" style="display:none;">
+          <input type="file" id="wiz-file-inp" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf" style="display:none;">
           <button type="button" class="btn p" id="wiz-choose-file-btn">Choose File...</button>
           <div id="wiz-file-name" style="font-size:12px;color:var(--accent);margin-top:8px;font-weight:600;"></div>
           <div id="wiz-file-error" role="alert" style="font-size:12px;color:#b91c1c;margin-top:6px;"></div>
@@ -10644,10 +10645,8 @@ async function statementImportWizardModal(defaultAccId) {
     const file = e.target.files[0];
     if (!file) return;
     const extension = file.name.split('.').pop().toLowerCase();
-    const fileError = extension === 'pdf' || file.type === 'application/pdf'
-      ? 'PDF files are not supported. Choose a CSV bank statement.'
-      : extension !== 'csv'
-        ? 'Unsupported file format. Choose a CSV bank statement.'
+    const fileError = !['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'pdf'].includes(extension)
+        ? 'Unsupported file format. Choose CSV, TSV, TXT, XLSX, XLSM, or PDF.'
         : file.size > 25 * 1024 * 1024
           ? 'Bank statement files must be 25 MB or smaller.'
           : '';
@@ -10844,8 +10843,8 @@ async function importStatementModal(baId) {
           <div style="border:2px dashed var(--bd);border-radius:10px;padding:20px;text-align:center;background:var(--surface-glass-subtle);height:100%;">
             <div style="font-size:24px;margin-bottom:6px;">📄</div>
             <div style="font-weight:700;margin-bottom:4px;">Upload Statement File</div>
-            <div class="sub" style="font-size:12px;margin-bottom:12px;">CSV only · maximum 25 MB</div>
-            <input type="file" id="imp-file-input" accept=".csv,text/csv,application/csv" style="display:none;">
+            <div class="sub" style="font-size:12px;margin-bottom:12px;">CSV, TSV, TXT, XLSX, XLSM or text-based PDF · maximum 25 MB</div>
+            <input type="file" id="imp-file-input" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf" style="display:none;">
             <button type="button" class="btn" id="imp-browse-stmt-btn" style="margin-top:24px;width:100%;">Browse Statement File</button>
             <div id="imp-file-error" role="alert" style="display:none;color:#b91c1c;font-size:12px;margin-top:8px;"></div>
           </div>
@@ -10903,10 +10902,8 @@ async function importStatementModal(baId) {
     const file = e.target.files[0];
     if (!file) return;
     const extension = file.name.split('.').pop().toLowerCase();
-    const fileError = extension === 'pdf' || file.type === 'application/pdf'
-      ? 'PDF files are not supported. Choose a CSV bank statement.'
-      : extension !== 'csv'
-        ? 'Unsupported file format. Choose a CSV bank statement.'
+    const fileError = !['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'pdf'].includes(extension)
+        ? 'Unsupported file format. Choose CSV, TSV, TXT, XLSX, XLSM, or PDF.'
         : file.size > 25 * 1024 * 1024
           ? 'Bank statement files must be 25 MB or smaller.'
           : '';

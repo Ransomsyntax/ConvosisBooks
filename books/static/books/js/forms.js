@@ -347,7 +347,7 @@ const Modal = (() => {
       };
 
       el.addEventListener('click', e => {
-        if (e.target.closest('[data-close]')) {
+        if (e.target.closest('[data-close]') && e.target === e.target.closest('[data-close]')) {
           e.preventDefault();
           e.stopPropagation();
           m.request();
@@ -622,27 +622,60 @@ async function taxRateModal(onDone, onCancel) {
 }
 window.taxRateModal = taxRateModal;
 
-const TDS_RATES_CONFIG = [
-  { value: '0', label: 'Select TDS Rate / Section' },
-  { value: '0.1', label: '0.1% - Sec 194Q (Purchase of Goods)', section: '194Q', rate: 0.1 },
-  { value: '1', label: '1.0% - Sec 194C (Contractors - Indv/HUF)', section: '194C', rate: 1.0 },
-  { value: '2', label: '2.0% - Sec 194C/J (Contractors Co / Tech)', section: '194C/194J', rate: 2.0 },
-  { value: '5', label: '5.0% - Sec 194H (Commission / Brokerage)', section: '194H', rate: 5.0 },
-  { value: '10', label: '10.0% - Sec 194J/I (Professional / Rent)', section: '194J/194I', rate: 10.0 },
-  { value: '20', label: '20.0% - Sec 206AA (Higher Non-PAN Rate)', section: '206AA', rate: 20.0 }
-];
-
 const TdsEngine = {
-  RATES: TDS_RATES_CONFIG,
+  sections: null,
+  configurationPromise: null,
 
-  getRateOptionsHtml(selectedRate) {
-    const sRate = String(selectedRate == null ? '0' : selectedRate);
-    return TDS_RATES_CONFIG.map(opt =>
-      `<option value="${opt.value}" ${String(opt.value) === sRate ? 'selected' : ''}>${opt.label}</option>`
-    ).join('');
+  async loadConfiguration() {
+    if (this.sections) return true;
+    if (!this.configurationPromise) {
+      this.configurationPromise = api('settings/taxes/').then(response => {
+        const sections = response && Array.isArray(response.tds_sections) ? response.tds_sections : [];
+        if (!sections.length || sections.some(section => !Array.isArray(section.rates))) {
+          throw new Error('Configured TDS rates are unavailable.');
+        }
+        this.sections = sections;
+      });
+    }
+    try {
+      await this.configurationPromise;
+      return true;
+    } catch (error) {
+      this.configurationPromise = null;
+      toast(`TDS configuration could not be loaded: ${error.message || 'Please try again.'}`, 'err');
+      return false;
+    }
   },
 
-  renderTotalsSection(pfx, currentMode, currentRate) {
+  getRateOptionsHtml(selectedRate, selectedSection) {
+    const rate = Number(selectedRate) || 0;
+    const section = String(selectedSection || '');
+    const options = ['<option value="0" data-section="">Select TDS rate / section</option>'];
+    (this.sections || []).forEach(tdsSection => {
+      (tdsSection.rates || []).forEach(sectionRate => {
+        const selected = Number(sectionRate) === rate && (!section || tdsSection.section === section);
+        const label = `${sectionRate}% · ${tdsSection.section} — ${tdsSection.name}`;
+        options.push(`<option value="${esc(sectionRate)}" data-section="${esc(tdsSection.section)}" ${selected ? 'selected' : ''}>${esc(label)}</option>`);
+      });
+    });
+    return options.join('');
+  },
+
+  getSelectedTax(select) {
+    const option = select && select.selectedOptions ? select.selectedOptions[0] : null;
+    return {
+      rate: Number(option ? option.value : 0) || 0,
+      section: option ? (option.dataset.section || '') : ''
+    };
+  },
+
+  getLineTaxConfig(row) {
+    const enabled = !!row.querySelector('.l-tds-applicable')?.checked;
+    const tax = this.getSelectedTax(row.querySelector('.l-tds'));
+    return { applicable: enabled, rate: tax.rate, section: tax.section };
+  },
+
+  renderTotalsSection(pfx, currentMode, currentRate, currentSection) {
     const mode = currentMode === 'line' ? 'line' : (currentMode === 'transaction' || (Number(currentRate) > 0) ? 'transaction' : 'none');
     const rate = Number(currentRate) || 0;
     return `
@@ -663,7 +696,7 @@ const TdsEngine = {
         </div>
         <div class="${pfx}-tds-txn-box" style="display:${mode === 'transaction' ? 'flex' : 'none'};align-items:center;justify-content:space-between;padding-top:8px;border-top:1px dashed var(--bd-glass);">
           <select class="in ${pfx}-tds-rate-select" name="tds_tax_rate" style="width:230px;font-size:12px;padding:4px 8px;">
-            ${TdsEngine.getRateOptionsHtml(rate)}
+            ${TdsEngine.getRateOptionsHtml(rate, currentSection)}
           </select>
           <span class="${pfx}-tds-amt" style="font-weight:700;font-size:13px;color:#dc2626;min-width:70px;text-align:right;">- 0.00</span>
         </div>
@@ -677,40 +710,48 @@ const TdsEngine = {
 
   renderLineCell(lineData, currentMode) {
     const lRate = Number(lineData && (lineData.tds_rate != null ? lineData.tds_rate : 0)) || 0;
+    const lSection = lineData && lineData.tds_section ? lineData.tds_section : '';
+    const isApplicable = lineData && lineData.tds_applicable != null
+      ? !!lineData.tds_applicable
+      : true;
     const isLine = currentMode === 'line';
     return `
-      <td class="td-tds" style="width:130px;padding:10px 8px;vertical-align:top;${isLine ? '' : 'display:none;'}">
-        <select class="in l-tds" aria-label="Line TDS" style="width:100%;font-size:12px;padding:3px 4px;">
-          <option value="0">None (0%)</option>
-          <option value="0.1" ${lRate === 0.1 ? 'selected' : ''}>0.1% (194Q)</option>
-          <option value="1" ${lRate === 1 ? 'selected' : ''}>1% (194C)</option>
-          <option value="2" ${lRate === 2 ? 'selected' : ''}>2% (194C/J)</option>
-          <option value="5" ${lRate === 5 ? 'selected' : ''}>5% (194H)</option>
-          <option value="10" ${lRate === 10 ? 'selected' : ''}>10% (194J/I)</option>
-          <option value="20" ${lRate === 20 ? 'selected' : ''}>20% (206AA)</option>
+      <td class="td-tds" style="width:150px;min-width:150px;padding:10px 8px;vertical-align:top;${isLine ? '' : 'display:none;'}">
+        <label style="display:flex;align-items:center;gap:5px;margin-bottom:4px;font-size:11px;cursor:pointer;">
+          <input type="checkbox" class="l-tds-applicable" aria-label="Apply line TDS" ${isApplicable ? 'checked' : ''} ${isLine ? '' : 'disabled'}>
+          Apply TDS
+        </label>
+        <select class="in l-tds" aria-label="Line TDS rate and section" style="width:100%;font-size:12px;padding:3px 4px;" ${isLine && isApplicable ? '' : 'disabled'}>
+          ${TdsEngine.getRateOptionsHtml(lRate, lSection)}
         </select>
-        <div class="l-tds-amt" style="font-size:11px;color:#dc2626;text-align:right;margin-top:2px;font-weight:600;display:${lRate > 0 && isLine ? 'block' : 'none'};">- ₹0.00</div>
+        <div class="l-tds-amt" style="font-size:11px;color:#dc2626;text-align:right;margin-top:2px;font-weight:600;display:none;">- ₹0.00</div>
       </td>
     `;
   },
 
   bindControls(form, pfx, tableEl, onRecalc) {
     const getMode = () => form.querySelector(`input[name="${pfx}_tds_mode"]:checked`)?.value || 'none';
+    const syncControls = () => {
+      const lineMode = getMode() === 'line';
+      const txnBox = form.querySelector(`.${pfx}-tds-txn-box`);
+      const lineBox = form.querySelector(`.${pfx}-tds-line-box`);
+      if (txnBox) txnBox.style.display = getMode() === 'transaction' ? 'flex' : 'none';
+      if (lineBox) lineBox.style.display = lineMode ? 'flex' : 'none';
+      if (tableEl) {
+        tableEl.querySelectorAll('.th-tds').forEach(th => th.style.display = lineMode ? '' : 'none');
+        tableEl.querySelectorAll('.td-tds').forEach(td => td.style.display = lineMode ? '' : 'none');
+        tableEl.querySelectorAll('.td-tds').forEach(td => {
+          const applicable = td.querySelector('.l-tds-applicable');
+          const rate = td.querySelector('.l-tds');
+          if (applicable) applicable.disabled = !lineMode;
+          if (rate) rate.disabled = !lineMode || !applicable || !applicable.checked;
+        });
+        if (!lineMode) tableEl.querySelectorAll('.l-tds-amt').forEach(amt => { amt.style.display = 'none'; });
+      }
+    };
     form.querySelectorAll(`input[name="${pfx}_tds_mode"]`).forEach(radio => {
       radio.addEventListener('change', () => {
-        const mode = getMode();
-        const txnBox = form.querySelector(`.${pfx}-tds-txn-box`);
-        const lineBox = form.querySelector(`.${pfx}-tds-line-box`);
-        if (txnBox) txnBox.style.display = (mode === 'transaction') ? 'flex' : 'none';
-        if (lineBox) lineBox.style.display = (mode === 'line') ? 'flex' : 'none';
-
-        if (tableEl) {
-          tableEl.querySelectorAll('.th-tds').forEach(th => th.style.display = (mode === 'line') ? '' : 'none');
-          tableEl.querySelectorAll('.td-tds').forEach(td => td.style.display = (mode === 'line') ? '' : 'none');
-          tableEl.querySelectorAll('.l-tds-amt').forEach(amt => {
-            if (mode !== 'line') amt.style.display = 'none';
-          });
-        }
+        syncControls();
         if (typeof onRecalc === 'function') onRecalc();
       });
     });
@@ -724,11 +765,20 @@ const TdsEngine = {
 
     if (tableEl) {
       tableEl.addEventListener('change', e => {
-        if (e.target.classList.contains('l-tds')) {
+        if (e.target.classList.contains('l-tds-applicable')) {
+          const cell = e.target.closest('.td-tds');
+          const select = cell && cell.querySelector('.l-tds');
+          if (select) select.disabled = getMode() !== 'line' || !e.target.checked;
+          if (typeof onRecalc === 'function') onRecalc();
+        } else if (e.target.classList.contains('l-tds')) {
+          const cell = e.target.closest('.td-tds');
+          const applicable = cell && cell.querySelector('.l-tds-applicable');
+          if (applicable && Number(e.target.value) > 0) applicable.checked = true;
           if (typeof onRecalc === 'function') onRecalc();
         }
       });
     }
+    syncControls();
   }
 };
 window.TdsEngine = TdsEngine;
@@ -5320,6 +5370,7 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
   if (kind === 'retainer-invoices') {
     return retainerInvoiceForm(id, targetEl, onDone, extraOpts);
   }
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (kind === 'bills') {
     return billForm(id, targetEl, onDone, extraOpts);
   }
@@ -5370,6 +5421,7 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
       <td class="r l-amt">—</td><td><button type="button" class="btn ic" data-rm aria-label="Remove line">×</button></td></tr>`;
   const docTdsMode = r ? (r.tds_mode || 'none') : 'none';
   const docTdsRate = r ? num(r.tds_tax_rate || 0) : 0;
+  const docTdsSection = r ? (r.tds_section || '') : '';
   const partyId = r.party_id || r.customer_id || r.vendor_id || r.customer || r.vendor || '';
   const due0 = r.due_date || r.delivery_date || '';
   const pendingFiles = [];
@@ -5455,7 +5507,7 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
               </button>
             </div>
           </div>
-          <div class="tw" style="border:1px solid var(--bd-glass); border-radius:8px; overflow:hidden;">
+          <div class="tw" style="border:1px solid var(--bd-glass); border-radius:8px; overflow-x:auto;">
             <table class="lt">
               <thead>
                 <tr>
@@ -5481,7 +5533,7 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
             <div data-t-row="cgst"><span>CGST</span><b data-t="cgst">₹0.00</b></div>
             <div data-t-row="sgst"><span>SGST</span><b data-t="sgst">₹0.00</b></div>
             <div data-t-row="igst"><span>IGST</span><b data-t="igst">₹0.00</b></div>
-            ${TdsEngine.renderTotalsSection('doc', docTdsMode, docTdsRate)}
+            ${TdsEngine.renderTotalsSection('doc', docTdsMode, docTdsRate, docTdsSection)}
             <div class="gt"><span>Total</span><b data-t="total">₹0.00</b></div>
           </div>
 
@@ -5538,6 +5590,7 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
       const tdsMode = form.querySelector('input[name="doc_tds_mode"]:checked')?.value || 'none';
       const t = { sub: 0, cgst: 0, sgst: 0, igst: 0 };
       let totalLineTds = 0;
+      let eligibleTdsBase = 0;
 
       $$('tr.ln', form).forEach(tr => {
         const qtyVal = num($('.l-qty', tr).value) || 0;
@@ -5575,12 +5628,12 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
 
         t.sub += taxable; t.cgst += cg; t.sgst += sg; t.igst += ig;
 
+        const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+        if (lineTdsConfig.applicable) eligibleTdsBase += taxable;
         if (tdsMode === 'line') {
-          const lTdsRate = num($('.l-tds', tr)?.value) || 0;
-          let lineTds = 0;
-          if (lTdsRate > 0) {
-            lineTds = Math.round((taxable * (lTdsRate / 100)) * 100) / 100;
-          }
+          const lineTds = lineTdsConfig.applicable && lineTdsConfig.rate > 0
+            ? Math.round((taxable * (lineTdsConfig.rate / 100)) * 100) / 100
+            : 0;
           totalLineTds += lineTds;
           const lAmtEl = $('.l-tds-amt', tr);
           if (lAmtEl) {
@@ -5601,8 +5654,8 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
         const lineAmtEl = form.querySelector('.doc-tds-line-amt');
         if (lineAmtEl) lineAmtEl.textContent = `- ${inr(totalLineTds).replace('₹', '').trim()}`;
       } else if (tdsMode === 'transaction') {
-        const txnRate = num(form.querySelector('.doc-tds-rate-select')?.value) || 0;
-        finalTdsDeduction = Math.round((t.sub * (txnRate / 100)) * 100) / 100;
+        const txnConfig = TdsEngine.getSelectedTax(form.querySelector('.doc-tds-rate-select'));
+        finalTdsDeduction = Math.round((eligibleTdsBase * (txnConfig.rate / 100)) * 100) / 100;
         const txnAmtEl = form.querySelector('.doc-tds-amt');
         if (txnAmtEl) txnAmtEl.textContent = `- ${inr(finalTdsDeduction).replace('₹', '').trim()}`;
       }
@@ -5812,12 +5865,14 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
         d.customer_type = (form.elements.customer_type ? form.elements.customer_type.value : (inv ? 'b2b' : 'registered')) || (inv ? 'b2b' : 'registered');
         d.is_tax_inclusive = (d.tax_pricing_type === 'tax_inclusive');
         const docMode = form.querySelector('input[name="doc_tds_mode"]:checked')?.value || 'none';
+        const txnTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.doc-tds-rate-select'));
         d.tds_mode = docMode;
-        d.tds_tax_rate = (docMode === 'transaction') ? (num(form.querySelector('.doc-tds-rate-select')?.value) || 0) : 0;
+        d.tds_tax_rate = (docMode === 'transaction') ? txnTdsConfig.rate : 0;
+        d.tds_section = (docMode === 'transaction') ? txnTdsConfig.section : '';
         d.lines = $$('tr.ln', form).map(tr => {
           const discVal = num($('.l-disc', tr).value) || 0;
           const discType = $('.l-disc-type', tr)?.value || 'percent';
-          const lineTdsRate = docMode === 'line' ? (num(tr.querySelector('.l-tds')?.value) || 0) : 0;
+          const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
           return {
             item: $('.l-item', tr).value || null,
             description: $('.l-desc', tr).value,
@@ -5829,8 +5884,9 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
             discount_type: discType,
             discount: discVal,
             gst_rate: $('.l-gst', tr).value,
-            tds_applicable: docMode === 'line' && lineTdsRate > 0,
-            tds_rate: lineTdsRate
+            tds_applicable: lineTdsConfig.applicable,
+            tds_rate: lineTdsConfig.rate,
+            tds_section: lineTdsConfig.section
           };
         });
 
@@ -5898,6 +5954,7 @@ async function docForm(kind, id, targetEl, onDone, extraOpts = {}) {
       submitFn(id ? 'update' : 'post');
     });
 
+    TdsEngine.bindControls(form, 'doc', tb.closest('table'), calc);
     if (!due0) setDue();
     calc();
     return;
@@ -6329,212 +6386,6 @@ async function recordDocumentPaymentModal(doc, kind = 'invoices', onDone) {
 window.recordDocumentPaymentModal = recordDocumentPaymentModal;
 window.recordInvoicePaymentModal = (inv, onDone) => recordDocumentPaymentModal(inv, 'invoices', onDone);
 
-function arrangePaymentReceivedForm(form) {
-  const cards = form.querySelector('.pay-three-cards-grid');
-  const customerOuter = form.querySelector('.customer-select-outer');
-  if (!cards || !customerOuter) return;
-
-  form.classList.add('payment-received-reference-form');
-  const rowFor = selector => {
-    const control = form.querySelector(selector);
-    return control ? control.closest('.pay-card-field') : null;
-  };
-  const typeRow = form.querySelector('input[name="payment_type"]')?.closest('.pay-card-field');
-  const summaryRow = rowFor('#payment-currency');
-  const panRow = rowFor('#payment-customer-pan');
-  const amountRow = rowFor('#pay-amount');
-  const combinedChargesRow = rowFor('#pay-bank-charges');
-  const paymentDateRow = rowFor('#pay-date');
-  const numberRow = rowFor('#pay-number');
-  const modeRow = rowFor('#pay-mode');
-  const depositRow = rowFor('#pay-bank-account');
-  const referenceRow = rowFor('#pay-reference');
-  const tdsRow = rowFor('#payment-tds-row');
-  const branchRow = rowFor('#pay-business-location');
-  const advanceRow = rowFor('#payment-advance-fields');
-  const notesRow = rowFor('#pay-notes');
-  const thankYouRow = rowFor('[name="thank_you_enabled"]');
-  const customerDetailsButton = document.createElement('button');
-  customerDetailsButton.type = 'button';
-  customerDetailsButton.id = 'btn-pay-customer-details';
-  customerDetailsButton.className = 'btn';
-  customerDetailsButton.textContent = "Customer's Details  ›";
-  customerOuter.appendChild(customerDetailsButton);
-
-  const paymentInfo = document.createElement('section');
-  paymentInfo.className = 'payment-received-fields';
-  const layoutStyle = document.createElement('style');
-  layoutStyle.textContent = `
-    .payment-received-reference-form .pay-three-cards-grid { display:none !important; }
-    .payment-received-reference-form .customer-select-outer {
-      display:grid; grid-template-columns:220px minmax(0,525px) auto; align-items:center;
-      gap:10px; width:100%; min-width:0; max-width:none; margin:0; padding:22px 24px;
-      background:var(--surface-glass-subtle); box-sizing:border-box;
-    }
-    .payment-received-reference-form .customer-select-outer-label {
-      margin:0; font-size:14px; font-weight:400;
-    }
-    .payment-received-reference-form .customer-select-outer > div { min-width:0; margin:0; }
-    .payment-received-reference-form #btn-pay-customer-details { white-space:nowrap; }
-    .payment-received-reference-form .payment-received-fields { padding:14px 24px; }
-    .payment-received-reference-form .payment-received-fields > .pay-card-field {
-      display:flex; flex-direction:row; align-items:center; gap:0; min-height:50px;
-      padding:5px 0; border:0; background:transparent; box-shadow:none;
-    }
-    .payment-received-reference-form .payment-received-fields > .pay-card-field > .pay-card-label {
-      flex:0 0 220px; width:220px; margin:0; font-size:14px; font-weight:400;
-    }
-    .payment-received-reference-form .payment-received-fields > .pay-card-field > div {
-      width:min(525px, calc(100% - 220px)); min-width:0;
-    }
-    .payment-received-reference-form .payment-received-fields > .pay-card-field > input.in,
-    .payment-received-reference-form .payment-received-fields > .pay-card-field > select.in,
-    .payment-received-reference-form .payment-received-fields > .pay-card-field > textarea.in {
-      width:min(525px, calc(100% - 220px)); box-sizing:border-box;
-    }
-    .payment-received-reference-form .payment-received-fields .in { min-height:42px; }
-    .payment-received-reference-form .payment-received-fields #payment-tds-row > label.ck { margin-left:8px; }
-    .payment-received-reference-form .payment-received-fields #payment-tds-row > label.ck:before {
-      content:"No"; color:var(--tx); margin-right:12px;
-    }
-    .payment-received-reference-form .payment-received-fields #pay-amount-row {
-      position:relative;
-    }
-    .payment-received-reference-form .payment-reference-pan {
-      display:flex; align-items:center; gap:4px; padding:0 0 12px 244px; color:var(--mu);
-    }
-    .payment-received-reference-form .payment-received-fields .payment-type-tabs {
-      display:flex; gap:20px; align-items:center; border-bottom:1px solid var(--bd);
-      margin:0 -24px 12px; padding:0 24px 12px;
-    }
-    .payment-received-reference-form #payment-invoice-section {
-      margin:12px 20px 0 !important; padding:18px !important; border-radius:0;
-      box-shadow:none; background:transparent;
-    }
-    .payment-received-reference-form #payment-invoice-section .pay-card-heading {
-      color:var(--tx); font-size:19px; font-weight:500;
-    }
-    .payment-received-reference-form #payment-file-list a { word-break:break-word; }
-    .payment-received-customer-drawer {
-      position:fixed; z-index:9999; top:0; right:0; bottom:0; width:min(580px,42vw);
-      overflow:auto; background:var(--surface-glass-solid); color:var(--tx);
-      border-left:1px solid var(--bd); box-shadow:-8px 0 28px rgba(15,23,42,.18);
-    }
-    .payment-received-customer-drawer header {
-      position:sticky; top:0; z-index:1; display:flex; align-items:center; justify-content:space-between;
-      padding:18px 22px; background:var(--surface-glass-solid); border-bottom:1px solid var(--bd);
-    }
-    .payment-received-customer-drawer .drawer-content { padding:16px 22px; }
-    .payment-received-customer-drawer .drawer-metrics { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--bd); border-radius:10px; overflow:hidden; }
-    .payment-received-customer-drawer .drawer-metrics > div { padding:20px 12px; text-align:center; }
-    .payment-received-customer-drawer .drawer-metrics > div+div { border-left:1px solid var(--bd); }
-    .payment-received-customer-drawer details { margin-top:14px; border:1px solid var(--bd); border-radius:10px; background:var(--surface-glass-solid); }
-    .payment-received-customer-drawer summary { cursor:pointer; padding:16px; font-weight:500; }
-    .payment-received-customer-drawer .drawer-details { padding:8px 18px 18px; }
-    .payment-received-customer-drawer .drawer-detail-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:8px 0; }
-    .payment-received-customer-drawer .drawer-detail-row span:first-child { color:var(--mu); }
-    @media(max-width:700px) {
-      .payment-received-reference-form .customer-select-outer { grid-template-columns:1fr; padding:16px; }
-      .payment-received-reference-form .payment-received-fields { padding:10px 16px; }
-      .payment-received-reference-form .payment-received-fields > .pay-card-field { align-items:stretch; flex-direction:column; gap:7px; padding:9px 0; }
-      .payment-received-reference-form .payment-received-fields > .pay-card-field > .pay-card-label { flex:initial; width:auto; }
-      .payment-received-reference-form .payment-received-fields > .pay-card-field > div { width:100%; }
-      .payment-received-reference-form .payment-reference-pan { padding-left:0; }
-      .payment-received-reference-form .payment-received-fields .payment-type-tabs { margin:0 -16px 10px; padding:0 16px 10px; }
-      .payment-received-customer-drawer { width:100%; }
-    }
-  `;
-  form.prepend(layoutStyle);
-  form.insertBefore(paymentInfo, customerOuter);
-
-  if (typeRow) {
-    typeRow.classList.add('payment-type-tabs');
-    paymentInfo.appendChild(typeRow);
-  }
-  paymentInfo.appendChild(customerOuter);
-  if (panRow) {
-    panRow.classList.add('payment-reference-pan');
-    paymentInfo.appendChild(panRow);
-  }
-
-  if (amountRow) {
-    amountRow.id = 'pay-amount-row';
-    const amountInput = form.querySelector('#pay-amount');
-    const amountControl = document.createElement('div');
-    amountControl.className = 'payment-amount-control';
-    const clearButton = document.createElement('button');
-    clearButton.type = 'button';
-    clearButton.className = 'lk';
-    clearButton.dataset.paymentClearAmount = '1';
-    clearButton.textContent = 'Clear Amount Received';
-    amountInput.parentElement.insertBefore(amountControl, amountInput);
-    amountControl.append(amountInput, clearButton);
-    paymentInfo.appendChild(amountRow);
-  }
-  if (combinedChargesRow) {
-    const bankCharges = form.querySelector('#pay-bank-charges');
-    const placeOfSupply = form.querySelector('#pay-pos');
-    const chargeLabel = bankCharges.parentElement.querySelector('label');
-    const placeLabel = placeOfSupply.parentElement.querySelector('label');
-    const chargeRow = document.createElement('div');
-    chargeRow.className = 'pay-card-field';
-    chargeRow.append(chargeLabel, bankCharges);
-    const placeRow = document.createElement('div');
-    placeRow.className = 'pay-card-field';
-    placeRow.append(placeLabel, placeOfSupply);
-    combinedChargesRow.remove();
-    paymentInfo.append(chargeRow, placeRow);
-  }
-  [paymentDateRow, numberRow, modeRow, depositRow, referenceRow, tdsRow, branchRow, advanceRow]
-    .forEach(row => { if (row) paymentInfo.appendChild(row); });
-  if (summaryRow) {
-    summaryRow.hidden = true;
-    paymentInfo.appendChild(summaryRow);
-  }
-  cards.remove();
-
-  const invoiceSection = form.querySelector('#payment-invoice-section');
-  if (notesRow && invoiceSection) invoiceSection.insertAdjacentElement('afterend', notesRow);
-  const attachmentsSection = form.querySelector('#payment-files')?.closest('section');
-  if (thankYouRow && attachmentsSection) attachmentsSection.insertAdjacentElement('afterend', thankYouRow);
-}
-
-function openPaymentReceivedCustomerDrawer(host, customer) {
-  if (!customer) {
-    toast('Select a customer to view customer details.', 'err');
-    return;
-  }
-  host.querySelector('.payment-received-customer-drawer')?.remove();
-  const value = item => esc(item == null || item === '' ? '—' : item);
-  const detailRow = (label, item) => `<div class="drawer-detail-row"><span>${esc(label)}</span><span>${value(item)}</span></div>`;
-  const contacts = Array.isArray(customer.contact_persons_data) ? customer.contact_persons_data : [];
-  const contactMarkup = contacts.length ? contacts.map(contact => `
-    <article style="padding:12px 0;border-bottom:1px solid var(--bd);">
-      <strong>${value([contact.salutation, contact.first_name, contact.last_name].filter(Boolean).join(' '))}</strong>
-      ${contact.email ? `<div>${value(contact.email)}</div>` : ''}
-      ${contact.phone ? `<div>${value(contact.phone)}</div>` : ''}
-    </article>`).join('') : '<p class="sub">No contact persons available.</p>';
-  host.insertAdjacentHTML('beforeend', `<aside class="payment-received-customer-drawer" aria-label="Customer details">
-    <header><div><div style="color:var(--mu);font-size:13px;">Customer</div><strong style="font-size:20px;">${value(customer.name)}</strong></div><button type="button" class="lk" data-payment-close-customer-drawer aria-label="Close customer details">×</button></header>
-    <div class="drawer-content">
-      <div class="drawer-metrics"><div><span class="sub">Outstanding Receivables</span><strong style="display:block;font-size:21px;">${inr(customer.outstanding || customer.receivables || 0)}</strong></div><div><span class="sub">Unused Credits</span><strong style="display:block;font-size:21px;">${inr(customer.unused_credits || 0)}</strong></div></div>
-      <details open><summary>Contact Details</summary><div class="drawer-details">
-        ${detailRow('Customer Type', customer.customer_type === 'individual' ? 'Individual' : 'Business')}
-        ${detailRow('Currency', customer.currency || 'INR')}
-        ${detailRow('GST Treatment', customer.gst_treatment)}
-        ${detailRow('Payment Terms', customer.payment_terms == null ? 'Due on Receipt' : `${customer.payment_terms} days`)}
-        ${detailRow('Payment Method', customer.payment_method || customer.preferred_payment_method)}
-        ${detailRow('Price List', customer.price_list_name || customer.price_list)}
-      </div></details>
-      <details><summary>Contact Persons (${contacts.length})</summary><div class="drawer-details">${contactMarkup}</div></details>
-      <details><summary>Address</summary><div class="drawer-details">
-        <strong>Billing Address</strong><p>${value(customer.billing_address)}${customer.billing_city ? `<br>${value(customer.billing_city)}` : ''}${customer.billing_state ? `<br>${value(customer.billing_state)}` : ''}${customer.billing_pincode ? ` ${value(customer.billing_pincode)}` : ''}</p>
-        <strong>Shipping Address</strong><p>${value(customer.shipping_address)}${customer.shipping_city ? `<br>${value(customer.shipping_city)}` : ''}${customer.shipping_state ? `<br>${value(customer.shipping_state)}` : ''}${customer.shipping_pincode ? ` ${value(customer.shipping_pincode)}` : ''}</p>
-      </div></details>
-    </div>
-  </aside>`);
-}
-
 async function paymentReceivedForm(pre = {}) {
   const payId = typeof pre === 'number' || typeof pre === 'string' ? pre : (pre && pre.id ? pre.id : null);
   let customersResponse, bankAccounts, locations, taxResponse, customResponse, existing, numberPreview, txSeriesList;
@@ -6563,7 +6414,7 @@ async function paymentReceivedForm(pre = {}) {
     numberPreview = await api(`lookup/next-payment-received-number/?${locationParams}`)
       .catch(() => numberPreview);
   }
-  const paySeries = (data && data.transaction_series) || (activeSeries.find(s => s.is_default)?.name || (activeSeries[0] && activeSeries[0].name) || '');
+  const paySeries = (data && data.transaction_series) || (activeSeries.find(s => s.is_default)?.name || activeSeries[0].name);
   let customers = Array.isArray(customersResponse) ? customersResponse : (customersResponse.results || []);
   const customFields = Array.isArray(customResponse) ? customResponse : (customResponse.results || []);
   const customerId = data.customer_id || data.customer || data.party_id || data.party || '';
@@ -6626,14 +6477,12 @@ async function paymentReceivedForm(pre = {}) {
   }).join('');
 
   formModal({
-    title: payId ? `Edit Payment ${data.number || ''}` : 'New Payment Received',
+    title: payId ? `Edit draft receipt ${data.number || ''}` : 'New Payment Received',
     wide: true,
-    actions: payId && data.status === 'paid'
-      ? [{ label: 'Save', value: 'paid', primary: true }]
-      : [
-          { label: 'Save as Draft', value: 'draft' },
-          { label: 'Save as Paid', value: 'paid', primary: true },
-        ],
+    actions: [
+      { label: 'Save as Draft', value: 'draft' },
+      { label: 'Save as Paid', value: 'paid', primary: true },
+    ],
     body: `
       <style>
         .pay-three-cards-grid {
@@ -6766,7 +6615,8 @@ async function paymentReceivedForm(pre = {}) {
             <label class="pay-card-label">Customer Summary</label>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-height:38px;">
               <span class="badge" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">
-                <input class="in" id="payment-currency" readonly value="${esc(currency)}" style="border:none;background:transparent;width:40px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
+                <span style="font-size:10px;text-transform:uppercase;color:#64748b;margin-right:4px;">Currency</span>
+                <input class="in" id="payment-currency" aria-label="Customer currency" readonly value="${esc(currency)}" style="border:none;background:transparent;width:48px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
               </span>
               <span class="badge" style="background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">
                 <input class="in" id="payment-customer-type" readonly value="${customer && customer.customer_type === 'individual' ? 'B2C' : customer ? 'B2B' : ''}" style="border:none;background:transparent;width:40px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
@@ -6929,7 +6779,6 @@ async function paymentReceivedForm(pre = {}) {
       </div>
     `,
     onReady: (form, modal) => {
-      arrangePaymentReceivedForm(form);
       const customerSelect = form.elements.customer;
       const bankSelect = form.elements.bank_account_id;
       const typeInputs = $$('input[name="payment_type"]', form);
@@ -6993,16 +6842,13 @@ async function paymentReceivedForm(pre = {}) {
         const settlement = amount + (type === 'customer_advance' ? tax : (tds || 0));
         const cashReceived = amount + (type === 'customer_advance' ? tax : 0);
         $('#payment-applied', form).textContent = inr(applied);
-        const allocationTotal = $('#payment-allocation-total', form);
-        if (allocationTotal) allocationTotal.textContent = inr(applied);
         $('#payment-tds-amount', form).textContent = tds == null ? 'Rate unavailable' : inr(tds || 0);
         $('#payment-tax-amount', form).textContent = inr(tax);
         $('#payment-unapplied', form).textContent = inr(Math.max(0, settlement - applied));
         $('#payment-net-deposit', form).textContent = inr(Math.max(0, cashReceived - num(form.elements.bank_charges.value)));
         const err = form.querySelector('[data-err="allocations"]');
         if (err && tds == null) err.textContent = 'Income TDS requires an allocated invoice with an originating quote TDS rate.';
-        else if (err && applied > settlement) err.textContent = 'Payment allocations cannot exceed the amount received and applicable TDS.';
-        else if (err && (err.textContent.includes('Income TDS requires') || err.textContent.includes('Payment allocations cannot exceed'))) err.textContent = '';
+        else if (err && err.textContent.includes('Income TDS requires')) err.textContent = '';
       };
       const setCustomerInfo = async (id, preservePlace = false) => {
         const requestId = ++customerLoadId;
@@ -7070,32 +6916,21 @@ async function paymentReceivedForm(pre = {}) {
         }
         invoiceBox.innerHTML = spinner;
         try {
-          const invoiceQuery = {
-            customer: id, page_size: 100, ordering: 'due_date',
+          const result = await api('invoices/?' + qs({
+            open: 1, customer: id, page_size: 100, ordering: 'due_date',
             date_from: $('#payment-date-from', form).value || undefined,
             date_to: $('#payment-date-to', form).value || undefined,
-          };
-          if (!existing || existing.status !== 'paid') invoiceQuery.open = 1;
-          const result = await api('invoices/?' + qs(invoiceQuery));
+          }));
           if (requestId !== invoiceLoadId || customerSelect.value !== id) return;
           invoiceList = result.results || [];
-          if (existing && existing.status === 'paid') {
-            invoiceList = invoiceList.filter(invoice => ['sent', 'partial', 'paid'].includes(invoice.status)).map(invoice => {
-              const prior = (existing.allocations || []).find(item => String(item.doc_id) === String(invoice.id));
-              return prior ? { ...invoice, balance: num(invoice.balance) + num(prior.amount) } : invoice;
-            });
-          }
           invoiceBox.innerHTML = invoiceList.length ? `
-            <div class="tw"><table><thead><tr><th>DATE</th><th>INVOICE NUMBER</th><th class="r">INVOICE AMOUNT</th><th class="r">AMOUNT DUE</th><th>PAYMENT RECEIVED ON</th><th class="r">PAYMENT</th></tr></thead>
+            <div class="tw"><table><thead><tr><th>Invoice</th><th>Date</th><th class="r">Balance Due</th><th class="r">Apply (${esc($('#payment-currency', form).value || currency)})</th><th></th></tr></thead>
             <tbody>${invoiceList.map(invoice => `<tr>
-              <td>${fd(invoice.date)}${invoice.due_date ? `<div class="sub">Due Date: ${fd(invoice.due_date)}</div>` : ''}</td>
               <td>${esc(invoice.number)}${tdsInput.checked ? `<div class="sub">TDS rate ${num(invoice.income_tds_rate)}%</div>` : ''}</td>
-              <td class="r">${inr(invoice.total)}</td><td class="r">${inr(invoice.balance)}</td>
-              <td><input class="in" type="date" value="${esc(form.elements.date.value || APP.today)}" readonly aria-label="Payment received date for ${esc(invoice.number)}"></td>
-              <td class="r"><input class="in payment-allocation r" type="number" min="0" max="${esc(invoice.balance)}" step="0.01" data-id="${invoice.id}" aria-label="Payment amount for ${esc(invoice.number)}"><button type="button" class="lk" data-pay-full="${invoice.id}">Pay in Full</button></td>
-            </tr>`).join('')}</tbody>
-            <tfoot><tr><td colspan="5" class="r">Total</td><td class="r" id="payment-allocation-total">${inr(0)}</td></tr></tfoot></table></div>
-            <p class="sub">List contains only sent invoices.</p>` : '<div class="sub">No outstanding invoices for this customer.</div>';
+              <td>${fd(invoice.date)}</td><td class="r">${inr(invoice.balance)}</td>
+              <td><input class="in payment-allocation r" type="number" min="0" max="${esc(invoice.balance)}" step="0.01" data-id="${invoice.id}" aria-label="Apply to ${esc(invoice.number)}"></td>
+              <td><button type="button" class="btn" data-pay-full="${invoice.id}">Pay in Full</button></td>
+            </tr>`).join('')}</tbody></table></div>` : '<div class="sub">No outstanding invoices for this customer.</div>';
           const startingAllocations = existing && existing.allocations ? existing.allocations : (pre.doc ? [{ doc_id: pre.doc, amount: pre.amount || '' }] : []);
           for (const allocation of startingAllocations) {
             const input = $(`.payment-allocation[data-id="${allocation.doc_id}"]`, invoiceBox);
@@ -7112,8 +6947,10 @@ async function paymentReceivedForm(pre = {}) {
         const advance = selectedType() === 'customer_advance';
         if (advance) tdsInput.checked = false;
         else if (taxSelect) taxSelect.value = '';
-        const amountLabel = $('#pay-amount-row .pay-card-label', form);
-        if (amountLabel) amountLabel.textContent = advance ? 'Customer Advance (before tax)' : 'Amount Received';
+        const amountLabel = form.elements.amount.closest('.zb-form-row').querySelector('.zb-form-label');
+        if (amountLabel && amountLabel.firstChild) {
+          amountLabel.firstChild.textContent = advance ? 'Customer Advance (before tax)' : 'Amount Received';
+        }
         $('#payment-advance-fields', form).style.display = advance ? '' : 'none';
         $('#payment-invoice-section', form).style.display = advance ? 'none' : '';
         $('#payment-tds-row', form).style.display = advance ? 'none' : '';
@@ -7125,26 +6962,6 @@ async function paymentReceivedForm(pre = {}) {
       customerSelect.addEventListener('change', async () => {
         await setCustomerInfo(customerSelect.value);
         await loadInvoices();
-      });
-      $('#btn-pay-customer-details', form).addEventListener('click', async () => {
-        const id = customerSelect.value;
-        if (!id || id.startsWith('__')) {
-          toast('Select a customer to view customer details.', 'err');
-          return;
-        }
-        try {
-          if (!customerDetail || String(customerDetail.id) !== String(id)) {
-            customerDetail = await api(`customers/${id}/`);
-          }
-          openPaymentReceivedCustomerDrawer(modal.el, customerDetail);
-        } catch (error) {
-          toast(`Could not load customer details: ${error.message}`, 'err');
-        }
-      });
-      modal.el.addEventListener('click', event => {
-        if (event.target.closest('[data-payment-close-customer-drawer]')) {
-          event.target.closest('.payment-received-customer-drawer')?.remove();
-        }
       });
       typeInputs.forEach(input => input.addEventListener('change', toggleType));
       form.addEventListener('input', updateSummary);
@@ -7161,10 +6978,6 @@ async function paymentReceivedForm(pre = {}) {
         });
       });
       form.addEventListener('click', async event => {
-        if (event.target.closest('[data-payment-clear-amount]')) {
-          form.elements.amount.value = '';
-          updateSummary();
-        }
         const full = event.target.closest('[data-pay-full]');
         if (full) {
           const input = $(`.payment-allocation[data-id="${full.dataset.payFull}"]`, form);
@@ -7310,19 +7123,6 @@ async function paymentReceivedForm(pre = {}) {
       d.allocations = paymentType === 'invoice_payment'
         ? $$('.payment-allocation', form).filter(input => num(input.value) > 0).map(input => ({ invoice: Number(input.dataset.id), amount: input.value }))
         : [];
-      const allocated = d.allocations.reduce((sum, allocation) => sum + num(allocation.amount), 0);
-      let eligibleAmount = num(d.amount);
-      if (paymentType === 'invoice_payment' && d.income_tds) {
-        const tds = d.allocations.reduce((sum, allocation) => {
-          const invoice = invoiceList.find(item => String(item.id) === String(allocation.invoice));
-          if (!invoice || num(invoice.total) <= 0 || num(invoice.income_tds_rate) <= 0) return sum;
-          return sum + num(invoice.subtotal) * num(allocation.amount) / num(invoice.total) * num(invoice.income_tds_rate) / 100;
-        }, 0);
-        eligibleAmount += tds;
-      }
-      if (allocated > eligibleAmount + 0.0001) {
-        throw new ApiErr(400, { allocations: 'Payment allocations cannot exceed the amount received and applicable TDS.' }, 'Reduce invoice allocations to match the amount received.');
-      }
       d.custom_fields_data = {};
       customFields.forEach(field => {
         const input = form.elements[`cf__${field.name}`];
@@ -7349,9 +7149,7 @@ async function paymentReceivedForm(pre = {}) {
         }
       }
       toast(`Payment ${payment.number} ${action === 'draft' ? 'saved as draft' : 'recorded as paid'}.`);
-      const nextHash = payId ? `#/sales/payments-received/${payId}` : '#/sales/payments-received';
-      if (location.hash !== nextHash) location.hash = nextHash;
-      else refresh();
+      refresh();
     },
   });
 }
@@ -10302,7 +10100,7 @@ async function bankAccountForm(id, onDone, onCancel) {
         },
         account_number: v => {
           const s = (v != null ? String(v) : '').trim();
-            if (!s || !/^\d+$/.test(s)) return 'Account number must contain only numeric characters.';
+          if (!s || !/^\d+$/.test(s)) return 'Account number must contain only numeric characters.';
           return null;
         },
         account_type: v => {
@@ -10790,7 +10588,7 @@ async function statementImportWizardModal(defaultAccId) {
           <div style="font-size:28px;margin-bottom:8px;">📄</div>
           <div style="font-weight:700;font-size:14px;color:var(--tx);margin-bottom:4px;">Upload Statement File (CSV)</div>
           <div class="sub" style="font-size:12px;margin-bottom:14px;">Supports standard Indian bank statements (HDFC, ICICI, SBI, Kotak, Axis, etc.)</div>
-          <input type="file" id="wiz-file-inp" accept=".csv,text/csv,application/csv" style="display:none;">
+          <input type="file" id="wiz-file-inp" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf" style="display:none;">
           <button type="button" class="btn p" id="wiz-choose-file-btn">Choose File...</button>
           <div id="wiz-file-name" style="font-size:12px;color:var(--accent);margin-top:8px;font-weight:600;"></div>
           <div id="wiz-file-error" role="alert" style="font-size:12px;color:#b91c1c;margin-top:6px;"></div>
@@ -10847,10 +10645,8 @@ async function statementImportWizardModal(defaultAccId) {
     const file = e.target.files[0];
     if (!file) return;
     const extension = file.name.split('.').pop().toLowerCase();
-    const fileError = extension === 'pdf' || file.type === 'application/pdf'
-      ? 'PDF files are not supported. Choose a CSV bank statement.'
-      : extension !== 'csv'
-        ? 'Unsupported file format. Choose a CSV bank statement.'
+    const fileError = !['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'pdf'].includes(extension)
+        ? 'Unsupported file format. Choose CSV, TSV, TXT, XLSX, XLSM, or PDF.'
         : file.size > 25 * 1024 * 1024
           ? 'Bank statement files must be 25 MB or smaller.'
           : '';
@@ -11047,8 +10843,8 @@ async function importStatementModal(baId) {
           <div style="border:2px dashed var(--bd);border-radius:10px;padding:20px;text-align:center;background:var(--surface-glass-subtle);height:100%;">
             <div style="font-size:24px;margin-bottom:6px;">📄</div>
             <div style="font-weight:700;margin-bottom:4px;">Upload Statement File</div>
-            <div class="sub" style="font-size:12px;margin-bottom:12px;">CSV only · maximum 25 MB</div>
-            <input type="file" id="imp-file-input" accept=".csv,text/csv,application/csv" style="display:none;">
+            <div class="sub" style="font-size:12px;margin-bottom:12px;">CSV, TSV, TXT, XLSX, XLSM or text-based PDF · maximum 25 MB</div>
+            <input type="file" id="imp-file-input" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf" style="display:none;">
             <button type="button" class="btn" id="imp-browse-stmt-btn" style="margin-top:24px;width:100%;">Browse Statement File</button>
             <div id="imp-file-error" role="alert" style="display:none;color:#b91c1c;font-size:12px;margin-top:8px;"></div>
           </div>
@@ -11106,10 +10902,8 @@ async function importStatementModal(baId) {
     const file = e.target.files[0];
     if (!file) return;
     const extension = file.name.split('.').pop().toLowerCase();
-    const fileError = extension === 'pdf' || file.type === 'application/pdf'
-      ? 'PDF files are not supported. Choose a CSV bank statement.'
-      : extension !== 'csv'
-        ? 'Unsupported file format. Choose a CSV bank statement.'
+    const fileError = !['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'pdf'].includes(extension)
+        ? 'Unsupported file format. Choose CSV, TSV, TXT, XLSX, XLSM, or PDF.'
         : file.size > 25 * 1024 * 1024
           ? 'Bank statement files must be 25 MB or smaller.'
           : '';
@@ -12752,6 +12546,7 @@ function initItemTableStockTracker(tbody, items, whList, onCalc) {
 
 async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (typeof targetEl === 'function') {
     onDone = targetEl;
     targetEl = null;
@@ -12803,6 +12598,9 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
   const rDiscountPct = (rLines[0] && num(rLines[0].discount_percent)) || 0;
   const rAdj = rec ? (num(rec.adjustment) || 0) : 0;
   const rTcs = rec ? (num(rec.tcs_rate) || 0) : 0;
+  const rTdsMode = rec ? (rec.tds_mode || 'none') : 'none';
+  const rTdsRate = rec ? num(rec.tds_tax_rate || 0) : 0;
+  const rTdsSection = rec ? (rec.tds_section || '') : '';
   const rTaxPricing = rec ? (rec.tax_pricing_type || 'tax_exclusive') : 'tax_exclusive';
   const pendingFiles = [];
 
@@ -12838,7 +12636,7 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
           <option value="28" ${num(l.gst_rate) === 28 ? 'selected' : ''}>GST [28%]</option>
         </select>
       </td>
-      ${TdsEngine.renderLineCell(l, invTdsMode)}
+      ${TdsEngine.renderLineCell(l, rTdsMode)}
       <td style="width:120px;padding:10px 8px;text-align:right;font-weight:600;vertical-align:top;" class="l-amt">
         ${(l.line_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
       </td>
@@ -13021,7 +12819,7 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
                   </th>
                   <th style="width:125px;text-align:right;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;">DISCOUNT</th>
                   <th class="th-tax-explainer" data-doc-kind="invoices" style="width:140px;text-align:left;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;cursor:pointer;" title="Click for GST Rates">TAX <i class="fa-solid fa-circle-info" style="font-size:11px;color:#2563eb;"></i></th>
-                  <th class="th-tds" style="width:130px;text-align:left;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;display:${invTdsMode === 'line' ? '' : 'none'};">TDS</th>
+                  <th class="th-tds" style="width:130px;text-align:left;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;display:${rTdsMode === 'line' ? '' : 'none'};">TDS</th>
                   <th style="width:120px;text-align:right;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;">AMOUNT</th>
                   <th style="width:36px;"></th>
                 </tr>
@@ -13090,7 +12888,7 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
             </div>
 
             <!-- TDS Options -->
-            ${TdsEngine.renderTotalsSection('inv', invTdsMode, invTdsRate)}
+            ${TdsEngine.renderTotalsSection('rec', rTdsMode, rTdsRate, rTdsSection)}
 
             <!-- TCS -->
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
@@ -13168,6 +12966,7 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
   const tbody = $('#recurring-line-tbody', form);
   const byId = Object.fromEntries(items.map(it => [String(it.id), it]));
   const stockTracker = initItemTableStockTracker(tbody, items, whList, () => calcRecTotals());
+  TdsEngine.bindControls(form, 'rec', tbody.closest('table'), calcRecTotals);
 
   createSalespersonCustomDropdown($('#rec-salesperson-container', form), rSalesperson, () => {});
   const recAddrMgr = initTransactionAddressManager({
@@ -13242,6 +13041,9 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     let totalQty = 0;
     let grossTotal = 0;
     let totalRowDiscount = 0;
+    let totalLineTds = 0;
+    let eligibleTdsBase = 0;
+    const tdsMode = form.querySelector('input[name="rec_tds_mode"]:checked')?.value || 'none';
     const discPct = num($('#rec-discount-pct', form)?.value) || 0;
 
     $$('.ln-rec', tbody).forEach(tr => {
@@ -13281,6 +13083,17 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
 
       subtotal += taxable;
       totalLineTax += taxAmt;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+      if (lineTdsConfig.applicable) eligibleTdsBase += taxable;
+      const lineTds = tdsMode === 'line' && lineTdsConfig.applicable && lineTdsConfig.rate > 0
+        ? r2(taxable * lineTdsConfig.rate / 100)
+        : 0;
+      totalLineTds += lineTds;
+      const lineTdsAmt = $('.l-tds-amt', tr);
+      if (lineTdsAmt) {
+        lineTdsAmt.style.display = lineTds > 0 ? 'block' : 'none';
+        lineTdsAmt.textContent = lineTds > 0 ? `- ${inr(lineTds).replace('₹', '').trim()}` : '';
+      }
 
       const amtEl = $('.l-amt', tr);
       if (amtEl) amtEl.textContent = lineTot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -13289,15 +13102,21 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     const totalDiscount = totalRowDiscount + (discPct > 0 ? ((grossTotal - totalRowDiscount) * discPct / 100) : 0);
     const adj = num($('#rec-adj-val', form)?.value) || 0;
     const tcsRate = num($('#rec-tcs-tax', form)?.value) || 0;
-    const tcsAmt = subtotal * tcsRate / 100;
+    const tcsAmt = r2(subtotal * tcsRate / 100);
+    const txnTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.rec-tds-rate-select'));
+    const tdsAmt = tdsMode === 'line'
+      ? totalLineTds
+      : (tdsMode === 'transaction' ? r2(eligibleTdsBase * txnTdsConfig.rate / 100) : 0);
 
-    let grand = subtotal + totalLineTax + tcsAmt + adj;
+    let grand = r2(subtotal + totalLineTax + tcsAmt + adj - tdsAmt);
     grand = Math.max(0, grand);
 
     const subEl = $('#rec-subtotal-val', form);
     const discEl = $('#rec-discount-amt', form);
     const adjEl = $('#rec-adj-display', form);
     const tcsEl = $('#rec-tcs-amt', form);
+    const txnTdsEl = form.querySelector('.rec-tds-amt');
+    const lineTdsEl = form.querySelector('.rec-tds-line-amt');
     const grandEl = $('#rec-grandtotal-val', form);
     const barTot = $('#rec-bar-total-amount', form);
     const barQty = $('#rec-bar-total-qty', form);
@@ -13306,11 +13125,13 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     if (discEl) discEl.textContent = totalDiscount.toFixed(2);
     if (adjEl) adjEl.textContent = adj.toFixed(2);
     if (tcsEl) tcsEl.textContent = tcsAmt.toFixed(2);
+    if (txnTdsEl) txnTdsEl.textContent = `- ${tdsAmt.toFixed(2)}`;
+    if (lineTdsEl) lineTdsEl.textContent = `- ${totalLineTds.toFixed(2)}`;
     if (grandEl) grandEl.textContent = grand.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (barTot) barTot.textContent = inr(grand);
     if (barQty) barQty.textContent = totalQty.toFixed(2);
 
-    return { subtotal, discAmt: totalDiscount, totalLineTax, tcsAmt, adj, totalGrand: grand, totalQty };
+    return { subtotal, discAmt: totalDiscount, totalLineTax, tcsAmt, tdsAmt, adj, totalGrand: grand, totalQty };
   }
 
   tbody.addEventListener('input', e => {
@@ -13548,6 +13369,7 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
       const qVal = num($('.l-qty', tr).value) || 1;
       const rVal = num($('.l-rate', tr).value) || 0;
       const gVal = num($('.l-gst', tr).value) || 0;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
 
       const isTaxInclusive = ($('#rec-tax-pricing', form)?.value === 'tax_inclusive');
       const lineDiscVal = num($('.l-disc', tr)?.value) || 0;
@@ -13591,6 +13413,9 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
         discount_type: effectiveDiscType,
         discount: effectiveDiscVal,
         gst_rate: gVal,
+        tds_applicable: lineTdsConfig.applicable,
+        tds_rate: lineTdsConfig.rate,
+        tds_section: lineTdsConfig.section,
         line_total: lTot,
         position: idx
       });
@@ -13602,6 +13427,8 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
     }
 
     const totals = calcRecTotals();
+    const tdsMode = form.querySelector('input[name="rec_tds_mode"]:checked')?.value || 'none';
+    const txnTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.rec-tds-rate-select'));
 
     const payload = {
       customer: Number(custId),
@@ -13632,6 +13459,9 @@ async function recurringInvoiceForm(id, targetEl, onDone, extraOpts = {}) {
       status: forceDraft ? 'paused' : 'active',
       adjustment: totals.adj,
       tcs_rate: num($('#rec-tcs-tax', form)?.value) || 0,
+      tds_mode: tdsMode,
+      tds_tax_rate: tdsMode === 'transaction' ? txnTdsConfig.rate : 0,
+      tds_section: tdsMode === 'transaction' ? txnTdsConfig.section : '',
       tcs_amount: totals.tcsAmt,
       discount_percent: discPct,
       subtotal: totals.subtotal,
@@ -14551,6 +14381,7 @@ function openItemBulkActionsModal(tbody, onDone) {
 window.openItemBulkActionsModal = openItemBulkActionsModal;
 
 async function quoteForm(id, targetEl, onDone, extraOpts = {}) {
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (typeof targetEl === 'function') {
     onDone = targetEl;
     targetEl = null;
@@ -14604,6 +14435,8 @@ async function quoteForm(id, targetEl, onDone, extraOpts = {}) {
   const qTaxPricing = rec ? (rec.tax_pricing_type || 'tax_exclusive') : 'tax_exclusive';
   const qCustType = rec ? (rec.customer_type || 'b2b') : 'b2b';
   const qTdsTax = rec ? num(rec.tds_tcs_tax || 0) : 0;
+  const qTdsRate = rec ? num(rec.tds_tax_rate || (qTaxType === 'tds' ? rec.tds_tcs_tax : 0) || 0) : 0;
+  const qTdsSection = rec ? (rec.tds_section || '') : '';
   const qAdj = rec ? num(rec.adjustment || 0) : 0;
   const qAdjLabel = rec ? (rec.adjustment_label || 'Adjustment') : 'Adjustment';
   const qLines = (rec && rec.lines && rec.lines.length) ? rec.lines : [{ quantity: 1, rate: 0, discount_percent: 0, gst_rate: 0 }];
@@ -14676,6 +14509,7 @@ ${renderStockQuantityCell(l, items, whList)}
           <option value="28" ${num(l.gst_rate) === 28 ? 'selected' : ''}>GST [28%]</option>
         </select>
       </td>
+      ${TdsEngine.renderLineCell(l, qTdsMode)}
       <td style="width:100px;padding:10px 8px;text-align:right;font-weight:600;vertical-align:top;" class="l-amt">
         ${(l.line_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
       </td>
@@ -15158,8 +14992,8 @@ ${renderStockQuantityCell(l, items, whList)}
               <span id="q-subtotal-val" style="font-size:16px;font-weight:700;">0.00</span>
             </div>
 
-            ${TdsEngine.renderTotalsSection('q', qTdsMode, qTdsTax)}
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+            ${TdsEngine.renderTotalsSection('q', qTdsMode, qTdsRate, qTdsSection)}
+            <div id="q-legacy-tax-row" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
               <div style="display:flex;align-items:center;gap:14px;">
                 <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-weight:500;font-size:13px;">
                   <input type="radio" name="tax_type" value="tds" ${qTaxType === 'tds' ? 'checked' : ''}> TDS
@@ -15452,6 +15286,11 @@ ${renderStockQuantityCell(l, items, whList)}
     let subtotal = 0;
     let totalTax = 0;
     let totalQty = 0;
+    let totalLineTds = 0;
+    let eligibleTdsBase = 0;
+    const taxType = form.querySelector('input[name="tax_type"]:checked')?.value || 'tds';
+    const tdsMode = form.querySelector('input[name="q_tds_mode"]:checked')?.value || 'none';
+    const tdsTable = tbody.closest('table');
 
     $$('.ln-quote', tbody).forEach(tr => {
       const q = num($('.l-qty', tr).value) || 0;
@@ -15486,24 +15325,62 @@ ${renderStockQuantityCell(l, items, whList)}
 
       subtotal += taxable;
       totalTax += taxAmt;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+      if (lineTdsConfig.applicable) eligibleTdsBase += taxable;
+      const lineTds = taxType === 'tds' && tdsMode === 'line' && lineTdsConfig.applicable && lineTdsConfig.rate > 0
+        ? r2(taxable * lineTdsConfig.rate / 100)
+        : 0;
+      totalLineTds += lineTds;
+      const lineTdsAmt = $('.l-tds-amt', tr);
+      if (lineTdsAmt) {
+        lineTdsAmt.style.display = lineTds > 0 ? 'block' : 'none';
+        lineTdsAmt.textContent = lineTds > 0 ? `- ${inr(lineTds).replace('₹', '').trim()}` : '';
+      }
 
       const amtEl = $('.l-amt', tr);
       if (amtEl) amtEl.textContent = lineTot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     });
 
-    const taxType = form.querySelector('input[name="tax_type"]:checked')?.value || 'tds';
-    const tdsRate = num($('#q-tds-tax', form).value) || 0;
-    const tdsAmt = r2(subtotal * (tdsRate / 100));
+    const transactionTds = TdsEngine.getSelectedTax(form.querySelector('.q-tds-rate-select'));
+    const tdsAmt = taxType !== 'tds' ? 0 : (
+      tdsMode === 'line' ? totalLineTds :
+      (tdsMode === 'transaction' ? r2(eligibleTdsBase * transactionTds.rate / 100) : 0)
+    );
+    const tcsRate = num($('#q-tds-tax', form).value) || 0;
+    const tcsAmt = taxType === 'tcs' ? r2(subtotal * tcsRate / 100) : 0;
     const tdsDisplay = $('#q-tds-amt', form);
-    if (tdsDisplay) tdsDisplay.textContent = (taxType === 'tds' ? '- ' : '+ ') + inr(tdsAmt).replace('₹', '').trim();
+    if (tdsDisplay) {
+      tdsDisplay.textContent = (taxType === 'tcs' ? '+ ' : '- ') + inr(taxType === 'tcs' ? tcsAmt : tdsAmt).replace('₹', '').trim();
+    }
+
+    const lineMode = taxType === 'tds' && tdsMode === 'line';
+    const txnBox = form.querySelector('.q-tds-txn-box');
+    const lineBox = form.querySelector('.q-tds-line-box');
+    if (txnBox) txnBox.style.display = taxType === 'tds' && tdsMode === 'transaction' ? 'flex' : 'none';
+    if (lineBox) lineBox.style.display = lineMode ? 'flex' : 'none';
+    if (tdsTable) {
+      tdsTable.querySelectorAll('.th-tds, .td-tds').forEach(cell => { cell.style.display = lineMode ? '' : 'none'; });
+      tdsTable.querySelectorAll('.td-tds').forEach(cell => {
+        const applicable = cell.querySelector('.l-tds-applicable');
+        const rate = cell.querySelector('.l-tds');
+        if (applicable) applicable.disabled = !lineMode;
+        if (rate) rate.disabled = !lineMode || !applicable || !applicable.checked;
+      });
+      if (!lineMode) tdsTable.querySelectorAll('.l-tds-amt').forEach(amount => { amount.style.display = 'none'; });
+    }
+    form.querySelectorAll('input[name="q_tds_mode"]').forEach(radio => { radio.disabled = taxType !== 'tds'; });
+    const legacyTaxRow = $('#q-legacy-tax-row', form);
+    if (legacyTaxRow) legacyTaxRow.style.display = taxType === 'tcs' ? 'flex' : 'none';
+    const lineTdsTotal = form.querySelector('.q-tds-line-amt');
+    if (lineTdsTotal) lineTdsTotal.textContent = `- ${inr(totalLineTds).replace('₹', '').trim()}`;
+    const txnTdsTotal = form.querySelector('.q-tds-amt');
+    if (txnTdsTotal) txnTdsTotal.textContent = `- ${inr(tdsAmt).replace('₹', '').trim()}`;
 
     const adjVal = num($('#q-adj-val', form).value) || 0;
     const adjDisplay = $('#q-adj-display', form);
     if (adjDisplay) adjDisplay.textContent = adjVal.toFixed(2);
 
-    let grand = subtotal + totalTax;
-    if (taxType === 'tds') grand -= tdsAmt;
-    else grand += tdsAmt;
+    let grand = subtotal + totalTax + tcsAmt - tdsAmt;
     grand += adjVal;
     grand = Math.max(0, r2(grand));
 
@@ -15517,7 +15394,7 @@ ${renderStockQuantityCell(l, items, whList)}
     if (barTot) barTot.textContent = inr(grand);
     if (barQty) barQty.textContent = totalQty.toFixed(2);
 
-    return { subtotal, totalTax, grand, totalQty };
+    return { subtotal, totalTax, tdsAmt, tcsAmt, grand, totalQty };
   }
 
   tbody.addEventListener('input', e => {
@@ -15816,6 +15693,7 @@ ${renderStockQuantityCell(l, items, whList)}
       const dVal = num($('.l-disc', tr).value) || 0;
       const gVal = num($('.l-gst', tr).value) || 0;
       const discType = $('.l-disc-type', tr).value || 'percent';
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
 
       let taxable = qVal * rVal;
       let discAmt = 0;
@@ -15842,6 +15720,9 @@ ${renderStockQuantityCell(l, items, whList)}
         discount_type: discType,
         discount: dVal,
         gst_rate: gVal,
+        tds_applicable: lineTdsConfig.applicable,
+        tds_rate: lineTdsConfig.rate,
+        tds_section: lineTdsConfig.section,
         line_total: lTot,
         position: idx
       });
@@ -15854,6 +15735,11 @@ ${renderStockQuantityCell(l, items, whList)}
 
     const totals = calcQuote();
     const custObj = parties.find(p => String(p.id) === String(custId));
+    const taxType = form.querySelector('input[name="tax_type"]:checked')?.value || 'tds';
+    const selectedTdsMode = form.querySelector('input[name="q_tds_mode"]:checked')?.value || 'none';
+    const quoteTdsMode = taxType === 'tds' ? selectedTdsMode : 'none';
+    const quoteTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.q-tds-rate-select'));
+    const quoteTdsRate = quoteTdsMode === 'transaction' ? quoteTdsConfig.rate : 0;
 
     const payload = {
       customer: Number(custId),
@@ -15876,10 +15762,11 @@ ${renderStockQuantityCell(l, items, whList)}
       subject: ($('#q-subject', form)?.value || '').trim(),
       notes: $('#q-notes', form).value.trim(),
       terms: $('#q-terms', form).value.trim(),
-      tax_type: form.querySelector('input[name="tax_type"]:checked')?.value || 'tds',
-      tds_tcs_tax: num($('#q-tds-tax', form).value) || 0,
-      tds_mode: form.querySelector('input[name="q_tds_mode"]:checked')?.value || 'none',
-      tds_tax_rate: (form.querySelector('input[name="q_tds_mode"]:checked')?.value === 'transaction') ? (num(form.querySelector('.q-tds-rate-select')?.value) || 0) : 0,
+      tax_type: taxType,
+      tds_tcs_tax: taxType === 'tcs' ? (num($('#q-tds-tax', form).value) || 0) : quoteTdsRate,
+      tds_mode: quoteTdsMode,
+      tds_tax_rate: quoteTdsRate,
+      tds_section: quoteTdsMode === 'transaction' ? quoteTdsConfig.section : '',
       adjustment: num($('#q-adj-val', form).value) || 0,
       adjustment_label: ($('#q-adj-label', form)?.value || 'Adjustment').trim(),
       signature_data: $('#q-signature-data', form)?.value || '',
@@ -15977,6 +15864,7 @@ window.quoteForm = quoteForm;
 
 async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (typeof targetEl === 'function') {
     extraOpts = onDone || {};
     onDone = targetEl;
@@ -16044,6 +15932,7 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
   const soCustType = rec ? (rec.customer_type || 'b2b') : (srcQuote ? (srcQuote.customer_type || 'b2b') : 'b2b');
   const soTdsMode = rec ? (rec.tds_mode || 'none') : (srcQuote ? (srcQuote.tds_mode || 'none') : 'none');
   const soTdsRate = rec ? num(rec.tds_tax_rate || 0) : (srcQuote ? num(srcQuote.tds_tax_rate || 0) : 0);
+  const soTdsSection = rec ? (rec.tds_section || '') : (srcQuote ? (srcQuote.tds_section || '') : '');
   const soLines = (rec && rec.lines && rec.lines.length) ? rec.lines : ((srcQuote && srcQuote.lines && srcQuote.lines.length) ? srcQuote.lines : [{ quantity: 1, rate: 0, discount_percent: 0, gst_rate: 18 }]);
   const pendingFiles = [];
 
@@ -16281,7 +16170,7 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 <span id="so-subtotal-val" style="font-weight:600;color:#0f172a;">0.00</span>
               </div>
               <div id="so-tax-rows" style="display:flex;flex-direction:column;gap:8px;"></div>
-              ${TdsEngine.renderTotalsSection('so', soTdsMode, soTdsRate)}
+              ${TdsEngine.renderTotalsSection('so', soTdsMode, soTdsRate, soTdsSection)}
               <div style="border-top:2px solid #0f172a;padding-top:12px;margin-top:4px;display:flex;justify-content:space-between;align-items:baseline;">
                 <span style="font-size:16px;font-weight:700;color:#0f172a;">Total (₹)</span>
                 <span id="so-grandtotal-val" style="font-size:22px;font-weight:800;color:#0f172a;">0.00</span>
@@ -16346,6 +16235,9 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
     let subtotal = 0;
     let totalTax = 0;
     let totalQty = 0;
+    let totalLineTds = 0;
+    let eligibleTdsBase = 0;
+    const tdsMode = form.querySelector('input[name="so_tds_mode"]:checked')?.value || 'none';
 
     $$('.ln-so', tbody).forEach(tr => {
       const q = num($('.l-qty', tr).value) || 0;
@@ -16380,6 +16272,17 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
 
       subtotal += taxable;
       totalTax += taxAmt;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+      if (lineTdsConfig.applicable) eligibleTdsBase += taxable;
+      const lineTds = tdsMode === 'line' && lineTdsConfig.applicable && lineTdsConfig.rate > 0
+        ? r2(taxable * lineTdsConfig.rate / 100)
+        : 0;
+      totalLineTds += lineTds;
+      const lineTdsAmt = $('.l-tds-amt', tr);
+      if (lineTdsAmt) {
+        lineTdsAmt.style.display = lineTds > 0 ? 'block' : 'none';
+        lineTdsAmt.textContent = lineTds > 0 ? `- ${inr(lineTds).replace('₹', '').trim()}` : '';
+      }
 
       const amtEl = $('.l-amt', tr);
       if (amtEl) amtEl.textContent = lineTot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16415,10 +16318,18 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
       }
     }
 
-    const grand = subtotal + totalTax;
+    const txnTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.so-tds-rate-select'));
+    const tdsAmt = tdsMode === 'line'
+      ? totalLineTds
+      : (tdsMode === 'transaction' ? r2(eligibleTdsBase * txnTdsConfig.rate / 100) : 0);
+    const txnTdsEl = form.querySelector('.so-tds-amt');
+    const lineTdsEl = form.querySelector('.so-tds-line-amt');
+    if (txnTdsEl) txnTdsEl.textContent = `- ${tdsAmt.toFixed(2)}`;
+    if (lineTdsEl) lineTdsEl.textContent = `- ${totalLineTds.toFixed(2)}`;
+    const grand = Math.max(0, r2(subtotal + totalTax - tdsAmt));
     const grandEl = $('#so-grandtotal-val', form);
     if (grandEl) grandEl.textContent = inr(grand).replace('₹', '').trim();
-    return { subtotal, totalTax, grand, totalQty };
+    return { subtotal, totalTax, tdsAmt, grand, totalQty };
   }
 
   $('#btn-so-close-x', target)?.addEventListener('click', () => {
@@ -16630,6 +16541,7 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
       }
       const discVal = num($('.l-disc', tr).value) || 0;
       const discType = $('.l-disc-type', tr)?.value || 'percent';
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
       lines.push({
         item: itVal || null,
         warehouse: $('.l-wh-select', tr)?.value || null,
@@ -16643,7 +16555,10 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
         discount_amount: discType === 'amount' ? discVal : 0,
         discount_type: discType,
         discount: discVal,
-        gst_rate: num($('.l-gst', tr).value) || 0
+        gst_rate: num($('.l-gst', tr).value) || 0,
+        tds_applicable: lineTdsConfig.applicable,
+        tds_rate: lineTdsConfig.rate,
+        tds_section: lineTdsConfig.section
       });
     });
 
@@ -16652,6 +16567,8 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
       return;
     }
 
+    const soTdsModeValue = form.querySelector('input[name="so_tds_mode"]:checked')?.value || 'none';
+    const soTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.so-tds-rate-select'));
     const payload = {
       ...soAddrMgr.getAddressPayload(),
       customer: custId,
@@ -16681,8 +16598,9 @@ async function salesOrderForm(id, targetEl, onDone, extraOpts = {}) {
       signature_title: $('#so-signature-title', form)?.value || '',
       source_quote: srcQuote ? srcQuote.id : (rec ? rec.source_quote_id : null),
       custom_fields_data: collectCustomFieldsData(form),
-      tds_mode: form.querySelector('input[name="so_tds_mode"]:checked')?.value || 'none',
-      tds_tax_rate: (form.querySelector('input[name="so_tds_mode"]:checked')?.value === 'transaction') ? (num(form.querySelector('.so-tds-rate-select')?.value) || 0) : 0,
+      tds_mode: soTdsModeValue,
+      tds_tax_rate: soTdsModeValue === 'transaction' ? soTdsConfig.rate : 0,
+      tds_section: soTdsModeValue === 'transaction' ? soTdsConfig.section : '',
       lines: lines
     };
 
@@ -16747,6 +16665,7 @@ window.soForm = salesOrderForm;
 
 async function billForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (typeof targetEl === 'function') {
     extraOpts = onDone || {};
     onDone = targetEl;
@@ -16803,6 +16722,7 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
   const billCustType = rec ? (rec.customer_type || 'registered') : (srcPO ? (srcPO.customer_type || 'registered') : vendorCustomerType(selectedBillVendor));
   const billTdsMode = rec ? (rec.tds_mode || 'none') : (srcPO ? (srcPO.tds_mode || 'none') : 'none');
   const billTdsRate = rec ? num(rec.tds_tax_rate || 0) : (srcPO ? num(srcPO.tds_tax_rate || 0) : 0);
+  const billTdsSection = rec ? (rec.tds_section || '') : (srcPO ? (srcPO.tds_section || '') : '');
   const billLines = (rec && rec.lines && rec.lines.length) ? rec.lines : ((srcPO && srcPO.lines && srcPO.lines.length) ? srcPO.lines : [{ quantity: 1, rate: 0, discount_percent: 0, gst_rate: 18 }]);
 
   const rowHtml = (l = {}) => `
@@ -17055,7 +16975,7 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
                 <span id="bill-subtotal-val" style="font-weight:600;color:#0f172a;">0.00</span>
               </div>
               <div id="bill-tax-rows" style="display:flex;flex-direction:column;gap:8px;"></div>
-              ${TdsEngine.renderTotalsSection('bill', billTdsMode, billTdsRate)}
+              ${TdsEngine.renderTotalsSection('bill', billTdsMode, billTdsRate, billTdsSection)}
               <div style="border-top:2px solid #0f172a;padding-top:12px;margin-top:4px;display:flex;justify-content:space-between;align-items:baseline;">
                 <span style="font-size:16px;font-weight:700;color:#0f172a;">Total (₹)</span>
                 <span id="bill-grandtotal-val" style="font-size:22px;font-weight:800;color:#0f172a;">0.00</span>
@@ -17146,6 +17066,9 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
     let subtotal = 0;
     let totalTax = 0;
     let totalQty = 0;
+    let totalLineTds = 0;
+    let eligibleTdsBase = 0;
+    const tdsMode = form.querySelector('input[name="bill_tds_mode"]:checked')?.value || 'none';
 
     $$('.ln-bill', tbody).forEach(tr => {
       const q = num($('.l-qty', tr).value) || 0;
@@ -17180,6 +17103,17 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
 
       subtotal += taxable;
       totalTax += taxAmt;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+      if (lineTdsConfig.applicable) eligibleTdsBase += taxable;
+      const lineTds = tdsMode === 'line' && lineTdsConfig.applicable && lineTdsConfig.rate > 0
+        ? r2(taxable * lineTdsConfig.rate / 100)
+        : 0;
+      totalLineTds += lineTds;
+      const lineTdsAmt = $('.l-tds-amt', tr);
+      if (lineTdsAmt) {
+        lineTdsAmt.style.display = lineTds > 0 ? 'block' : 'none';
+        lineTdsAmt.textContent = lineTds > 0 ? `- ${inr(lineTds).replace('₹', '').trim()}` : '';
+      }
 
       const amtEl = $('.l-amt', tr);
       if (amtEl) amtEl.textContent = lineTot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -17215,10 +17149,18 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
       }
     }
 
-    const grand = subtotal + totalTax;
+    const txnTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.bill-tds-rate-select'));
+    const tdsAmt = tdsMode === 'line'
+      ? totalLineTds
+      : (tdsMode === 'transaction' ? r2(eligibleTdsBase * txnTdsConfig.rate / 100) : 0);
+    const txnTdsEl = form.querySelector('.bill-tds-amt');
+    const lineTdsEl = form.querySelector('.bill-tds-line-amt');
+    if (txnTdsEl) txnTdsEl.textContent = `- ${tdsAmt.toFixed(2)}`;
+    if (lineTdsEl) lineTdsEl.textContent = `- ${totalLineTds.toFixed(2)}`;
+    const grand = Math.max(0, r2(subtotal + totalTax - tdsAmt));
     const grandEl = $('#bill-grandtotal-val', form);
     if (grandEl) grandEl.textContent = inr(grand).replace('₹', '').trim();
-    return { subtotal, totalTax, grand, totalQty };
+    return { subtotal, totalTax, tdsAmt, grand, totalQty };
   }
 
   $('#btn-bill-close-x', target)?.addEventListener('click', () => {
@@ -17401,6 +17343,7 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
       }
       const discVal = num($('.l-disc', tr).value) || 0;
       const discType = $('.l-disc-type', tr)?.value || 'percent';
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
       lines.push({
         item: itVal || null,
         warehouse: $('.l-wh-select', tr)?.value || null,
@@ -17414,7 +17357,10 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
         discount_amount: discType === 'amount' ? discVal : 0,
         discount_type: discType,
         discount: discVal,
-        gst_rate: num($('.l-gst', tr).value) || 0
+        gst_rate: num($('.l-gst', tr).value) || 0,
+        tds_applicable: lineTdsConfig.applicable,
+        tds_rate: lineTdsConfig.rate,
+        tds_section: lineTdsConfig.section
       });
     });
 
@@ -17423,6 +17369,8 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
       return;
     }
 
+    const billTdsModeValue = form.querySelector('input[name="bill_tds_mode"]:checked')?.value || 'none';
+    const billTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.bill-tds-rate-select'));
     const payload = {
       ...billAddrMgr.getAddressPayload(),
       vendor: venId,
@@ -17450,8 +17398,9 @@ async function billForm(id, targetEl, onDone, extraOpts = {}) {
       signature_title: $('#bill-signature-title', form)?.value || '',
       source_purchase_order: srcPO ? srcPO.id : (rec ? rec.source_purchase_order_id : null),
       custom_fields_data: collectCustomFieldsData(form),
-      tds_mode: form.querySelector('input[name="bill_tds_mode"]:checked')?.value || 'none',
-      tds_tax_rate: (form.querySelector('input[name="bill_tds_mode"]:checked')?.value === 'transaction') ? (num(form.querySelector('.bill-tds-rate-select')?.value) || 0) : 0,
+      tds_mode: billTdsModeValue,
+      tds_tax_rate: billTdsModeValue === 'transaction' ? billTdsConfig.rate : 0,
+      tds_section: billTdsModeValue === 'transaction' ? billTdsConfig.section : '',
       lines: lines
     };
 
@@ -17506,6 +17455,7 @@ window.billForm = billForm;
 
 async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (typeof targetEl === 'function') {
     extraOpts = onDone || {};
     onDone = targetEl;
@@ -17551,6 +17501,7 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
   const poCustType = rec ? (rec.customer_type || 'registered') : vendorCustomerType(selectedPoVendor);
   const poTdsMode = rec ? (rec.tds_mode || 'none') : 'none';
   const poTdsRate = rec ? num(rec.tds_tax_rate || 0) : 0;
+  const poTdsSection = rec ? (rec.tds_section || '') : '';
   const poLines = (rec && rec.lines && rec.lines.length) ? rec.lines : [{ quantity: 1, rate: 0, discount_percent: 0, gst_rate: 18 }];
 
   const rowHtml = (l = {}) => `
@@ -17784,7 +17735,7 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
                 <span id="po-subtotal-val" style="font-weight:600;color:#0f172a;">0.00</span>
               </div>
               <div id="po-tax-rows" style="display:flex;flex-direction:column;gap:8px;"></div>
-              ${TdsEngine.renderTotalsSection('po', poTdsMode, poTdsRate)}
+              ${TdsEngine.renderTotalsSection('po', poTdsMode, poTdsRate, poTdsSection)}
               <div style="border-top:2px solid #0f172a;padding-top:12px;margin-top:4px;display:flex;justify-content:space-between;align-items:baseline;">
                 <span style="font-size:16px;font-weight:700;color:#0f172a;">Total (₹)</span>
                 <span id="po-grandtotal-val" style="font-size:22px;font-weight:800;color:#0f172a;">0.00</span>
@@ -17846,6 +17797,9 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
     let subtotal = 0;
     let totalTax = 0;
     let totalQty = 0;
+    let totalLineTds = 0;
+    let eligibleTdsBase = 0;
+    const tdsMode = form.querySelector('input[name="po_tds_mode"]:checked')?.value || 'none';
 
     $$('.ln-po', tbody).forEach(tr => {
       const q = num($('.l-qty', tr).value) || 0;
@@ -17880,6 +17834,17 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
 
       subtotal += taxable;
       totalTax += taxAmt;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+      if (lineTdsConfig.applicable) eligibleTdsBase += taxable;
+      const lineTds = tdsMode === 'line' && lineTdsConfig.applicable && lineTdsConfig.rate > 0
+        ? r2(taxable * lineTdsConfig.rate / 100)
+        : 0;
+      totalLineTds += lineTds;
+      const lineTdsAmt = $('.l-tds-amt', tr);
+      if (lineTdsAmt) {
+        lineTdsAmt.style.display = lineTds > 0 ? 'block' : 'none';
+        lineTdsAmt.textContent = lineTds > 0 ? `- ${inr(lineTds).replace('₹', '').trim()}` : '';
+      }
 
       const amtEl = $('.l-amt', tr);
       if (amtEl) amtEl.textContent = lineTot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -17915,10 +17880,18 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
       }
     }
 
-    const grand = subtotal + totalTax;
+    const txnTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.po-tds-rate-select'));
+    const tdsAmt = tdsMode === 'line'
+      ? totalLineTds
+      : (tdsMode === 'transaction' ? r2(eligibleTdsBase * txnTdsConfig.rate / 100) : 0);
+    const txnTdsEl = form.querySelector('.po-tds-amt');
+    const lineTdsEl = form.querySelector('.po-tds-line-amt');
+    if (txnTdsEl) txnTdsEl.textContent = `- ${tdsAmt.toFixed(2)}`;
+    if (lineTdsEl) lineTdsEl.textContent = `- ${totalLineTds.toFixed(2)}`;
+    const grand = Math.max(0, r2(subtotal + totalTax - tdsAmt));
     const grandEl = $('#po-grandtotal-val', form);
     if (grandEl) grandEl.textContent = inr(grand).replace('₹', '').trim();
-    return { subtotal, totalTax, grand, totalQty };
+    return { subtotal, totalTax, tdsAmt, grand, totalQty };
   }
 
   $('#btn-po-close-x', target)?.addEventListener('click', () => {
@@ -18122,6 +18095,7 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
       }
       const discVal = num($('.l-disc', tr).value) || 0;
       const discType = $('.l-disc-type', tr)?.value || 'percent';
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
       lines.push({
         item: itVal || null,
         warehouse: $('.l-wh-select', tr)?.value || null,
@@ -18135,7 +18109,10 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
         discount_amount: discType === 'amount' ? discVal : 0,
         discount_type: discType,
         discount: discVal,
-        gst_rate: num($('.l-gst', tr).value) || 0
+        gst_rate: num($('.l-gst', tr).value) || 0,
+        tds_applicable: lineTdsConfig.applicable,
+        tds_rate: lineTdsConfig.rate,
+        tds_section: lineTdsConfig.section
       });
     });
 
@@ -18144,6 +18121,8 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
       return;
     }
 
+    const poTdsModeValue = form.querySelector('input[name="po_tds_mode"]:checked')?.value || 'none';
+    const poTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.po-tds-rate-select'));
     const payload = {
       ...poAddrMgr.getAddressPayload(),
       vendor: venId,
@@ -18168,8 +18147,9 @@ async function purchaseOrderForm(id, targetEl, onDone, extraOpts = {}) {
       signed_by: $('#po-signed-by', form)?.value || '',
       signature_title: $('#po-signature-title', form)?.value || '',
       custom_fields_data: collectCustomFieldsData(form),
-      tds_mode: form.querySelector('input[name="po_tds_mode"]:checked')?.value || 'none',
-      tds_tax_rate: (form.querySelector('input[name="po_tds_mode"]:checked')?.value === 'transaction') ? (num(form.querySelector('.po-tds-rate-select')?.value) || 0) : 0,
+      tds_mode: poTdsModeValue,
+      tds_tax_rate: poTdsModeValue === 'transaction' ? poTdsConfig.rate : 0,
+      tds_section: poTdsModeValue === 'transaction' ? poTdsConfig.section : '',
       lines: lines
     };
 
@@ -18229,6 +18209,7 @@ window.importStatementModal = importStatementModal;
 
 async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
   ensureTransactionCardStyles();
+  if (!(await TdsEngine.loadConfiguration())) return;
   if (typeof targetEl === 'function') {
     extraOpts = onDone || {};
     onDone = targetEl;
@@ -18286,6 +18267,9 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
   const invTaxPricing = rec ? (rec.tax_pricing_type || 'tax_exclusive') : (srcQuote ? (srcQuote.tax_pricing_type || 'tax_exclusive') : (srcSO ? (srcSO.tax_pricing_type || 'tax_exclusive') : 'tax_exclusive'));
   const invAdj = rec ? (num(rec.adjustment) || 0) : 0;
   const invTcs = rec ? (num(rec.tcs_rate) || 0) : 0;
+  const invTdsMode = rec ? (rec.tds_mode || 'none') : (srcQuote ? (srcQuote.tds_mode || 'none') : (srcSO ? (srcSO.tds_mode || 'none') : 'none'));
+  const invTdsRate = rec ? num(rec.tds_tax_rate || 0) : (srcQuote ? num(srcQuote.tds_tax_rate || 0) : (srcSO ? num(srcSO.tds_tax_rate || 0) : 0));
+  const invTdsSection = rec ? (rec.tds_section || '') : (srcQuote ? (srcQuote.tds_section || '') : (srcSO ? (srcSO.tds_section || '') : ''));
   const pendingFiles = [];
 
   const rowHtml = (l = {}) => `
@@ -18311,7 +18295,7 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
       </td>
       ${renderDiscountCell(l)}
       <td style="width:160px;padding:10px 8px;vertical-align:top;">
-        <select class="in l-gst" aria-label="TDS" style="width:100%;">
+        <select class="in l-gst" aria-label="GST rate" style="width:100%;">
           <option value="0">Select a Tax</option>
           <option value="0" ${num(l.gst_rate) === 0 ? 'selected' : ''}>GST [0%]</option>
           <option value="5" ${num(l.gst_rate) === 5 ? 'selected' : ''}>GST [5%]</option>
@@ -18320,6 +18304,7 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
           <option value="28" ${num(l.gst_rate) === 28 ? 'selected' : ''}>GST [28%]</option>
         </select>
       </td>
+      ${TdsEngine.renderLineCell(l, invTdsMode)}
       <td style="width:120px;padding:10px 8px;text-align:right;font-weight:600;vertical-align:top;" class="l-amt">
         ${(l.line_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
       </td>
@@ -18477,7 +18462,8 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
                     RATE <i class="fa-solid fa-calculator" style="font-size:11px;color:#64748b;margin-left:2px;"></i>
                   </th>
                   <th style="width:125px;text-align:right;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;">DISCOUNT</th>
-                  <th style="width:160px;text-align:left;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;">TDS</th>
+                  <th style="width:160px;text-align:left;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;">TAX</th>
+                  <th class="th-tds" style="width:150px;text-align:left;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;display:${invTdsMode === 'line' ? '' : 'none'};">TDS</th>
                   <th style="width:120px;text-align:right;padding:10px 12px;font-size:11.5px;font-weight:600;color:#64748b;letter-spacing:0.5px;">AMOUNT</th>
                   <th style="width:36px;"></th>
                 </tr>
@@ -18532,6 +18518,8 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
                 <span id="inv-discount-amt" style="font-weight:600;min-width:65px;text-align:right;color:#0f172a;font-size:13px;">0.00</span>
               </div>
             </div>
+
+            ${TdsEngine.renderTotalsSection('inv', invTdsMode, invTdsRate, invTdsSection)}
 
             <!-- Adjustment -->
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
@@ -18686,6 +18674,8 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
     const isTaxInclusive = ($('#inv-tax-pricing', form)?.value === 'tax_inclusive');
     let subtotal = 0;
     let totalLineTax = 0;
+    let totalLineTds = 0;
+    let eligibleTdsBase = 0;
     let totalQty = 0;
     let grossTotal = 0;
     let totalRowDiscount = 0;
@@ -18727,51 +18717,31 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
       }
       subtotal += lineTaxable;
       totalLineTax += lineTax;
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
+      if (lineTdsConfig.applicable) eligibleTdsBase += lineTaxable;
+      const lineTds = form.querySelector('input[name="inv_tds_mode"]:checked')?.value === 'line' &&
+        lineTdsConfig.applicable && lineTdsConfig.rate > 0
+        ? r2(lineTaxable * lineTdsConfig.rate / 100)
+        : 0;
+      totalLineTds += lineTds;
+      const lTdsAmtEl = $('.l-tds-amt', tr);
+      if (lTdsAmtEl) {
+        lTdsAmtEl.style.display = lineTds > 0 ? 'block' : 'none';
+        lTdsAmtEl.textContent = lineTds > 0 ? `- ${inr(lineTds).replace('₹', '').trim()}` : '';
+      }
 
       $('.l-amt', tr).textContent = lineTot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     });
 
     const tdsMode = form.querySelector('input[name="inv_tds_mode"]:checked')?.value || 'none';
-    let totalLineTds = 0;
-    $$('.ln-invoice', tbody).forEach(tr => {
-      const q = num($('.l-qty', tr).value) || 0;
-      const r = num($('.l-rate', tr).value) || 0;
-      const discVal = num($('.l-disc', tr)?.value) || 0;
-      const discType = $('.l-disc-type', tr)?.value || 'percent';
-      const gross = q * r;
-      const dAmt = discType === 'amount' ? Math.min(gross, Math.max(0, discVal)) : (gross * Math.min(100, Math.max(0, discVal)) / 100);
-      const net = Math.max(0, gross - dAmt);
-      const dLine = discPct > 0 ? (net * (100 - discPct) / 100) : net;
-      const gst = num($('.l-gst', tr).value) || 0;
-      const isTaxInc = ($('#inv-tax-pricing', form)?.value === 'tax_inclusive');
-      const lineTaxable = (isTaxInc && gst > 0) ? r2(dLine / (1 + gst / 100)) : r2(dLine);
-
-      if (tdsMode === 'line') {
-        const lTdsRate = num($('.l-tds', tr)?.value) || 0;
-        let lineTds = 0;
-        if (lTdsRate > 0) {
-          lineTds = r2(lineTaxable * (lTdsRate / 100));
-        }
-        totalLineTds += lineTds;
-        const lAmtEl = $('.l-tds-amt', tr);
-        if (lAmtEl) {
-          lAmtEl.style.display = lineTds > 0 ? 'block' : 'none';
-          lAmtEl.textContent = lineTds > 0 ? `- ₹${inr(lineTds).replace('₹', '').trim()}` : '';
-        }
-      } else {
-        const lAmtEl = $('.l-tds-amt', tr);
-        if (lAmtEl) lAmtEl.style.display = 'none';
-      }
-    });
-
     let finalTdsDeduction = 0;
     if (tdsMode === 'line') {
       finalTdsDeduction = totalLineTds;
       const lineAmtEl = form.querySelector('.inv-tds-line-amt');
       if (lineAmtEl) lineAmtEl.textContent = `- ${inr(totalLineTds).replace('₹', '').trim()}`;
     } else if (tdsMode === 'transaction') {
-      const txnRate = num(form.querySelector('.inv-tds-rate-select')?.value) || 0;
-      finalTdsDeduction = r2(subtotal * (txnRate / 100));
+      const txnConfig = TdsEngine.getSelectedTax(form.querySelector('.inv-tds-rate-select'));
+      finalTdsDeduction = r2(eligibleTdsBase * (txnConfig.rate / 100));
       const txnAmtEl = form.querySelector('.inv-tds-amt');
       if (txnAmtEl) txnAmtEl.textContent = `- ${inr(finalTdsDeduction).replace('₹', '').trim()}`;
     }
@@ -19087,6 +19057,7 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
       }
       const effectiveDiscVal = lineDiscVal > 0 ? lineDiscVal : discPct;
       const effectiveDiscType = lineDiscVal > 0 ? lineDiscType : 'percent';
+      const lineTdsConfig = TdsEngine.getLineTaxConfig(tr);
       lines.push({
         item: itVal || null,
         warehouse: $('.l-wh-select', tr)?.value || null,
@@ -19100,7 +19071,10 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
         discount_amount: effectiveDiscType === 'amount' ? effectiveDiscVal : 0,
         discount_type: effectiveDiscType,
         discount: effectiveDiscVal,
-        gst_rate: num($('.l-gst', tr).value) || 0
+        gst_rate: num($('.l-gst', tr).value) || 0,
+        tds_applicable: lineTdsConfig.applicable,
+        tds_rate: lineTdsConfig.rate,
+        tds_section: lineTdsConfig.section
       });
     });
 
@@ -19118,6 +19092,8 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
     }
 
     const totals = calcInvoice();
+    const invTdsModeValue = form.querySelector('input[name="inv_tds_mode"]:checked')?.value || 'none';
+    const invTdsConfig = TdsEngine.getSelectedTax(form.querySelector('.inv-tds-rate-select'));
 
     const payload = {
       ...invAddrMgr.getAddressPayload(),
@@ -19141,6 +19117,9 @@ async function invoiceForm(id, targetEl, onDone, extraOpts = {}) {
       adjustment: totals.adj,
       tcs_rate: num($('#inv-tcs-tax', form)?.value) || 0,
       tcs_amount: totals.tcsAmt,
+      tds_mode: invTdsModeValue,
+      tds_tax_rate: invTdsModeValue === 'transaction' ? invTdsConfig.rate : 0,
+      tds_section: invTdsModeValue === 'transaction' ? invTdsConfig.section : '',
       discount_percent: discPct,
       subtotal: totals.subtotal,
       total: totals.totalGrand,

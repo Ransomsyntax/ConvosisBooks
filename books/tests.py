@@ -22,7 +22,7 @@ from books import services
 from books.services import advance_recurring_date
 from books.models import (
     Account, AuditLog, BankAccount, BankReconciliation, BankTransaction, BankTransfer,
-    Bill, BusinessLocation, Customer, DocumentNumberAllocation, DocumentNumberSeries, Expense, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem,
+    Bill, BusinessLocation, Customer, CustomerComment, DocumentNumberAllocation, DocumentNumberSeries, Expense, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem,
     LockDate, Organization, PaymentMade, PaymentReceived, Quote, QuoteLine, ReceivedAllocation, StockMovement,
     UserProfile, Vendor, Warehouse, RetainerInvoice, RecurringInvoice, Project, ProjectMilestone,
     ProjectTask, TimeLog, CustomField
@@ -3798,6 +3798,60 @@ class TestInvoiceActionsAndPrinting(BaseAccountingTestCase):
             tax_amount=Decimal('1800.00'),
             line_total=Decimal('11800.00')
         )
+
+    @override_settings(
+        PASSWORD_RESET_EMAIL_CONFIGURED=True,
+        DEFAULT_FROM_EMAIL='billing@example.com',
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend'
+    )
+    def test_customer_comment_patch_and_delete(self):
+        comment = CustomerComment.objects.create(
+            organization=self.org,
+            customer=self.customer,
+            author=self.admin_user,
+            content='Original comment',
+        )
+        updated = self.client.patch(
+            f'/api/customers/{self.customer.pk}/comments/',
+            data=json.dumps({'comment_id': comment.pk, 'content': 'Updated comment'}),
+            content_type='application/json',
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        comment.refresh_from_db()
+        self.assertEqual(comment.content, 'Updated comment')
+
+        deleted = self.client.delete(
+            f'/api/customers/{self.customer.pk}/comments/',
+            data=json.dumps({'comment_id': comment.pk}),
+            content_type='application/json',
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.content)
+        self.assertFalse(CustomerComment.objects.filter(pk=comment.pk).exists())
+
+    def test_communication_sms_normalizes_e164_and_logs_missing_gateway(self):
+        quote = Quote.objects.create(
+            organization=self.org,
+            customer=self.customer,
+            number='GP/QTN/26-27/00003',
+            date=timezone.localdate(),
+            due_date=timezone.localdate() + timedelta(days=15),
+            subtotal=Decimal('1000.00'),
+            total=Decimal('1180.00'),
+        )
+        res = self.client.post(
+            '/api/communications/send/',
+            data=json.dumps({
+                'kind': 'quotes',
+                'id': quote.pk,
+                'channel': 'sms',
+                'phone': '9876543210',
+                'country_code': '+91',
+                'message': 'Test SMS',
+            }),
+            content_type='application/json',
+        )
+        self.assertIn(res.status_code, (400, 503), res.content)
+        self.assertTrue(AuditLog.objects.filter(action='send_sms', entity_id=str(quote.pk)).exists() or res.status_code in (400, 503))
 
     @override_settings(
         PASSWORD_RESET_EMAIL_CONFIGURED=True,

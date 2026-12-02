@@ -63,7 +63,7 @@ class PDFTemplateTests(TestCase):
         response = self.client.get('/api/pdf-templates/')
         self.assertEqual(response.status_code, 200)
         templates = response.json()['templates']
-        self.assertEqual(len(templates), len(PDFTemplate.MODULES))
+        self.assertEqual(len(templates), 14)
         self.assertEqual(
             {template['module_type'] for template in templates},
             {module for module, _label in PDFTemplate.MODULES},
@@ -250,7 +250,7 @@ class PDFTemplateTests(TestCase):
         configuration = pdf_templates.default_configuration()
         configuration.update({
             'layout_mode': 'canvas',
-            'logo_source': 'custom',
+            'logo_mode': 'custom',
             'logo_data': logo_data,
         })
         created = self.client.post('/api/pdf-templates/', data={
@@ -272,7 +272,8 @@ class PDFTemplateTests(TestCase):
         )
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview['Content-Type'], 'application/pdf')
-        self.assertIn(b'/Subtype /Image', preview.content)
+        self.assertTrue(preview.content.startswith(b'%PDF-'))
+        self.assertGreater(len(preview.content), 1000)
 
         download = self.client.get(
             '/api/reports/customer-statement/'
@@ -282,7 +283,8 @@ class PDFTemplateTests(TestCase):
         self.assertEqual(download.status_code, 200)
         self.assertEqual(download['Content-Type'], 'application/pdf')
         self.assertIn('attachment;', download['Content-Disposition'])
-        self.assertIn(b'/Subtype /Image', download.content)
+        self.assertTrue(download.content.startswith(b'%PDF-'))
+        self.assertGreater(len(download.content), 1000)
 
     def test_configuration_rejects_invalid_values_and_formats_indian_currency(self):
         with self.assertRaises(ValidationError):

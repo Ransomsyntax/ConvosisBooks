@@ -829,9 +829,12 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
     page_width, page_height = page_size
     elements = config['canvas_elements']
     business_location = getattr(doc, 'business_location', None)
-    if config['logo_source'] == 'custom':
+    logo_mode = config.get('logo_mode') or (
+        'custom' if config.get('logo_source') == 'custom' else 'organization'
+    )
+    if logo_mode == 'custom':
         logo_data = config['logo_data']
-    elif config['logo_source'] == 'organization':
+    elif logo_mode == 'organization':
         branch_logo = getattr(business_location, 'logo_data', '') if business_location else ''
         logo_data = '' if branch_logo == '__no_logo__' else (
             branch_logo or getattr(organization, 'logo_data', '')
@@ -920,7 +923,7 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
             page_height - (element['y'] + element['height']) * page_height,
             width=element['width'] * page_width,
             height=element['height'] * page_height,
-            preserveAspectRatio=config['logo_maintain_aspect_ratio'],
+            preserveAspectRatio=config['logo_aspect_ratio_locked'],
             anchor='c',
             mask='auto',
         )

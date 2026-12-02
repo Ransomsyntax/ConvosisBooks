@@ -1197,6 +1197,12 @@ function listPage(root, cfg) {
   const hideBulkDel = Boolean(cfg.noDelete || cfg.api === 'stock-transfers');
   root.innerHTML = `<div class="bc">Home / ${esc(cfg.bc)}</div><div class="hd"><h1>${esc(cfg.title)}</h1><div class="act">${cfg.noImport ? '' : `<button class="btn" data-x="import" type="button" title="Import ${esc(cfg.title)}"><i class="fa-solid fa-file-import"></i> Import</button>`}<div class="export-dropdown-wrap" style="position:relative;display:inline-block;"><button class="btn" data-x="export-toggle" type="button" title="Export ${esc(cfg.title)}"><i class="fa-solid fa-file-export"></i> Export ▾</button><div class="pop right export-menu-pop" style="display:none;position:absolute;top:100%;right:0;margin-top:4px;min-width:145px;z-index:90;padding:6px;background:var(--surface-glass-elevated);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);border:1px solid var(--bd);"><button type="button" class="btn" data-x="csv" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-file-csv" style="color:#10b981;"></i> Export CSV</button><button type="button" class="btn" data-x="json" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-code" style="color:#3b82f6;"></i> Export JSON</button></div></div>${cfg.onNew ? `<button class="btn p" data-x="new" type="button">+ ${esc(cfg.newLabel)}</button>` : ''}</div></div>${cfg.note ? `<div class="note">${cfg.note}</div>` : ''}
 <div class="card" style="margin-top:14px"><div class="tb" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;"><input class="in" type="search" id="tq" placeholder="Search ${esc(cfg.title.toLowerCase())}" aria-label="Search" style="max-width:300px">${(cfg.filters || []).map(f => `<select class="btn" data-f="${f.name}" aria-label="${esc(f.label)}">${opts(f.opts || [], '')}</select>`).join('')}<span class="sub" id="cnt"></span>${hideBulkDel ? '' : `<div id="bulk-bar" style="display:none;margin-left:auto;align-items:center;gap:8px;"><span class="sub" style="font-weight:600;color:var(--text-primary,#111827);"><span id="bulk-cnt">0</span> selected</span><button class="btn dn" type="button" id="btn-bulk-delete" style="display:inline-flex;align-items:center;gap:6px;background:#fee2e2;color:#dc2626;border-color:#fca5a5;font-weight:600;cursor:pointer;"><i class="fa-solid fa-trash-can"></i> Delete</button></div>`}</div><div class="tw" id="lt">${spinner}</div><div class="pager" id="pgr"></div></div>`;
+  if (cfg.api === 'payments-received') {
+    const exportMenu = root.querySelector('.export-menu-pop');
+    if (exportMenu) {
+      exportMenu.insertAdjacentHTML('beforeend', `<button type="button" class="btn" data-x="refresh" style="width:100%;text-align:left;border:none;background:transparent;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-rotate" style="color:#2563eb;"></i> Refresh</button>`);
+    }
+  }
   if (cfg.api === 'items') {
     const toolbar = root.querySelector('.hd > .act');
     const newButton = toolbar && toolbar.querySelector('[data-x="new"]');
@@ -1823,6 +1829,22 @@ function listPage(root, cfg) {
           dl.click();
           toast(`Exported ${cfg.title} as JSON!`, 'ok');
         } catch(err) { toast(err.message, 'err'); }
+      } else if (a === 'refresh' && cfg.api === 'payments-received') {
+        const pop = $('.export-menu-pop', root);
+        if (pop) pop.style.display = 'none';
+        if (x._refreshing) return;
+        x._refreshing = true;
+        st.page = 1;
+        cache = {};
+        $('#lt', root).innerHTML = spinner;
+        try {
+          await load();
+          toast('Payment data refreshed.', 'ok');
+        } catch (err) {
+          toast(err.message || 'Could not refresh payments.', 'err');
+        } finally {
+          x._refreshing = false;
+        }
       }
       return;
     }
@@ -3300,6 +3322,32 @@ async function openAttachmentsModal(kind, id, docNumber, onCountChange) {
   }
 
   m.el.addEventListener('click', async e => {
+    if (e.target.closest('[data-do=print]')) {
+      const allocationsHtml = (d.allocations || []).map(a => `<tr><td>${esc(a.number)}</td><td style="text-align:right;">${inr(a.amount)}</td></tr>`).join('');
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        toast('Allow pop-ups to print the payment receipt.', 'err');
+        return;
+      }
+      printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Payment Receipt ${esc(d.number)}</title><style>
+        @page{size:A4 portrait;margin:12mm}
+        *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;box-sizing:border-box}
+        body{font-family:Arial,sans-serif;color:#0f172a;margin:0;background:#fff;font-size:13px}
+        .wrap{max-width:210mm;margin:0 auto;padding:14mm}
+        .head{display:flex;justify-content:space-between;border-bottom:2px solid #16a34a;padding-bottom:12px;margin-bottom:18px}
+        h1{font-size:22px;margin:0;color:#16a34a}.meta{text-align:right}
+        .received{background:#16a34a!important;color:#fff!important;padding:14px 18px;border-radius:6px;display:flex;justify-content:space-between;align-items:center;margin:16px 0;font-weight:700}
+        .received span,.received strong{color:#fff!important;font-weight:800}
+        table{width:100%;border-collapse:collapse}th,td{padding:9px;border-bottom:1px solid #dbe4ef}th{text-align:left;background:#f8fafc}
+        .r{text-align:right}.summary{width:360px;margin:14px 0 0 auto}.summary div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #edf2f7}
+      </style></head><body><div class="wrap"><div class="head"><div><h1>PAYMENT RECEIPT</h1><b>${esc(d.number)}</b></div><div class="meta"><div><b>Customer:</b> ${esc(d.party)}</div><div><b>Date:</b> ${fd(d.date)}</div></div></div>
+      <div class="received"><span>Amount Received</span><strong>${inr(d.amount)}</strong></div>
+      ${allocationsHtml ? `<table><thead><tr><th>Invoice</th><th class="r">Applied Amount</th></tr></thead><tbody>${allocationsHtml}</tbody></table>` : '<p>No invoice allocations.</p>'}
+      <div class="summary"><div><span>Amount Received</span><strong>${inr(d.amount)}</strong></div><div><span>Applied</span><strong>${inr(d.applied)}</strong></div><div><span>Unapplied</span><strong>${inr(d.unapplied)}</strong></div></div>
+      </div><script>window.onload=()=>{window.focus();window.print()}<\/script></body></html>`);
+      printWindow.document.close();
+      return;
+    }
     const btn = e.target.closest('[data-del-att]');
     if (!btn) return;
     const attId = btn.dataset.delAtt;
@@ -3439,6 +3487,7 @@ function ensureCommunicationStyles() {
     .communication-attachment-list span{border:1px solid var(--bd-glass,#cbd5e1);border-radius:6px;padding:4px 6px}
     .communication-attachment-list button{border:0;background:transparent;cursor:pointer}
     .communication-sms{display:grid;gap:8px}
+    .communication-sms-phone-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px}
     .communication-sms label{font-size:12px;font-weight:600;color:var(--tx-muted,#64748b)}
     .communication-character-count{text-align:right;font-size:12px;color:var(--tx-muted,#64748b)}
     @media(max-width:700px){.communication-field-grid{grid-template-columns:70px minmax(0,1fr)}.communication-schedule-row{grid-template-columns:70px 1fr}.communication-editor-body{max-height:38vh}}
@@ -3447,6 +3496,12 @@ function ensureCommunicationStyles() {
 }
 
 async function openSendEmailModal(doc, kind, onDone, scheduled = false) {
+  const existing = document.querySelector('.mo[data-communication-dialog="email"]');
+  if (existing) {
+    const firstField = existing.querySelector('input:not([disabled]), textarea');
+    if (firstField) firstField.focus();
+    return;
+  }
   let data;
   try {
     data = await api(`communications/compose/?${qs({ kind, id: doc.id })}`);
@@ -3504,6 +3559,8 @@ async function openSendEmailModal(doc, kind, onDone, scheduled = false) {
     footer: `<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" id="communication-send">${scheduled ? 'Schedule Email' : 'Send'}</button>`
   });
   ensureCommunicationStyles();
+  m.el.setAttribute('data-communication-dialog', 'sms');
+  m.el.setAttribute('data-communication-dialog', 'email');
   const editor = $('#communication-body', m.el);
   m.el.addEventListener('click', async event => {
     const command = event.target.closest('[data-editor-command]');
@@ -3597,8 +3654,22 @@ async function openSendEmailModal(doc, kind, onDone, scheduled = false) {
 }
 
 function openSendSmsModal(doc, kind, onDone) {
+  const existing = document.querySelector('.mo[data-communication-dialog="sms"]');
+  if (existing) {
+    const field = existing.querySelector('#communication-sms-phone');
+    if (field) field.focus();
+    return;
+  }
   const party = doc.party_details || {};
-  const phone = party.phone || doc.customer_phone || doc.phone || '';
+  let phone = party.phone || doc.customer_phone || doc.phone || '';
+  let countryCode = '+91';
+  const phoneMatch = String(phone).trim().match(/^(\+\d{1,4})[\s-]*(.*)$/);
+  if (phoneMatch) {
+    countryCode = phoneMatch[1];
+    phone = phoneMatch[2];
+  } else {
+    phone = String(phone).replace(/^\D+/, '');
+  }
   const partyName = doc.party || party.name || 'Customer';
   const orgName = (APP.org && APP.org.name) || 'Convosis';
   const defaultMsg = `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
@@ -3608,7 +3679,12 @@ function openSendSmsModal(doc, kind, onDone) {
     body: `
       <div class="communication-sms">
         <label for="communication-sms-phone">Mobile Phone Number</label>
-        <input class="in" id="communication-sms-phone" value="${esc(phone)}" placeholder="+91 9876543210" required>
+        <div class="communication-sms-phone-row">
+          <select class="in" id="communication-sms-country" aria-label="Country code">
+            ${[['+91','India (+91)'],['+1','USA/Canada (+1)'],['+44','United Kingdom (+44)'],['+971','United Arab Emirates (+971)'],['+65','Singapore (+65)'],['+61','Australia (+61)'],['+49','Germany (+49)'],['+33','France (+33)']].map(([code,label]) => `<option value="${code}" ${code === countryCode ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+          <input class="in" id="communication-sms-phone" value="${esc(phone)}" placeholder="9876543210" inputmode="tel" required>
+        </div>
         <label for="communication-sms-message">Message</label>
         <textarea class="in" id="communication-sms-message" rows="7" maxlength="1600" required>${esc(defaultMsg)}</textarea>
         <div class="communication-character-count"><span id="communication-sms-count">${defaultMsg.length}</span> characters</div>
@@ -3624,7 +3700,9 @@ function openSendSmsModal(doc, kind, onDone) {
   $('#communication-sms-send', m.el).addEventListener('click', async event => {
     const button = event.currentTarget;
     if (button.disabled) return;
-    const phoneValue = $('#communication-sms-phone', m.el).value.trim();
+    const countryCode = $('#communication-sms-country', m.el)?.value || '+91';
+    const localPhone = $('#communication-sms-phone', m.el).value.trim().replace(/[^\d]/g, '');
+    const phoneValue = `${countryCode}${localPhone}`;
     const messageValue = textarea.value.trim();
     if (!phoneValue || !messageValue) {
       toast('Phone number and message are required.', 'err');
@@ -6153,7 +6231,7 @@ async function paymentDetail(kind, id) {
     body: `${kvBox([[rec ? 'Customer' : 'Vendor', esc(d.party)], ['Date', fd(d.date)], ['Mode', esc(d.mode_label)], ['Account', esc(d.account)], ['Reference', esc(d.reference || '—')], ['Amount', inr(d.amount)], ['Applied', inr(d.applied)], ['Unapplied', inr(d.unapplied)]])}
 ${d.allocations.length ? `<table><thead><tr><th>${rec ? 'Invoice' : 'Bill'}</th><th class="r">Applied</th></tr></thead><tbody>${d.allocations.map(a => `<tr><td>${esc(a.number)}</td><td class="r">${inr(a.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Not applied to any document.</p>'}${d.notes ? `<p><span class="sub">Notes:</span> ${esc(d.notes)}</p>` : ''}
 <p class="hp">Deleting or voiding a payment restores the balance due on the documents it was applied to.</p>`,
-    footer: `<button class="btn" type="button" data-close>Close</button><button class="btn" type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Receipt</button>${rec && !isVoid ? '<button class="btn" type="button" data-do="void" style="color:#d97706;"><i class="fa-solid fa-ban"></i> Void payment</button>' : ''}<button class="btn d" type="button" data-do="delete">Delete payment</button>`,
+    footer: `<button class="btn" type="button" data-close>Close</button><button class="btn" type="button" data-do="print"><i class="fa-solid fa-print"></i> PDF / Print</button>${rec && !isVoid ? '<button class="btn" type="button" data-do="void" style="color:#d97706;"><i class="fa-solid fa-ban"></i> Void payment</button>' : ''}<button class="btn d" type="button" data-do="delete">Delete payment</button>`,
   });
   m.el.addEventListener('click', async e => {
     if (e.target.closest('[data-do=void]')) {
@@ -7380,6 +7458,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       type: a.account_type || 'Current Account',
       balance: parseFloat(a.current_balance || 0),
       bank_balance: parseFloat(a.bank_balance || a.current_balance || 0),
+      unreconciled_count: Number(a.unreconciled_count || a.uncategorized_count || 0),
+      uncategorized_count: Number(a.uncategorized_count || a.unreconciled_count || 0),
       status: a.active !== false ? 'Active Feed' : 'Inactive'
     })) : [];
 
@@ -7432,35 +7512,23 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   const selectedTransactionAccount = root.dataset.bankingTransactionAccount || 'ALL';
 
   root.innerHTML = `
-    <div class="banking-module-container">
+    <div class="banking-module-container ${currentTab === 'dashboard' ? 'banking-overview-active' : ''}">
 
-      <div class="glass-card" style="padding:12px 18px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-
-          <div style="position:relative;flex:1;max-width:320px;min-width:200px;">
-            <i class="fa-solid fa-magnifying-glass" style="position:absolute;left:11px;top:9px;color:var(--tx-muted);font-size:12px;"></i>
-            <input type="text" id="bnkGlobalSearch" placeholder="Search transactions, accounts, ref #..." class="in" style="width:100%;padding-left:32px;font-size:12px;height:32px;border-radius:8px;"/>
-          </div>
-
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn p" id="bnkActAddAccount" style="font-size:12px;display:flex;align-items:center;gap:6px;">
-              <i class="fa-solid fa-plus"></i> Bank Account
-            </button>
-            <button type="button" class="btn" id="bnkActImportStmt" style="font-size:12px;background:#10b981;color:#fff;border-color:#10b981;display:flex;align-items:center;gap:6px;">
-              <i class="fa-solid fa-file-import"></i> Import Statement
-            </button>
-            <button type="button" class="btn" id="bnkActExportTxns" style="font-size:12px;display:flex;align-items:center;gap:6px;">
-              <i class="fa-solid fa-file-export"></i> Export CSV
-            </button>
-            <button type="button" class="btn" id="bnkActAddRule" style="font-size:12px;display:flex;align-items:center;gap:6px;">
-              <i class="fa-solid fa-wand-magic-sparkles" style="color:#f59e0b;"></i> Add Rule
-            </button>
-            <button type="button" class="btn" id="bnkActTransfer" style="font-size:12px;display:flex;align-items:center;gap:6px;">
-              <i class="fa-solid fa-right-left" style="color:var(--accent);"></i> Transfer
-            </button>
+      <header class="banking-reference-header">
+        <h1>Banking Overview</h1>
+        <div class="banking-reference-actions">
+          <button type="button" class="btn p" id="bnkActAddAccount">Add Bank Account or Credit Card</button>
+          <button type="button" class="btn" id="bnkManageRules">Manage Transaction Rules</button>
+          <div class="banking-more-wrap">
+            <button type="button" class="btn" id="bnkMoreMenuBtn" aria-haspopup="menu" aria-expanded="false">More <i class="fa-solid fa-caret-down"></i></button>
+            <div class="banking-more-menu" id="bnkMoreMenu" role="menu">
+              <button type="button" role="menuitem" id="bnkAutoUploadMenu"><i class="fa-solid fa-envelope"></i> Auto-upload bank statements from email</button>
+              <button type="button" role="menuitem" id="bnkActImportStmt"><i class="fa-solid fa-file-import"></i> Import Statement</button>
+              <button type="button" role="menuitem" id="bnkPreferencesMenu"><i class="fa-solid fa-gear"></i> Preferences</button>
+            </div>
           </div>
         </div>
-      </div>
+      </header>
 
       <nav class="banking-subnav-ribbon" id="bnkNavigationRibbon">
         ${modules.map(m => `
@@ -7473,113 +7541,38 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       </nav>
 
       <div id="bnk-panel-dashboard" class="bnk-panel" style="display:${currentTab === 'dashboard' ? 'block' : 'none'};">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-          <div>
-            <h2 style="font-size:18px;font-weight:700;color:var(--tx);margin:0;">Banking Overview</h2>
-            <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Real-time balances, auto-match feed stats, and reconciliation progress</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-size:12px;color:var(--tx-muted);">Balance view: <b style="color:var(--tx);">Ledger</b></span>
-            <button type="button" class="btn" id="bnkRefreshFeedsBtn" title="Refresh banking data" style="padding:4px 8px;font-size:12px;">
-              <i class="fa-solid fa-arrows-rotate" style="color:var(--accent);"></i>
-            </button>
-          </div>
+        <div class="banking-auto-upload-banner">
+          <i class="fa-solid fa-cloud-arrow-up"></i>
+          <div><strong>Auto-upload bank statements from email</strong><div><span></span> Enable Auto-upload in Convo Books <b>•</b> Set up Auto-forwarding <b>•</b> Add Statements to Bank <button type="button" id="bnkAutoUploadSetup">Set Up Now</button></div></div>
+          <button type="button" class="banking-banner-dismiss" id="bnkDismissBanner" aria-label="Dismiss">×</button>
         </div>
-
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:16px;margin-bottom:20px;">
-          <div class="glass-card" style="padding:16px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--tx-muted);font-weight:600;">
-              <span>Total Bank Balance</span>
-              <i class="fa-solid fa-building-columns" style="color:#2563eb;"></i>
-            </div>
-            <div style="font-size:22px;font-weight:700;color:var(--tx);margin-top:8px;" id="bnkDashTotalBal">₹${totalBankBalance.toLocaleString('en-IN', {minimumFractionDigits:2})}</div>
-            <div style="font-size:11px;color:var(--tx-muted);margin-top:4px;">Across ${bankAccounts.length} registered account${bankAccounts.length === 1 ? '' : 's'}</div>
+        <section class="banking-reference-summary glass-card">
+          <div class="banking-summary-toolbar">
+            <select id="bnkOverviewAccountFilter" class="in" aria-label="All accounts"><option value="">All Accounts</option>${bankAccounts.map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>
+            <div><button type="button" class="btn" id="bnkOverviewRange">Last 30 days <i class="fa-solid fa-caret-down"></i></button></div>
           </div>
-
-          <div class="glass-card" style="padding:16px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--tx-muted);font-weight:600;">
-              <span>Uncategorized Feeds</span>
-              <i class="fa-solid fa-tags" style="color:#f59e0b;"></i>
-            </div>
-            <div style="font-size:22px;font-weight:700;color:#d97706;margin-top:8px;" id="bnkDashUnrecCount">${uncategorizedFeeds.length} Entries</div>
-            <div style="font-size:11px;color:var(--tx-muted);margin-top:4px;">Requires user review or categorization</div>
+          <div class="banking-summary-balances">
+            <div><span class="banking-summary-icon"><i class="fa-solid fa-hand-holding-dollar"></i></span><div><small>Cash in Hand</small><strong id="bnkCashInHand">₹0.00</strong></div></div>
+            <div><span class="banking-summary-icon bank"><i class="fa-solid fa-building-columns"></i></span><div><small>Bank Balance</small><strong id="bnkBankBalance">₹${totalBankBalance.toLocaleString('en-IN',{minimumFractionDigits:2})}</strong></div></div>
           </div>
-
-          <div class="glass-card" style="padding:16px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--tx-muted);font-weight:600;">
-              <span>Auto-Match Candidates</span>
-              <i class="fa-solid fa-wand-magic-sparkles" style="color:#6366f1;"></i>
-            </div>
-            <div style="font-size:22px;font-weight:700;color:#4f46e5;margin-top:8px;" id="bnkDashAutoMatchCount">${autoMatchReadyCount} Ready</div>
-            <div style="font-size:11px;color:#4f46e5;margin-top:4px;cursor:pointer;font-weight:600;" id="bnkDashReviewMatchLink">
-              Review side-by-side match →
-            </div>
+          <button type="button" class="banking-chart-toggle" id="bnkOverviewChartToggle"><i class="fa-solid fa-chart-line"></i> <span>Hide Chart</span></button>
+          <div class="banking-overview-chart" id="bnkOverviewChart"><canvas id="bnkOverviewCanvas"></canvas></div>
+        </section>
+        <section class="banking-reference-account-table glass-card">
+          <div class="banking-account-status-row">
+            <select id="bnkOverviewAccountStatus" class="banking-status-dropdown" aria-label="Account status">
+              <option value="active">Active Accounts</option>
+              <option value="all">All Accounts</option>
+              <option value="inactive">Inactive Accounts</option>
+            </select>
           </div>
-
-          <div class="glass-card" style="padding:16px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--tx-muted);font-weight:600;">
-              <span>Reconciliation Rate</span>
-              <i class="fa-solid fa-circle-check" style="color:#059669;"></i>
-            </div>
-            <div style="font-size:22px;font-weight:700;color:var(--tx);margin-top:8px;">${recRate}%</div>
-            <div style="width:100%;background:rgba(0,0,0,0.08);height:6px;border-radius:6px;margin-top:8px;overflow:hidden;">
-              <div style="width:${recRate}%;height:100%;background:#10b981;border-radius:6px;"></div>
-            </div>
+          <div class="banking-table-scroll">
+            <table class="banking-table">
+              <thead><tr><th>Account Details</th><th>Uncategorized Transactions</th><th class="r">Amount in Bank</th><th class="r">Amount in Convo Books</th><th style="width:44px;"></th></tr></thead>
+              <tbody id="bnkOverviewAccountsTbody"></tbody>
+            </table>
           </div>
-        </div>
-
-        <div style="display:grid;grid-template-columns:2fr 1fr;gap:20px;">
-
-          <div class="glass-card" style="padding:20px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--bd-glass);padding-bottom:12px;margin-bottom:14px;">
-              <h3 style="font-size:15px;font-weight:700;color:var(--tx);margin:0;display:flex;align-items:center;gap:8px;">
-                <i class="fa-solid fa-wallet" style="color:#2563eb;"></i> Connected Bank Accounts (${bankAccounts.length})
-              </h3>
-              <button type="button" class="btn" style="font-size:11px;padding:3px 8px;color:var(--accent);" id="bnkDashViewAllAccounts">View All Accounts</button>
-            </div>
-            <div id="bnkDashAccountsList" style="display:flex;flex-direction:column;gap:10px;">
-
-            </div>
-          </div>
-
-          ${spotlightCandidate ? `
-          <div class="glass-card" style="padding:20px;border-left:4px solid #2563eb;display:flex;flex-direction:column;justify-content:space-between;">
-            <div>
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-                <span class="banking-badge-pill banking-badge-indigo" style="font-size:10px;">Auto-Matching Highlight</span>
-                <span style="font-size:11px;color:#059669;font-weight:700;"><i class="fa-solid fa-bolt"></i> ${spotlightCandidate.candidate.confidence}% Match</span>
-              </div>
-              <h4 style="font-size:14px;font-weight:700;color:var(--tx);margin:0 0 6px;">Latest Candidate Match</h4>
-              <p style="font-size:12px;color:var(--tx-muted);line-height:1.5;margin:0 0 12px;">${esc(spotlightCandidate.bank_account_name || 'Bank Account')} • ${esc(spotlightCandidate.description)} matches ${esc(spotlightCandidate.candidate.recordRef)}.</p>
-
-              <div class="banking-panel-box" style="font-size:12px;display:flex;flex-direction:column;gap:4px;margin-bottom:14px;">
-                <div style="display:flex;justify-content:space-between;color:var(--tx-muted);font-size:11px;">
-                  <span>Feed Date: <b>${fmtBankDate(spotlightCandidate.date)}</b></span>
-                  <span>Record: <b>${esc(spotlightCandidate.candidate.date || 'Recent')}</b></span>
-                </div>
-                <div style="display:flex;justify-content:space-between;font-weight:600;color:var(--tx);">
-                  <span>Ref: ${esc(spotlightCandidate.reference || '—')}</span>
-                  <span style="color:#059669;">₹${(spotlightCandidate.candidate.amount || 0).toLocaleString('en-IN', {minimumFractionDigits:2})}</span>
-                </div>
-              </div>
-            </div>
-
-            <div style="display:flex;gap:8px;">
-              <button type="button" class="btn p" id="bnkInstantMatchBtn" data-id="${spotlightCandidate.id}" style="flex:1;font-size:12px;padding:6px;display:flex;align-items:center;justify-content:center;gap:6px;">
-                <i class="fa-solid fa-check"></i> Instant Match
-              </button>
-              <button type="button" class="btn" id="bnkInstantSplitBtn" style="font-size:12px;padding:6px 12px;">Split View</button>
-            </div>
-          </div>
-          ` : `
-          <div class="glass-card" style="padding:24px;border-left:4px solid #10b981;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:10px;">
-            <div style="font-size:32px;color:#10b981;">✓</div>
-            <h4 style="font-size:14px;font-weight:700;color:var(--tx);margin:0;">All Feeds Up to Date</h4>
-            <p style="font-size:12px;color:var(--tx-muted);margin:0;">No pending auto-matching candidate records require review at this time.</p>
-            <button type="button" class="btn" onclick="window.location.hash='#/banking/import-bank-statements'" style="font-size:12px;margin:8px auto 0;">+ Import New Statement</button>
-          </div>
-          `}
-        </div>
+        </section>
       </div>
 
       <div id="bnk-panel-bank-accounts" class="bnk-panel" style="display:${currentTab === 'bank-accounts' ? 'block' : 'none'};">
@@ -7862,12 +7855,22 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         <div id="bnkImportValidation" role="alert" aria-live="polite" style="display:none;color:#b91c1c;font-size:12px;margin:-6px 0 12px;"></div>
 
         <div class="banking-drop-zone" id="bnkDropZone">
-          <input type="file" id="bnkFileInput" style="display:none;" accept=".csv,text/csv,application/csv"/>
+          <input type="file" id="bnkFileInput" style="display:none;" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf"/>
           <div style="width:64px;height:64px;margin:0 auto 12px;border-radius:50%;background:rgba(37,99,235,0.1);display:grid;place-items:center;color:#2563eb;font-size:26px;">
             <i class="fa-solid fa-cloud-arrow-up"></i>
           </div>
           <div style="font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px;">Choose a bank statement CSV file</div>
-          <div style="font-size:12px;color:var(--tx-muted);margin-bottom:14px;">CSV only · maximum 25 MB</div>
+          <div style="font-size:12px;color:var(--tx-muted);margin-bottom:14px;">CSV, TSV, TXT, XLSX, XLSM or text-based PDF · maximum 25 MB</div>
+          <select id="bnkImportEncoding" class="in" style="width:220px;margin:0 auto 10px;font-size:12px;">
+            <option value="utf-8">UTF-8</option>
+            <option value="utf-16">UTF-16</option>
+            <option value="iso-8859-1">ISO-8859-1</option>
+            <option value="iso-8859-2">ISO-8859-2</option>
+            <option value="iso-8859-9">ISO-8859-9</option>
+            <option value="gb2312">GB2312</option>
+            <option value="big5">Big5</option>
+            <option value="shift-jis">Shift_JIS</option>
+          </select>
           <button type="button" class="btn p" id="bnkBrowseFilesBtn" style="font-size:12px;padding:6px 16px;">Browse Files</button>
         </div>
 
@@ -8117,35 +8120,35 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   }
 
   function renderDashboardAccounts() {
-    const container = root.querySelector('#bnkDashAccountsList');
-    if (!container) return;
+    const tbody = root.querySelector('#bnkOverviewAccountsTbody');
+    if (!tbody) return;
     if (!bankAccounts.length) {
-      container.innerHTML = `
-        <div style="padding:24px;text-align:center;color:var(--tx-muted);font-size:12px;">
-          No bank accounts registered yet.
-          <div style="margin-top:8px;"><button type="button" class="btn p" id="bnkDashAddAccBtn" style="font-size:11.5px;">+ Add Bank Account</button></div>
-        </div>
-      `;
-      const btn = container.querySelector('#bnkDashAddAccBtn');
-      if (btn) btn.addEventListener('click', () => openModal('bnkAddAccountModal'));
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:36px;color:var(--tx-muted);">No bank accounts registered yet.</td></tr>`;
       return;
     }
-    container.innerHTML = bankAccounts.map(acc => `
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-radius:10px;background:var(--surface-glass-subtle);border:1px solid var(--bd-glass);font-size:12px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <div style="width:32px;height:32px;border-radius:8px;background:rgba(37,99,235,0.12);color:#2563eb;display:grid;place-items:center;font-weight:700;">
-            <i class="fa-solid fa-building-columns"></i>
-          </div>
-          <div>
-            <div style="font-weight:700;color:var(--tx);">${esc(acc.name)}</div>
-            <div style="font-size:11px;color:var(--tx-muted);">${esc(acc.number)} • ${esc(acc.type)}</div>
-          </div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-family:monospace;font-weight:700;font-size:13px;color:var(--tx);">₹${acc.balance.toLocaleString('en-IN', {minimumFractionDigits:2})}</div>
-          <span class="banking-badge-pill banking-badge-emerald" style="font-size:10px;margin-top:2px;">${esc(acc.status)}</span>
-        </div>
-      </div>
+    const statusFilter = root.dataset.bankingOverviewStatus || 'active';
+    const filtered = statusFilter === 'inactive'
+      ? bankAccounts.filter(acc => acc.status === 'Inactive')
+      : statusFilter === 'all'
+        ? bankAccounts
+        : bankAccounts.filter(acc => acc.status !== 'Inactive');
+    const accountFilter = root.querySelector('#bnkOverviewAccountFilter')?.value;
+    const visible = accountFilter ? filtered.filter(acc => String(acc.id) === String(accountFilter)) : filtered;
+    if (!visible.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:36px;color:var(--tx-muted);">No accounts match this filter.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = visible.map(acc => `
+      <tr>
+        <td><button type="button" class="lk" data-banking-account-card="${acc.id}" style="border:0;background:transparent;padding:0;text-align:left;">
+          <i class="fa-solid ${acc.type === 'credit_card' ? 'fa-credit-card' : 'fa-building-columns'}" style="width:24px;color:var(--accent);"></i>
+          <b>${esc(acc.name)}</b><div class="sub">${esc(acc.number)}</div>
+        </button></td>
+        <td>${Number(acc.uncategorized_count || acc.unreconciled_count || 0)}</td>
+        <td class="r" style="font-variant-numeric:tabular-nums;font-family:monospace;">₹${Number(acc.bank_balance || acc.balance || 0).toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
+        <td class="r" style="font-variant-numeric:tabular-nums;font-family:monospace;">₹${Number(acc.balance || 0).toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
+        <td style="text-align:right;"><button type="button" class="btn" data-banking-account-menu="${acc.id}" title="Account actions" style="padding:3px 8px;">⋮</button></td>
+      </tr>
     `).join('');
   }
 
@@ -8743,6 +8746,56 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
   let chartCashflowInstance = null;
   let chartDistributionInstance = null;
+  let chartOverviewInstance = null;
+
+  function initOverviewChart() {
+    if (typeof Chart === 'undefined') return;
+    const canvas = root.querySelector('#bnkOverviewCanvas');
+    if (!canvas) return;
+    if (chartOverviewInstance) chartOverviewInstance.destroy();
+    const period = root.dataset.bankingOverviewRange || '30d';
+    const count = period === '12m' ? 12 : 30;
+    const labels = [];
+    const data = [];
+    const selectedAccountId = root.querySelector('#bnkOverviewAccountFilter')?.value;
+    const selectedAccounts = selectedAccountId
+      ? bankAccounts.filter(a => String(a.id) === String(selectedAccountId))
+      : bankAccounts;
+    const latestBalance = selectedAccounts.reduce((sum, a) => sum + Number(a.bank_balance || a.balance || 0), 0);
+    const today = new Date();
+    for (let i = count - 1; i >= 0; i--) {
+      const date = new Date(today);
+      date.setDate(today.getDate() - i);
+      labels.push(period === '12m'
+        ? date.toLocaleDateString('en-IN', { month: 'short' })
+        : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }));
+      data.push(Number(latestBalance.toFixed(2)));
+    }
+    chartOverviewInstance = new Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Bank Balance',
+          data,
+          borderColor: '#10b981',
+          backgroundColor: 'rgba(16,185,129,.08)',
+          fill: true,
+          tension: 0.35,
+          pointRadius: 0,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { callback: value => '₹' + Number(value).toLocaleString('en-IN') } },
+          x: { ticks: { maxTicksLimit: period === '12m' ? 12 : 10 } }
+        }
+      }
+    });
+  }
 
   async function loadCashflowChart() {
     if (typeof Chart === 'undefined') return;
@@ -8899,6 +8952,50 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   }
 
   root._bankingClickHandler = async e => {
+    const moreBtn = e.target.closest('#bnkMoreMenuBtn');
+    if (moreBtn) {
+      const menu = root.querySelector('#bnkMoreMenu');
+      const open = menu?.classList.toggle('open');
+      moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      return;
+    }
+    if (e.target.closest('#bnkDismissBanner')) {
+      root.querySelector('.banking-auto-upload-banner')?.remove();
+      return;
+    }
+    if (e.target.closest('#bnkAutoUploadSetup') || e.target.closest('#bnkAutoUploadMenu')) {
+      toast('Email statement forwarding setup is not configured. Use Import Statement to upload a CSV.', 'err');
+      return;
+    }
+    if (e.target.closest('#bnkPreferencesMenu')) {
+      location.hash = '#/settings';
+      return;
+    }
+    if (e.target.closest('#bnkOverviewChartToggle')) {
+      const chart = root.querySelector('#bnkOverviewChart');
+      const label = e.target.closest('#bnkOverviewChartToggle').querySelector('span');
+      if (chart) {
+        const hidden = chart.style.display === 'none';
+        chart.style.display = hidden ? 'block' : 'none';
+        if (label) label.textContent = hidden ? 'Hide Chart' : 'Show Chart';
+        if (hidden) setTimeout(initOverviewChart, 30);
+      }
+      return;
+    }
+    if (e.target.closest('#bnkOverviewRange')) {
+      root.dataset.bankingOverviewRange = root.dataset.bankingOverviewRange === '12m' ? '30d' : '12m';
+      e.target.closest('#bnkOverviewRange').innerHTML = root.dataset.bankingOverviewRange === '12m'
+        ? 'Last 12 months <i class="fa-solid fa-caret-down"></i>'
+        : 'Last 30 days <i class="fa-solid fa-caret-down"></i>';
+      initOverviewChart();
+      return;
+    }
+    if (e.target.closest('#bnkOverviewAccountStatus')) {
+      const status = e.target.closest('#bnkOverviewAccountStatus').value;
+      root.dataset.bankingOverviewStatus = status;
+      renderDashboardAccounts();
+      return;
+    }
     const editRuleBtn = e.target.closest('[data-edit-rule]');
     if (editRuleBtn) {
       const rId = editRuleBtn.dataset.editRule;
@@ -9002,11 +9099,19 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     }
 
     if (btn.id === 'bnkActAddAccount' || btn.id === 'bnkAccountsAddBtn') {
-      openModal('bnkAddAccountModal');
+      if (typeof bankAccountForm === 'function') {
+        bankAccountForm();
+      } else {
+        openModal('bnkAddAccountModal');
+      }
       return;
     }
     if (btn.id === 'bnkActImportStmt' || btn.id === 'bnkUploadStmtBtn') {
       switchTab('import-bank-statements');
+      return;
+    }
+    if (btn.id === 'bnkManageRules') {
+      switchTab('bank-rules');
       return;
     }
     if (btn.id === 'bnkActExportTxns') {
@@ -9051,7 +9156,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     }
     if (btn.id === 'bnkRefreshFeedsBtn') {
       renderBankingModule(root, currentTab);
-      toast('Banking data refreshed', 'ok');
+      toast('Live bank feeds refreshed', 'ok');
       return;
     }
 
@@ -9111,6 +9216,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('bank_account', importAccount);
+      const encoding = root.querySelector('#bnkImportEncoding')?.value || 'utf-8';
+      formData.append('encoding', encoding);
       const importButton = btn;
       importButton.disabled = true;
       importButton.textContent = 'Importing...';
@@ -9484,11 +9591,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
   function bankStatementFileError(file) {
     const extension = file.name.split('.').pop().toLowerCase();
-    if (extension === 'pdf' || file.type === 'application/pdf') {
-      return 'PDF files are not supported. Choose a CSV bank statement.';
-    }
-    if (extension !== 'csv') {
-      return 'Unsupported file format. Choose a CSV bank statement.';
+    if (!['csv', 'tsv', 'txt', 'xlsx', 'xlsm', 'pdf'].includes(extension)) {
+      return 'Unsupported file format. Choose CSV, TSV, TXT, XLSX, XLSM, or PDF.';
     }
     if (file.size > 25 * 1024 * 1024) {
       return 'Bank statement files must be 25 MB or smaller.';
@@ -9578,6 +9682,20 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   if (reconAccSelect) {
     reconAccSelect.addEventListener('change', renderReconChecklist);
   }
+  const overviewAccountSelect = root.querySelector('#bnkOverviewAccountFilter');
+  if (overviewAccountSelect) {
+    overviewAccountSelect.addEventListener('change', () => {
+      renderDashboardAccounts();
+      initOverviewChart();
+    });
+  }
+  const overviewStatusSelect = root.querySelector('#bnkOverviewAccountStatus');
+  if (overviewStatusSelect) {
+    overviewStatusSelect.addEventListener('change', () => {
+      root.dataset.bankingOverviewStatus = overviewStatusSelect.value;
+      renderDashboardAccounts();
+    });
+  }
   renderDashboardAccounts();
   renderAccountsGrid();
   renderStatements();
@@ -9589,6 +9707,9 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   renderReconChecklist();
   renderTransfers();
   renderDeposits();
+  if (currentTab === 'dashboard') {
+    setTimeout(initOverviewChart, 60);
+  }
   renderRules();
   renderReconHistory();
   if (currentTab === 'banking-reports') {

@@ -6329,6 +6329,212 @@ async function recordDocumentPaymentModal(doc, kind = 'invoices', onDone) {
 window.recordDocumentPaymentModal = recordDocumentPaymentModal;
 window.recordInvoicePaymentModal = (inv, onDone) => recordDocumentPaymentModal(inv, 'invoices', onDone);
 
+function arrangePaymentReceivedForm(form) {
+  const cards = form.querySelector('.pay-three-cards-grid');
+  const customerOuter = form.querySelector('.customer-select-outer');
+  if (!cards || !customerOuter) return;
+
+  form.classList.add('payment-received-reference-form');
+  const rowFor = selector => {
+    const control = form.querySelector(selector);
+    return control ? control.closest('.pay-card-field') : null;
+  };
+  const typeRow = form.querySelector('input[name="payment_type"]')?.closest('.pay-card-field');
+  const summaryRow = rowFor('#payment-currency');
+  const panRow = rowFor('#payment-customer-pan');
+  const amountRow = rowFor('#pay-amount');
+  const combinedChargesRow = rowFor('#pay-bank-charges');
+  const paymentDateRow = rowFor('#pay-date');
+  const numberRow = rowFor('#pay-number');
+  const modeRow = rowFor('#pay-mode');
+  const depositRow = rowFor('#pay-bank-account');
+  const referenceRow = rowFor('#pay-reference');
+  const tdsRow = rowFor('#payment-tds-row');
+  const branchRow = rowFor('#pay-business-location');
+  const advanceRow = rowFor('#payment-advance-fields');
+  const notesRow = rowFor('#pay-notes');
+  const thankYouRow = rowFor('[name="thank_you_enabled"]');
+  const customerDetailsButton = document.createElement('button');
+  customerDetailsButton.type = 'button';
+  customerDetailsButton.id = 'btn-pay-customer-details';
+  customerDetailsButton.className = 'btn';
+  customerDetailsButton.textContent = "Customer's Details  ›";
+  customerOuter.appendChild(customerDetailsButton);
+
+  const paymentInfo = document.createElement('section');
+  paymentInfo.className = 'payment-received-fields';
+  const layoutStyle = document.createElement('style');
+  layoutStyle.textContent = `
+    .payment-received-reference-form .pay-three-cards-grid { display:none !important; }
+    .payment-received-reference-form .customer-select-outer {
+      display:grid; grid-template-columns:220px minmax(0,525px) auto; align-items:center;
+      gap:10px; width:100%; min-width:0; max-width:none; margin:0; padding:22px 24px;
+      background:var(--surface-glass-subtle); box-sizing:border-box;
+    }
+    .payment-received-reference-form .customer-select-outer-label {
+      margin:0; font-size:14px; font-weight:400;
+    }
+    .payment-received-reference-form .customer-select-outer > div { min-width:0; margin:0; }
+    .payment-received-reference-form #btn-pay-customer-details { white-space:nowrap; }
+    .payment-received-reference-form .payment-received-fields { padding:14px 24px; }
+    .payment-received-reference-form .payment-received-fields > .pay-card-field {
+      display:flex; flex-direction:row; align-items:center; gap:0; min-height:50px;
+      padding:5px 0; border:0; background:transparent; box-shadow:none;
+    }
+    .payment-received-reference-form .payment-received-fields > .pay-card-field > .pay-card-label {
+      flex:0 0 220px; width:220px; margin:0; font-size:14px; font-weight:400;
+    }
+    .payment-received-reference-form .payment-received-fields > .pay-card-field > div {
+      width:min(525px, calc(100% - 220px)); min-width:0;
+    }
+    .payment-received-reference-form .payment-received-fields > .pay-card-field > input.in,
+    .payment-received-reference-form .payment-received-fields > .pay-card-field > select.in,
+    .payment-received-reference-form .payment-received-fields > .pay-card-field > textarea.in {
+      width:min(525px, calc(100% - 220px)); box-sizing:border-box;
+    }
+    .payment-received-reference-form .payment-received-fields .in { min-height:42px; }
+    .payment-received-reference-form .payment-received-fields #payment-tds-row > label.ck { margin-left:8px; }
+    .payment-received-reference-form .payment-received-fields #payment-tds-row > label.ck:before {
+      content:"No"; color:var(--tx); margin-right:12px;
+    }
+    .payment-received-reference-form .payment-received-fields #pay-amount-row {
+      position:relative;
+    }
+    .payment-received-reference-form .payment-reference-pan {
+      display:flex; align-items:center; gap:4px; padding:0 0 12px 244px; color:var(--mu);
+    }
+    .payment-received-reference-form .payment-received-fields .payment-type-tabs {
+      display:flex; gap:20px; align-items:center; border-bottom:1px solid var(--bd);
+      margin:0 -24px 12px; padding:0 24px 12px;
+    }
+    .payment-received-reference-form #payment-invoice-section {
+      margin:12px 20px 0 !important; padding:18px !important; border-radius:0;
+      box-shadow:none; background:transparent;
+    }
+    .payment-received-reference-form #payment-invoice-section .pay-card-heading {
+      color:var(--tx); font-size:19px; font-weight:500;
+    }
+    .payment-received-reference-form #payment-file-list a { word-break:break-word; }
+    .payment-received-customer-drawer {
+      position:fixed; z-index:9999; top:0; right:0; bottom:0; width:min(580px,42vw);
+      overflow:auto; background:var(--surface-glass-solid); color:var(--tx);
+      border-left:1px solid var(--bd); box-shadow:-8px 0 28px rgba(15,23,42,.18);
+    }
+    .payment-received-customer-drawer header {
+      position:sticky; top:0; z-index:1; display:flex; align-items:center; justify-content:space-between;
+      padding:18px 22px; background:var(--surface-glass-solid); border-bottom:1px solid var(--bd);
+    }
+    .payment-received-customer-drawer .drawer-content { padding:16px 22px; }
+    .payment-received-customer-drawer .drawer-metrics { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--bd); border-radius:10px; overflow:hidden; }
+    .payment-received-customer-drawer .drawer-metrics > div { padding:20px 12px; text-align:center; }
+    .payment-received-customer-drawer .drawer-metrics > div+div { border-left:1px solid var(--bd); }
+    .payment-received-customer-drawer details { margin-top:14px; border:1px solid var(--bd); border-radius:10px; background:var(--surface-glass-solid); }
+    .payment-received-customer-drawer summary { cursor:pointer; padding:16px; font-weight:500; }
+    .payment-received-customer-drawer .drawer-details { padding:8px 18px 18px; }
+    .payment-received-customer-drawer .drawer-detail-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:8px 0; }
+    .payment-received-customer-drawer .drawer-detail-row span:first-child { color:var(--mu); }
+    @media(max-width:700px) {
+      .payment-received-reference-form .customer-select-outer { grid-template-columns:1fr; padding:16px; }
+      .payment-received-reference-form .payment-received-fields { padding:10px 16px; }
+      .payment-received-reference-form .payment-received-fields > .pay-card-field { align-items:stretch; flex-direction:column; gap:7px; padding:9px 0; }
+      .payment-received-reference-form .payment-received-fields > .pay-card-field > .pay-card-label { flex:initial; width:auto; }
+      .payment-received-reference-form .payment-received-fields > .pay-card-field > div { width:100%; }
+      .payment-received-reference-form .payment-reference-pan { padding-left:0; }
+      .payment-received-reference-form .payment-received-fields .payment-type-tabs { margin:0 -16px 10px; padding:0 16px 10px; }
+      .payment-received-customer-drawer { width:100%; }
+    }
+  `;
+  form.prepend(layoutStyle);
+  form.insertBefore(paymentInfo, customerOuter);
+
+  if (typeRow) {
+    typeRow.classList.add('payment-type-tabs');
+    paymentInfo.appendChild(typeRow);
+  }
+  paymentInfo.appendChild(customerOuter);
+  if (panRow) {
+    panRow.classList.add('payment-reference-pan');
+    paymentInfo.appendChild(panRow);
+  }
+
+  if (amountRow) {
+    amountRow.id = 'pay-amount-row';
+    const amountInput = form.querySelector('#pay-amount');
+    const amountControl = document.createElement('div');
+    amountControl.className = 'payment-amount-control';
+    const clearButton = document.createElement('button');
+    clearButton.type = 'button';
+    clearButton.className = 'lk';
+    clearButton.dataset.paymentClearAmount = '1';
+    clearButton.textContent = 'Clear Amount Received';
+    amountInput.parentElement.insertBefore(amountControl, amountInput);
+    amountControl.append(amountInput, clearButton);
+    paymentInfo.appendChild(amountRow);
+  }
+  if (combinedChargesRow) {
+    const bankCharges = form.querySelector('#pay-bank-charges');
+    const placeOfSupply = form.querySelector('#pay-pos');
+    const chargeLabel = bankCharges.parentElement.querySelector('label');
+    const placeLabel = placeOfSupply.parentElement.querySelector('label');
+    const chargeRow = document.createElement('div');
+    chargeRow.className = 'pay-card-field';
+    chargeRow.append(chargeLabel, bankCharges);
+    const placeRow = document.createElement('div');
+    placeRow.className = 'pay-card-field';
+    placeRow.append(placeLabel, placeOfSupply);
+    combinedChargesRow.remove();
+    paymentInfo.append(chargeRow, placeRow);
+  }
+  [paymentDateRow, numberRow, modeRow, depositRow, referenceRow, tdsRow, branchRow, advanceRow]
+    .forEach(row => { if (row) paymentInfo.appendChild(row); });
+  if (summaryRow) {
+    summaryRow.hidden = true;
+    paymentInfo.appendChild(summaryRow);
+  }
+  cards.remove();
+
+  const invoiceSection = form.querySelector('#payment-invoice-section');
+  if (notesRow && invoiceSection) invoiceSection.insertAdjacentElement('afterend', notesRow);
+  const attachmentsSection = form.querySelector('#payment-files')?.closest('section');
+  if (thankYouRow && attachmentsSection) attachmentsSection.insertAdjacentElement('afterend', thankYouRow);
+}
+
+function openPaymentReceivedCustomerDrawer(host, customer) {
+  if (!customer) {
+    toast('Select a customer to view customer details.', 'err');
+    return;
+  }
+  host.querySelector('.payment-received-customer-drawer')?.remove();
+  const value = item => esc(item == null || item === '' ? '—' : item);
+  const detailRow = (label, item) => `<div class="drawer-detail-row"><span>${esc(label)}</span><span>${value(item)}</span></div>`;
+  const contacts = Array.isArray(customer.contact_persons_data) ? customer.contact_persons_data : [];
+  const contactMarkup = contacts.length ? contacts.map(contact => `
+    <article style="padding:12px 0;border-bottom:1px solid var(--bd);">
+      <strong>${value([contact.salutation, contact.first_name, contact.last_name].filter(Boolean).join(' '))}</strong>
+      ${contact.email ? `<div>${value(contact.email)}</div>` : ''}
+      ${contact.phone ? `<div>${value(contact.phone)}</div>` : ''}
+    </article>`).join('') : '<p class="sub">No contact persons available.</p>';
+  host.insertAdjacentHTML('beforeend', `<aside class="payment-received-customer-drawer" aria-label="Customer details">
+    <header><div><div style="color:var(--mu);font-size:13px;">Customer</div><strong style="font-size:20px;">${value(customer.name)}</strong></div><button type="button" class="lk" data-payment-close-customer-drawer aria-label="Close customer details">×</button></header>
+    <div class="drawer-content">
+      <div class="drawer-metrics"><div><span class="sub">Outstanding Receivables</span><strong style="display:block;font-size:21px;">${inr(customer.outstanding || customer.receivables || 0)}</strong></div><div><span class="sub">Unused Credits</span><strong style="display:block;font-size:21px;">${inr(customer.unused_credits || 0)}</strong></div></div>
+      <details open><summary>Contact Details</summary><div class="drawer-details">
+        ${detailRow('Customer Type', customer.customer_type === 'individual' ? 'Individual' : 'Business')}
+        ${detailRow('Currency', customer.currency || 'INR')}
+        ${detailRow('GST Treatment', customer.gst_treatment)}
+        ${detailRow('Payment Terms', customer.payment_terms == null ? 'Due on Receipt' : `${customer.payment_terms} days`)}
+        ${detailRow('Payment Method', customer.payment_method || customer.preferred_payment_method)}
+        ${detailRow('Price List', customer.price_list_name || customer.price_list)}
+      </div></details>
+      <details><summary>Contact Persons (${contacts.length})</summary><div class="drawer-details">${contactMarkup}</div></details>
+      <details><summary>Address</summary><div class="drawer-details">
+        <strong>Billing Address</strong><p>${value(customer.billing_address)}${customer.billing_city ? `<br>${value(customer.billing_city)}` : ''}${customer.billing_state ? `<br>${value(customer.billing_state)}` : ''}${customer.billing_pincode ? ` ${value(customer.billing_pincode)}` : ''}</p>
+        <strong>Shipping Address</strong><p>${value(customer.shipping_address)}${customer.shipping_city ? `<br>${value(customer.shipping_city)}` : ''}${customer.shipping_state ? `<br>${value(customer.shipping_state)}` : ''}${customer.shipping_pincode ? ` ${value(customer.shipping_pincode)}` : ''}</p>
+      </div></details>
+    </div>
+  </aside>`);
+}
+
 async function paymentReceivedForm(pre = {}) {
   const payId = typeof pre === 'number' || typeof pre === 'string' ? pre : (pre && pre.id ? pre.id : null);
   let customersResponse, bankAccounts, locations, taxResponse, customResponse, existing, numberPreview, txSeriesList;
@@ -6357,7 +6563,7 @@ async function paymentReceivedForm(pre = {}) {
     numberPreview = await api(`lookup/next-payment-received-number/?${locationParams}`)
       .catch(() => numberPreview);
   }
-  const paySeries = (data && data.transaction_series) || (activeSeries.find(s => s.is_default)?.name || activeSeries[0].name);
+  const paySeries = (data && data.transaction_series) || (activeSeries.find(s => s.is_default)?.name || (activeSeries[0] && activeSeries[0].name) || '');
   let customers = Array.isArray(customersResponse) ? customersResponse : (customersResponse.results || []);
   const customFields = Array.isArray(customResponse) ? customResponse : (customResponse.results || []);
   const customerId = data.customer_id || data.customer || data.party_id || data.party || '';
@@ -6420,12 +6626,14 @@ async function paymentReceivedForm(pre = {}) {
   }).join('');
 
   formModal({
-    title: payId ? `Edit draft receipt ${data.number || ''}` : 'New Payment Received',
+    title: payId ? `Edit Payment ${data.number || ''}` : 'New Payment Received',
     wide: true,
-    actions: [
-      { label: 'Save as Draft', value: 'draft' },
-      { label: 'Save as Paid', value: 'paid', primary: true },
-    ],
+    actions: payId && data.status === 'paid'
+      ? [{ label: 'Save', value: 'paid', primary: true }]
+      : [
+          { label: 'Save as Draft', value: 'draft' },
+          { label: 'Save as Paid', value: 'paid', primary: true },
+        ],
     body: `
       <style>
         .pay-three-cards-grid {
@@ -6721,6 +6929,7 @@ async function paymentReceivedForm(pre = {}) {
       </div>
     `,
     onReady: (form, modal) => {
+      arrangePaymentReceivedForm(form);
       const customerSelect = form.elements.customer;
       const bankSelect = form.elements.bank_account_id;
       const typeInputs = $$('input[name="payment_type"]', form);
@@ -6784,13 +6993,16 @@ async function paymentReceivedForm(pre = {}) {
         const settlement = amount + (type === 'customer_advance' ? tax : (tds || 0));
         const cashReceived = amount + (type === 'customer_advance' ? tax : 0);
         $('#payment-applied', form).textContent = inr(applied);
+        const allocationTotal = $('#payment-allocation-total', form);
+        if (allocationTotal) allocationTotal.textContent = inr(applied);
         $('#payment-tds-amount', form).textContent = tds == null ? 'Rate unavailable' : inr(tds || 0);
         $('#payment-tax-amount', form).textContent = inr(tax);
         $('#payment-unapplied', form).textContent = inr(Math.max(0, settlement - applied));
         $('#payment-net-deposit', form).textContent = inr(Math.max(0, cashReceived - num(form.elements.bank_charges.value)));
         const err = form.querySelector('[data-err="allocations"]');
         if (err && tds == null) err.textContent = 'Income TDS requires an allocated invoice with an originating quote TDS rate.';
-        else if (err && err.textContent.includes('Income TDS requires')) err.textContent = '';
+        else if (err && applied > settlement) err.textContent = 'Payment allocations cannot exceed the amount received and applicable TDS.';
+        else if (err && (err.textContent.includes('Income TDS requires') || err.textContent.includes('Payment allocations cannot exceed'))) err.textContent = '';
       };
       const setCustomerInfo = async (id, preservePlace = false) => {
         const requestId = ++customerLoadId;
@@ -6858,21 +7070,32 @@ async function paymentReceivedForm(pre = {}) {
         }
         invoiceBox.innerHTML = spinner;
         try {
-          const result = await api('invoices/?' + qs({
-            open: 1, customer: id, page_size: 100, ordering: 'due_date',
+          const invoiceQuery = {
+            customer: id, page_size: 100, ordering: 'due_date',
             date_from: $('#payment-date-from', form).value || undefined,
             date_to: $('#payment-date-to', form).value || undefined,
-          }));
+          };
+          if (!existing || existing.status !== 'paid') invoiceQuery.open = 1;
+          const result = await api('invoices/?' + qs(invoiceQuery));
           if (requestId !== invoiceLoadId || customerSelect.value !== id) return;
           invoiceList = result.results || [];
+          if (existing && existing.status === 'paid') {
+            invoiceList = invoiceList.filter(invoice => ['sent', 'partial', 'paid'].includes(invoice.status)).map(invoice => {
+              const prior = (existing.allocations || []).find(item => String(item.doc_id) === String(invoice.id));
+              return prior ? { ...invoice, balance: num(invoice.balance) + num(prior.amount) } : invoice;
+            });
+          }
           invoiceBox.innerHTML = invoiceList.length ? `
-            <div class="tw"><table><thead><tr><th>Invoice</th><th>Date</th><th class="r">Balance Due</th><th class="r">Apply (${esc($('#payment-currency', form).value || currency)})</th><th></th></tr></thead>
+            <div class="tw"><table><thead><tr><th>DATE</th><th>INVOICE NUMBER</th><th class="r">INVOICE AMOUNT</th><th class="r">AMOUNT DUE</th><th>PAYMENT RECEIVED ON</th><th class="r">PAYMENT</th></tr></thead>
             <tbody>${invoiceList.map(invoice => `<tr>
+              <td>${fd(invoice.date)}${invoice.due_date ? `<div class="sub">Due Date: ${fd(invoice.due_date)}</div>` : ''}</td>
               <td>${esc(invoice.number)}${tdsInput.checked ? `<div class="sub">TDS rate ${num(invoice.income_tds_rate)}%</div>` : ''}</td>
-              <td>${fd(invoice.date)}</td><td class="r">${inr(invoice.balance)}</td>
-              <td><input class="in payment-allocation r" type="number" min="0" max="${esc(invoice.balance)}" step="0.01" data-id="${invoice.id}" aria-label="Apply to ${esc(invoice.number)}"></td>
-              <td><button type="button" class="btn" data-pay-full="${invoice.id}">Pay in Full</button></td>
-            </tr>`).join('')}</tbody></table></div>` : '<div class="sub">No outstanding invoices for this customer.</div>';
+              <td class="r">${inr(invoice.total)}</td><td class="r">${inr(invoice.balance)}</td>
+              <td><input class="in" type="date" value="${esc(form.elements.date.value || APP.today)}" readonly aria-label="Payment received date for ${esc(invoice.number)}"></td>
+              <td class="r"><input class="in payment-allocation r" type="number" min="0" max="${esc(invoice.balance)}" step="0.01" data-id="${invoice.id}" aria-label="Payment amount for ${esc(invoice.number)}"><button type="button" class="lk" data-pay-full="${invoice.id}">Pay in Full</button></td>
+            </tr>`).join('')}</tbody>
+            <tfoot><tr><td colspan="5" class="r">Total</td><td class="r" id="payment-allocation-total">${inr(0)}</td></tr></tfoot></table></div>
+            <p class="sub">List contains only sent invoices.</p>` : '<div class="sub">No outstanding invoices for this customer.</div>';
           const startingAllocations = existing && existing.allocations ? existing.allocations : (pre.doc ? [{ doc_id: pre.doc, amount: pre.amount || '' }] : []);
           for (const allocation of startingAllocations) {
             const input = $(`.payment-allocation[data-id="${allocation.doc_id}"]`, invoiceBox);
@@ -6889,10 +7112,8 @@ async function paymentReceivedForm(pre = {}) {
         const advance = selectedType() === 'customer_advance';
         if (advance) tdsInput.checked = false;
         else if (taxSelect) taxSelect.value = '';
-        const amountLabel = form.elements.amount.closest('.zb-form-row').querySelector('.zb-form-label');
-        if (amountLabel && amountLabel.firstChild) {
-          amountLabel.firstChild.textContent = advance ? 'Customer Advance (before tax)' : 'Amount Received';
-        }
+        const amountLabel = $('#pay-amount-row .pay-card-label', form);
+        if (amountLabel) amountLabel.textContent = advance ? 'Customer Advance (before tax)' : 'Amount Received';
         $('#payment-advance-fields', form).style.display = advance ? '' : 'none';
         $('#payment-invoice-section', form).style.display = advance ? 'none' : '';
         $('#payment-tds-row', form).style.display = advance ? 'none' : '';
@@ -6904,6 +7125,26 @@ async function paymentReceivedForm(pre = {}) {
       customerSelect.addEventListener('change', async () => {
         await setCustomerInfo(customerSelect.value);
         await loadInvoices();
+      });
+      $('#btn-pay-customer-details', form).addEventListener('click', async () => {
+        const id = customerSelect.value;
+        if (!id || id.startsWith('__')) {
+          toast('Select a customer to view customer details.', 'err');
+          return;
+        }
+        try {
+          if (!customerDetail || String(customerDetail.id) !== String(id)) {
+            customerDetail = await api(`customers/${id}/`);
+          }
+          openPaymentReceivedCustomerDrawer(modal.el, customerDetail);
+        } catch (error) {
+          toast(`Could not load customer details: ${error.message}`, 'err');
+        }
+      });
+      modal.el.addEventListener('click', event => {
+        if (event.target.closest('[data-payment-close-customer-drawer]')) {
+          event.target.closest('.payment-received-customer-drawer')?.remove();
+        }
       });
       typeInputs.forEach(input => input.addEventListener('change', toggleType));
       form.addEventListener('input', updateSummary);
@@ -6920,6 +7161,10 @@ async function paymentReceivedForm(pre = {}) {
         });
       });
       form.addEventListener('click', async event => {
+        if (event.target.closest('[data-payment-clear-amount]')) {
+          form.elements.amount.value = '';
+          updateSummary();
+        }
         const full = event.target.closest('[data-pay-full]');
         if (full) {
           const input = $(`.payment-allocation[data-id="${full.dataset.payFull}"]`, form);
@@ -7065,6 +7310,19 @@ async function paymentReceivedForm(pre = {}) {
       d.allocations = paymentType === 'invoice_payment'
         ? $$('.payment-allocation', form).filter(input => num(input.value) > 0).map(input => ({ invoice: Number(input.dataset.id), amount: input.value }))
         : [];
+      const allocated = d.allocations.reduce((sum, allocation) => sum + num(allocation.amount), 0);
+      let eligibleAmount = num(d.amount);
+      if (paymentType === 'invoice_payment' && d.income_tds) {
+        const tds = d.allocations.reduce((sum, allocation) => {
+          const invoice = invoiceList.find(item => String(item.id) === String(allocation.invoice));
+          if (!invoice || num(invoice.total) <= 0 || num(invoice.income_tds_rate) <= 0) return sum;
+          return sum + num(invoice.subtotal) * num(allocation.amount) / num(invoice.total) * num(invoice.income_tds_rate) / 100;
+        }, 0);
+        eligibleAmount += tds;
+      }
+      if (allocated > eligibleAmount + 0.0001) {
+        throw new ApiErr(400, { allocations: 'Payment allocations cannot exceed the amount received and applicable TDS.' }, 'Reduce invoice allocations to match the amount received.');
+      }
       d.custom_fields_data = {};
       customFields.forEach(field => {
         const input = form.elements[`cf__${field.name}`];
@@ -7091,7 +7349,9 @@ async function paymentReceivedForm(pre = {}) {
         }
       }
       toast(`Payment ${payment.number} ${action === 'draft' ? 'saved as draft' : 'recorded as paid'}.`);
-      refresh();
+      const nextHash = payId ? `#/sales/payments-received/${payId}` : '#/sales/payments-received';
+      if (location.hash !== nextHash) location.hash = nextHash;
+      else refresh();
     },
   });
 }

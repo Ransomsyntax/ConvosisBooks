@@ -4648,7 +4648,7 @@ class PaymentReceivedResource(PaymentResource):
             'allocations': allocations,
         }
 
-    def _normalize_allocations(self, customer, org, raw, allow_empty=True):
+    def _normalize_allocations(self, customer, org, raw, allow_empty=True, exclude_payment_id=None):
         if raw in (None, []):
             if allow_empty:
                 return []
@@ -4687,7 +4687,10 @@ class PaymentReceivedResource(PaymentResource):
                 raise ApiError(400, f'Invoice {invoice.number} is not available for payment.', {
                     'allocations': f'Invoice {invoice.number} is not available for payment.'
                 })
-            paid = sum((item.amount for item in invoice.allocations.all()), Z)
+            invoice_allocations = invoice.allocations.all()
+            if exclude_payment_id:
+                invoice_allocations = invoice_allocations.exclude(payment_id=exclude_payment_id)
+            paid = sum((item.amount for item in invoice_allocations), Z)
             paid += sum((item.amount for item in invoice.retainer_allocations.all()), Z)
             balance = max(Z, invoice.total - paid)
             amount = q2(amount)
@@ -4893,7 +4896,8 @@ class PaymentReceivedResource(PaymentResource):
             raise ApiError(409, 'Void or refunded receipts cannot be edited.')
         parsed = self._parse_payment(data, user, existing=obj)
         rows = self._normalize_allocations(
-            parsed['customer'], obj.organization, parsed['allocations']
+            parsed['customer'], obj.organization, parsed['allocations'],
+            exclude_payment_id=obj.pk if obj.status == 'paid' else None,
         ) if parsed['payment_type'] == 'invoice_payment' else []
         tds_amount = self._calculate_tds(rows, obj.organization) if parsed['income_tds'] else Z
         tax_amount = q2(parsed['amount'] * parsed['tax_rate'] / Decimal('100')) if parsed['payment_type'] == 'customer_advance' else Z
@@ -4946,7 +4950,9 @@ class PaymentReceivedResource(PaymentResource):
             )
             old_was_paid = pay.status == 'paid'
             if old_was_paid:
-                old_invoices = list(pay.allocations.select_related('invoice').values_list('invoice_id', flat=True))
+                old_invoices = list(
+                    pay.allocations.select_related('invoice').values_list('invoice_id', flat=True)
+                )
                 old_cash = self._cash_received(pay.amount, pay.payment_type, pay.tax_amount)
                 old_net = q2(old_cash - pay.bank_charges)
                 if pay.bank_account:
@@ -5017,7 +5023,10 @@ class PaymentReceivedResource(PaymentResource):
         gross = q2(o.amount + (tax_amount if o.payment_type == 'customer_advance' else tds_amount))
         cash_received = self._cash_received(o.amount, o.payment_type, tax_amount)
         party = o.customer
-        first_allocations = list(o.allocations.select_related('invoice').values_list('invoice__number', flat=True)[:5])
+        refunded_amount = q2(o.refunded_amount)
+        first_allocations = list(
+            o.allocations.select_related('invoice').values_list('invoice__number', flat=True)[:5]
+        )
         return {
             'id': o.pk, 'number': o.number, 'party_id': party.pk, 'party': party.name,
             'customer_id': party.pk, 'customer_name': party.name,
@@ -5027,8 +5036,9 @@ class PaymentReceivedResource(PaymentResource):
             'bank_account_name': o.bank_account.name if o.bank_account else '',
             'bank_name': o.bank_account.bank_name if o.bank_account else '',
             'amount': o.amount, 'total_received': cash_received,
-            'applied': applied, 'unapplied': max(Z, gross - applied),
-            'refunded_amount': o.refunded_amount,
+            'applied': applied, 'unapplied': max(Z, gross - applied - refunded_amount),
+            'refunded_amount': refunded_amount,
+            'refundable_amount': max(Z, cash_received - refunded_amount),
             'reference': o.reference, 'notes': o.notes,
             'payment_type': o.payment_type, 'payment_type_label': o.get_payment_type_display(),
             'status': o.status, 'status_label': o.get_status_display(),
@@ -5061,11 +5071,15 @@ class PaymentReceivedResource(PaymentResource):
                 ).first()
                 if invoice:
                     allocations.append({
-                        'doc_id': invoice.pk, 'number': invoice.number, 'amount': item.get('amount'),
+                        'doc_id': invoice.pk, 'number': invoice.number, 'date': invoice.date,
+                        'invoice_amount': invoice.total, 'balance': invoice.balance_due,
+                        'amount': item.get('amount'),
                     })
         else:
             allocations = [{
                 'doc_id': allocation.invoice_id, 'number': allocation.invoice.number,
+                'date': allocation.invoice.date, 'invoice_amount': allocation.invoice.total,
+                'balance': allocation.invoice.balance_due,
                 'amount': allocation.amount,
             } for allocation in o.allocations.select_related('invoice')]
         result['allocations'] = allocations
@@ -5100,16 +5114,20 @@ class PaymentReceivedResource(PaymentResource):
             )
         invoice_ids = list(obj.allocations.values_list('invoice_id', flat=True))
         with transaction.atomic():
-            if obj.status == 'paid' and obj.bank_account:
+            if obj.status in ('paid', 'refunded', 'partially_refunded') and obj.bank_account:
                 cash_received = self._cash_received(
                     obj.amount, obj.payment_type, obj.tax_amount
                 )
                 net = cash_received - obj.bank_charges
-                obj.bank_account.current_balance -= net
-                obj.bank_account.bank_balance -= net
+                obj.bank_account.current_balance -= net - obj.refunded_amount
+                obj.bank_account.bank_balance -= net - obj.refunded_amount
                 obj.bank_account.save(update_fields=['current_balance', 'bank_balance'])
             BankTransaction.objects.filter(
                 organization=obj.organization, matched_entity_type='payment_received',
+                matched_entity_id=obj.pk,
+            ).delete()
+            BankTransaction.objects.filter(
+                organization=obj.organization, matched_entity_type='payment_received_refund',
                 matched_entity_id=obj.pk,
             ).delete()
             Journal.objects.filter(organization=obj.organization, reference=obj.number).delete()
@@ -5132,6 +5150,8 @@ class PaymentReceivedResource(PaymentResource):
                 self._sync_invoice_status(invoice)
 
     def action(self, request, obj, name):
+        if name in ('view-journal', 'journals', 'journal-entries'):
+            return j({'status': 'ok', 'journals': services.get_document_journals(obj)})
         if name == 'apply':
             if obj.status != 'paid':
                 raise ApiError(409, 'Only paid receipts can be applied to invoices.')
@@ -5197,10 +5217,8 @@ class PaymentReceivedResource(PaymentResource):
                 sent.append(recipient)
             return j({'status': 'ok', 'sent_to': sent, 'message': 'Thank-you email sent.'})
         elif name == 'refund':
-            if obj.status == 'draft':
-                raise ApiError(409, 'A draft receipt cannot be refunded.')
-            if obj.status == 'void':
-                raise ApiError(409, 'A voided receipt cannot be refunded.')
+            if obj.status in ('draft', 'void', 'refunded'):
+                raise ApiError(409, 'Draft, void, or fully refunded receipts cannot be refunded.')
             raw_amount = body(request).get('amount')
             if raw_amount in (None, ''):
                 raise ApiError(400, 'Enter a refund amount.', {'amount': 'Refund amount is required.'})
@@ -5209,9 +5227,13 @@ class PaymentReceivedResource(PaymentResource):
             except (ArithmeticError, ValueError, TypeError):
                 raise ApiError(400, 'Enter a valid refund amount.', {'amount': 'Refund amount is invalid.'})
             if amount <= Z:
-                raise ApiError(400, 'Refund amount must be greater than zero.', {'amount': 'Refund amount must be greater than zero.'})
+                raise ApiError(400, 'Refund amount must be greater than zero.', {
+                    'amount': 'Refund amount must be greater than zero.'
+                })
             with transaction.atomic():
-                pay = PaymentReceived.objects.select_for_update().get(pk=obj.pk, organization=obj.organization)
+                pay = PaymentReceived.objects.select_for_update().get(
+                    pk=obj.pk, organization=obj.organization
+                )
                 cash_received = self._cash_received(pay.amount, pay.payment_type, pay.tax_amount)
                 refunded = q2(pay.refunded_amount)
                 refundable = q2(cash_received - refunded)

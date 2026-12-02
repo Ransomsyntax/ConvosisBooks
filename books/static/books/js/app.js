@@ -113,7 +113,7 @@ const ROUTES = {
   }),
   'sales/delivery-challans': r => listPage(r, LISTS['delivery-challans']),
   'sales/delivery-challans/new': () => challanModal(),
-  'sales/payments-received': r => listPage(r, LISTS['payments-received']),
+  'sales/payments-received': r => paymentsReceivedPage(r),
   'sales/payments-received/new': () => paymentForm('payments-received'),
   'sales/credit-notes': r => listPage(r, LISTS['credit-notes']),
   'sales/credit-notes/new': () => docForm('credit-notes'),
@@ -469,6 +469,9 @@ function route() {
       const docKinds = ['quotes', 'sales-orders', 'invoices', 'recurring-invoices', 'retainer-invoices', 'bills', 'purchase-orders'];
       if (docKinds.includes(sm)) {
         fn = r => docMasterDetail(r, sm, subAction);
+      } else if (m === 'sales' && sm === 'payments-received') {
+        if (subAction === 'new') fn = () => paymentForm('payments-received');
+        else fn = r => paymentsReceivedPage(r, subAction);
       } else if (sm === 'customers') {
         if (subAction === 'new') fn = () => partyForm('customers');
         else if (subAction.startsWith('edit/')) fn = () => partyForm('customers', subAction.split('edit/')[1]);

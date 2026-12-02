@@ -1992,18 +1992,8 @@ const LISTS = {
     onAction: (a, r) => a === 'view' ? docMasterDetail($('#pg'), 'bills', r.id) : a === 'edit' ? docMasterDetail($('#pg'), 'bills', r.id, true) : null,
   },
   'payments-received': {
-    api: 'payments-received', title: 'All Received Payments', bc: 'Sales', newLabel: 'New', onNew: () => paymentForm('payments-received'), ordering: '-date', empty: 'No payments received, yet.',
-    cols: [
-      { h: 'Selection', f: r => `<input type="checkbox" class="row-select" data-select-id="${r.id}" aria-label="Select payment ${esc(r.number)}">` },
-      { h: 'Date', s: 'date', f: r => fd(r.date) },
-      { h: 'Payment #', s: 'number', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.number)}</button>` },
-      { h: 'Reference Number', f: r => esc(r.reference || '—') },
-      { h: 'Customer Name', f: r => `<button class="lk" type="button" data-customer-id="${r.customer_id}">${esc(r.party)}</button>` },
-      { h: 'Invoice #', f: r => esc(r.invoice_number || '—') },
-      { h: 'Mode', f: r => esc(r.mode_label) },
-      { h: 'Amount', s: 'amount', ...money(r => inr(r.amount)) },
-      { h: 'Unused Amount', ...money(r => inr(r.unapplied)) },
-    ],
+    api: 'payments-received', title: 'Payments Received', bc: 'Sales', newLabel: 'Record payment', onNew: () => paymentForm('payments-received'), ordering: '-date', empty: 'No payments recorded yet.',
+    cols: [{ h: 'Date', s: 'date', f: r => fd(r.date) }, { h: 'Receipt#', s: 'number', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.number)}</button>` }, { h: 'Customer', f: r => esc(r.party) }, { h: 'Mode', f: r => esc(r.mode_label) }, { h: 'Reference', f: r => esc(r.reference || '—') }, { h: 'Amount', s: 'amount', ...money(r => inr(r.amount)) }, { h: 'Unapplied', ...money(r => inr(r.unapplied)) }],
     actions: r => r.status === 'void' ? [['view', 'View']] : [['view', 'View'], ['edit', 'Edit'], ['void', 'Void Payment']],
     onAction: async (a, r) => {
       if (a === 'view') return paymentDetail('payments-received', r.id);
@@ -3611,7 +3601,9 @@ function openSendSmsModal(doc, kind, onDone) {
   const phone = party.phone || doc.customer_phone || doc.phone || '';
   const partyName = doc.party || party.name || 'Customer';
   const orgName = (APP.org && APP.org.name) || 'Convosis';
-  const defaultMsg = `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
+  const defaultMsg = kind === 'payments-received'
+    ? `Dear ${partyName}, payment ${doc.number} for ${inr(doc.amount ?? doc.total)} was received. Thank you. - ${orgName}`
+    : `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
   const m = Modal.open({
     title: `Send SMS · ${esc(doc.number || '')}`,
     wide: false,
@@ -6163,39 +6155,9 @@ async function paymentDetail(kind, id) {
     body: `${kvBox([[rec ? 'Customer' : 'Vendor', esc(d.party)], ['Date', fd(d.date)], ['Mode', esc(d.mode_label)], ['Account', esc(d.account)], ['Reference', esc(d.reference || '—')], ['Amount', inr(d.amount)], ['Applied', inr(d.applied)], ['Unapplied', inr(d.unapplied)]])}
 ${d.allocations.length ? `<table><thead><tr><th>${rec ? 'Invoice' : 'Bill'}</th><th class="r">Applied</th></tr></thead><tbody>${d.allocations.map(a => `<tr><td>${esc(a.number)}</td><td class="r">${inr(a.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Not applied to any document.</p>'}${d.notes ? `<p><span class="sub">Notes:</span> ${esc(d.notes)}</p>` : ''}
 <p class="hp">Deleting or voiding a payment restores the balance due on the documents it was applied to.</p>`,
-    footer: `<button class="btn" type="button" data-close>Close</button><button class="btn" type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Receipt</button>${rec && !isVoid ? '<button class="btn" type="button" data-do="refund">Refund</button><button class="btn" type="button" data-do="view-journal">View Journal</button><button class="btn" type="button" data-do="void" style="color:#d97706;"><i class="fa-solid fa-ban"></i> Void payment</button>' : ''}<button class="btn d" type="button" data-do="delete">Delete payment</button>`,
+    footer: `<button class="btn" type="button" data-close>Close</button><button class="btn" type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Receipt</button>${rec && !isVoid ? '<button class="btn" type="button" data-do="void" style="color:#d97706;"><i class="fa-solid fa-ban"></i> Void payment</button>' : ''}<button class="btn d" type="button" data-do="delete">Delete payment</button>`,
   });
   m.el.addEventListener('click', async e => {
-    if (e.target.closest('[data-do=view-journal]')) {
-      if (typeof openViewJournalModal === 'function') openViewJournalModal(d, kind);
-      return;
-    }
-    if (e.target.closest('[data-do=refund]')) {
-      const refundable = num(d.amount) - num(d.refunded_amount || 0);
-      const rm = Modal.open({
-        title: `Refund Payment ${d.number}`,
-        body: `<label class="fld"><span>Refund amount (₹)</span><input class="in" id="payment-refund-amount" type="number" min="0.01" step="0.01" value="${refundable.toFixed(2)}"></label><label class="fld"><span>Reason</span><textarea class="in" id="payment-refund-reason" rows="3"></textarea></label>`,
-        footer: '<button class="btn" type="button" data-close>Cancel</button><button class="btn d" type="button" data-confirm-refund>Refund</button>',
-      });
-      rm.el.addEventListener('click', async ev => {
-        if (!ev.target.closest('[data-confirm-refund]')) return;
-        const amount = num(rm.el.querySelector('#payment-refund-amount').value);
-        if (amount <= 0 || amount > refundable) {
-          toast(`Enter an amount from 0.01 to ${inr(refundable)}.`, 'err');
-          return;
-        }
-        try {
-          await api(`${kind}/${id}/refund/`, {
-            method: 'POST',
-            body: { amount, reason: rm.el.querySelector('#payment-refund-reason').value || '' },
-          });
-          rm.close(); m.close();
-          toast('Payment refunded successfully', 'ok');
-          refresh();
-        } catch (err) { toast(err.message, 'err'); }
-      });
-      return;
-    }
     if (e.target.closest('[data-do=void]')) {
       try {
         const conf = await confirmBox({
@@ -6218,6 +6180,418 @@ ${d.allocations.length ? `<table><thead><tr><th>${rec ? 'Invoice' : 'Bill'}</th>
       await api(`${kind}/${id}/`, { method: 'DELETE' }); toast('Payment deleted'); m.close(); refresh();
     } catch (err) { toast(err.message, 'err'); }
   });
+}
+
+async function paymentsReceivedPage(root, selectedId = '') {
+  const selectedPaymentId = String(selectedId || '');
+  const isSelected = Boolean(selectedPaymentId && selectedPaymentId !== 'new');
+  let payments = [];
+  let detail = null;
+  root.classList.add('payments-received-page');
+  root.innerHTML = `
+    <style>
+      .payments-received-page { min-width:0; }
+      .pr-page { min-height:100%; background:var(--bg); color:var(--tx); }
+      .pr-header { min-height:68px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 20px; border-bottom:1px solid var(--bd); background:var(--surface-glass-solid); }
+      .pr-title-wrap { position:relative; }
+      .pr-heading { display:flex; align-items:center; gap:8px; margin:0; font-size:20px; font-weight:600; }
+      .pr-head-actions { display:flex; gap:8px; align-items:center; }
+      .pr-menu-wrap { position:relative; }
+      .pr-menu { position:absolute; z-index:20; top:calc(100% + 6px); right:0; min-width:180px; padding:6px; border:1px solid var(--bd); border-radius:8px; background:var(--surface-glass-solid); box-shadow:0 8px 24px rgba(0,0,0,.16); }
+      .pr-menu button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:9px 10px; }
+      .pr-menu button:hover { background:var(--surface-glass-subtle); }
+      .pr-content { position:relative; min-height:calc(100vh - 150px); }
+      .pr-empty { min-height:420px; display:grid; place-items:center; text-align:center; padding:34px 20px; }
+      .pr-empty h2 { margin:0 0 12px; font-size:27px; font-weight:500; color:var(--tx); }
+      .pr-empty p { color:var(--mu); margin:0 0 30px; }
+      .pr-empty-actions { display:flex; flex-direction:column; align-items:center; gap:14px; }
+      .pr-life { padding:34px 20px 46px; background:var(--surface-glass-subtle); border-top:1px solid var(--bd); }
+      .pr-life h2 { margin:0 0 38px; text-align:center; font-size:20px; font-weight:500; }
+      .pr-life-steps { width:min(590px,100%); margin:0 auto; display:grid; grid-template-columns:repeat(4,1fr); border:1px solid #58a7f9; border-radius:6px; background:var(--surface-glass-solid); }
+      .pr-life-steps span { position:relative; padding:14px 8px; text-align:center; color:var(--mu); font-size:11px; }
+      .pr-life-steps span+span:before { content:""; position:absolute; left:0; top:25%; height:50%; border-left:1px solid var(--bd); }
+      .pr-life-branches { width:min(1000px,100%); margin:0 auto; position:relative; padding-top:50px; display:flex; justify-content:space-between; gap:14px; }
+      .pr-life-branches:before { content:""; position:absolute; top:0; left:12%; right:12%; height:24px; border:1px dashed #58a7f9; border-top:0; }
+      .pr-life-branches:after { content:""; position:absolute; left:50%; top:-1px; height:27px; border-left:1px dashed #58a7f9; }
+      .pr-life-method { min-width:120px; border:1px solid #58a7f9; border-radius:6px; padding:12px 14px; text-align:center; color:var(--mu); background:var(--surface-glass-solid); font-size:11px; }
+      .pr-life-portal { width:min(530px,80%); margin:18px auto 0; border-top:1px solid var(--bd); padding-top:8px; text-align:center; color:var(--mu); font-size:11px; }
+      .pr-life-portal b { color:#ef4444; font-weight:500; margin-left:6px; }
+      .pr-life-copy { max-width:760px; margin:64px auto 0; border-top:1px solid var(--bd); padding-top:36px; }
+      .pr-life-copy h3 { text-align:center; font-size:18px; font-weight:500; margin:0 0 20px; }
+      .pr-life-copy ul { max-width:640px; margin:auto; padding:0; list-style:none; }
+      .pr-life-copy li { margin:12px 0; }
+      .pr-life-copy li:before { content:"✓"; color:var(--accent); margin-right:12px; }
+      .pr-toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--bd); }
+      .pr-toolbar .in { max-width:280px; }
+      .pr-table-wrap { overflow:auto; }
+      .pr-table { width:100%; border-collapse:collapse; min-width:870px; }
+      .pr-table th { background:var(--surface-header); color:var(--mu); font-size:11px; font-weight:600; text-align:left; white-space:nowrap; padding:12px 14px; border-bottom:1px solid var(--bd); }
+      .pr-table td { padding:13px 14px; border-bottom:1px solid var(--bd); white-space:nowrap; }
+      .pr-table tr[data-payment-id] { cursor:pointer; }
+      .pr-table tr[data-payment-id]:hover,.pr-table tr.is-active { background:var(--surface-glass-subtle); }
+      .pr-right { min-width:0; }
+      .pr-split { display:grid; grid-template-columns:minmax(320px,29%) minmax(0,1fr); min-height:calc(100vh - 150px); }
+      .pr-list-pane { border-right:1px solid var(--bd); min-width:0; }
+      .pr-list-pane .pr-table { min-width:0; }
+      .pr-list-pane .pr-table thead { display:none; }
+      .pr-list-pane .pr-table tr { display:block; padding:10px 12px; border-bottom:1px solid var(--bd); }
+      .pr-list-pane .pr-table td { display:inline-block; padding:2px 6px; border:0; white-space:normal; }
+      .pr-list-pane .pr-row-main { display:flex!important; justify-content:space-between; width:100%; }
+      .pr-detail-pane { min-width:0; position:relative; }
+      .pr-detail-header { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:62px; padding:10px 18px; border-bottom:1px solid var(--bd); }
+      .pr-detail-number { font-size:20px; font-weight:600; }
+      .pr-detail-tools { display:flex; gap:8px; align-items:center; }
+      .pr-actions { display:flex; flex-wrap:wrap; gap:0; padding:8px 12px; background:var(--surface-glass-subtle); border-bottom:1px solid var(--bd); }
+      .pr-action-wrap { position:relative; }
+      .pr-actions .btn { border-radius:0; }
+      .pr-receipt-area { max-height:calc(100vh - 280px); overflow:auto; padding:24px; background:var(--surface-glass-subtle); }
+      .pr-receipt { position:relative; width:min(100%,1000px); min-height:650px; margin:0 auto; padding:64px 8%; background:#fff; color:#334155; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+      .pr-receipt-org { text-align:right; line-height:1.75; color:#64748b; }
+      .pr-receipt-org strong { display:block; color:#172554; font:600 22px Georgia,serif; }
+      .pr-receipt-title { text-align:center; margin:46px 0 50px; font:20px Georgia,serif; text-decoration:underline; }
+      .pr-receipt-summary { display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:34px; align-items:start; }
+      .pr-receipt-kv { display:grid; grid-template-columns:210px minmax(0,1fr); gap:14px; line-height:1.8; }
+      .pr-receipt-kv span { border-bottom:1px solid #e2e8f0; }
+      .pr-receipt-amount { padding:22px; background:#79ad52; color:#fff; text-align:center; font:600 17px Georgia,serif; }
+      .pr-receipt-amount b { display:block; margin-top:10px; font-size:23px; }
+      .pr-receipt-from { margin:64px 0 60px; display:flex; justify-content:space-between; }
+      .pr-receipt-table { width:100%; border-collapse:collapse; }
+      .pr-receipt-table th,.pr-receipt-table td { padding:12px; text-align:left; border-bottom:1px solid #e2e8f0; }
+      .pr-receipt-table th { background:#f1f5f9; }
+      .pr-receipt-table .r { text-align:right; }
+      .pr-more-info { margin-top:28px; border-top:1px solid #e2e8f0; padding-top:20px; }
+      .pr-side-panel { position:absolute; z-index:15; inset:0 0 0 auto; width:min(430px,100%); background:var(--surface-glass-solid); border-left:1px solid var(--bd); box-shadow:-8px 0 25px rgba(15,23,42,.16); overflow:auto; }
+      .pr-side-panel header { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; padding:16px 20px; border-bottom:1px solid var(--bd); background:var(--surface-glass-solid); font-size:18px; }
+      .pr-side-panel-body { padding:18px 22px; }
+      .pr-side-panel article { margin:18px 0; padding:14px; border:1px solid var(--bd); border-radius:10px; }
+      .pr-side-panel details { border:1px solid var(--bd); border-radius:9px; margin:12px 0; padding:14px; }
+      .pr-side-panel summary { cursor:pointer; font-weight:600; }
+      .pr-popover { position:absolute; z-index:18; top:48px; right:8px; width:min(360px,calc(100vw - 24px)); padding:14px; background:var(--surface-glass-solid); border:1px solid var(--bd); border-radius:9px; box-shadow:0 8px 24px rgba(0,0,0,.18); }
+      @media(max-width:850px) {
+        .pr-split { grid-template-columns:1fr; }
+        .pr-list-pane { border-right:0; border-bottom:1px solid var(--bd); max-height:34vh; overflow:auto; }
+        .pr-list-pane .pr-table { min-width:620px; }
+        .pr-detail-pane { min-height:70vh; }
+        .pr-receipt-area { max-height:none; }
+      }
+      @media(max-width:600px) {
+        .pr-header { padding:10px 12px; }
+        .pr-heading { font-size:17px; }
+        .pr-empty h2 { font-size:22px; }
+        .pr-life-branches { flex-wrap:wrap; justify-content:center; padding-top:35px; }
+        .pr-life-branches:before,.pr-life-branches:after { display:none; }
+        .pr-life-method { min-width:44%; }
+        .pr-life-portal { width:100%; }
+        .pr-toolbar { align-items:stretch; }
+        .pr-toolbar .in { max-width:none; flex:1 1 100%; }
+        .pr-detail-header { align-items:flex-start; }
+        .pr-receipt-area { padding:10px; }
+        .pr-receipt { min-height:0; padding:30px 18px; }
+        .pr-receipt-summary { grid-template-columns:1fr; }
+        .pr-receipt-kv { grid-template-columns:130px minmax(0,1fr); }
+        .pr-receipt-amount { max-width:260px; }
+      }
+      @media print {
+        body * { visibility:hidden!important; }
+        .pr-receipt,.pr-receipt * { visibility:visible!important; }
+        .pr-receipt { position:absolute; left:0; top:0; width:100%; box-shadow:none; }
+      }
+    </style>
+    <div class="pr-page">
+      <header class="pr-header">
+        <div class="pr-title-wrap"><h1 class="pr-heading">All Received Payments <button type="button" class="lk" data-pr-action="toggle-view-menu" aria-label="Choose payment view">⌄</button></h1>
+          <div class="pr-menu" data-pr-menu="views" hidden><button type="button" data-pr-action="set-status" data-status="">All Received Payments</button><button type="button" data-pr-action="set-status" data-status="paid">Paid Payments</button><button type="button" data-pr-action="set-status" data-status="draft">Draft Payments</button></div>
+        </div>
+        <div class="pr-head-actions">
+          <button type="button" class="btn p" data-pr-action="new">＋ New</button>
+          <div class="pr-menu-wrap">
+            <button type="button" class="btn" aria-label="More payment actions" data-pr-action="toggle-main-menu">•••</button>
+            <div class="pr-menu" data-pr-menu="main" hidden>
+              <button type="button" data-pr-action="import">Import Payments</button>
+              <button type="button" data-pr-action="refresh">Refresh</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="pr-content" id="pr-content">${spinner}</main>
+    </div>`;
+
+  const content = $('#pr-content', root);
+  const dateLabel = value => value ? fd(value) : '—';
+  const openNewPayment = () => { location.hash = '#/sales/payments-received/new'; };
+  const loadPayments = async () => {
+    try {
+      const response = await api('payments-received/?' + qs({ page_size: 200, ordering: '-date' }));
+      payments = response.results || response || [];
+      if (isSelected) {
+        detail = await api(`payments-received/${encodeURIComponent(selectedPaymentId)}/`);
+      }
+      if (!root.isConnected) return;
+      render();
+    } catch (error) {
+      if (root.isConnected) content.innerHTML = errBox(error.message || 'Could not load received payments.', true);
+    }
+  };
+  const rowMarkup = payment => {
+    const active = isSelected && String(payment.id) === selectedPaymentId;
+    return `<tr data-payment-id="${esc(payment.id)}" class="${active ? 'is-active' : ''}">
+      <td><input type="checkbox" class="pr-row-select" aria-label="Select ${esc(payment.number)}"></td>
+      <td class="pr-row-main"><span>${dateLabel(payment.date)}</span><strong>${inr(payment.amount)}</strong></td>
+      <td><a class="lk" href="#/sales/payments-received/${encodeURIComponent(payment.id)}">${esc(payment.number)}</a></td>
+      <td>${esc(payment.reference || '—')}</td><td>${esc(payment.party || payment.customer_name || '—')}</td>
+      <td>${esc(payment.invoice_number || (payment.payment_type === 'customer_advance' ? 'Advance' : '—'))}</td>
+      <td>${esc(payment.mode_label || payment.mode || '—')}</td><td class="r">${inr(payment.amount)}</td><td class="r">${inr(payment.unapplied)}</td>
+    </tr>`;
+  };
+  const renderListTable = () => `<div class="card" style="margin:0;border-radius:0;">
+    <div class="pr-toolbar">
+      <input class="in" type="search" data-pr-search placeholder="Search payments" aria-label="Search payments">
+    <select class="in" data-pr-status aria-label="Filter by payment status"><option value="">All statuses</option><option value="paid">Paid</option><option value="draft">Draft</option><option value="partially_refunded">Partially Refunded</option><option value="refunded">Refunded</option><option value="void">Void</option></select>
+      <span class="sub" data-pr-count></span>
+    </div>
+    <div class="pr-table-wrap"><table class="pr-table"><thead><tr><th><input type="checkbox" class="pr-select-all" aria-label="Select all payments"></th><th>DATE</th><th>PAYMENT #</th><th>REFERENCE NUMBER</th><th>CUSTOMER NAME</th><th>INVOICE #</th><th>MODE</th><th class="r">AMOUNT</th><th class="r">UNUSED AMOUNT</th></tr></thead><tbody data-pr-rows></tbody></table></div>
+    <div class="empty" data-pr-no-results hidden>No payments match these filters.</div>
+  </div>`;
+  const lifecycleMarkup = () => `<section class="pr-life">
+    <h2>Life cycle of a Customer Payment</h2>
+    <div class="pr-life-steps"><span>INITIAL<br>REQUEST</span><span>REMINDER 1</span><span>REMINDER 2</span><span>REMINDER N</span></div>
+    <div class="pr-life-branches"><div class="pr-life-method">◉ &nbsp; PAYPAL</div><div class="pr-life-method">▤ &nbsp; CREDIT CARD</div><div class="pr-life-method">🏦 &nbsp; BANK</div><div class="pr-life-method">↗ &nbsp; MANUAL / OFFLINE</div></div>
+    <div class="pr-life-portal">PAID THROUGH <b>CLIENT PORTAL</b></div>
+    <div class="pr-life-copy"><h3>In the Payments Received module, you can:</h3><ul>
+      <li>Automatically charge your customer's card for recurring invoices</li>
+      <li>Configure payment gateways to receive online payments</li>
+      <li>Record payments manually</li><li>Send payment receipts to your customers</li>
+    </ul></div>
+  </section>`;
+  const receiptMarkup = payment => {
+    const org = APP.org || {};
+    const allocations = payment.allocations || [];
+    const orgLines = [
+      org.company_id ? `Company ID: ${org.company_id}` : '',
+      org.address || org.billing_address || '',
+      [org.city, org.state, org.postal_code].filter(Boolean).join(' '),
+      org.country || '',
+      org.gstin ? `GSTIN ${org.gstin}` : '',
+      org.phone || '',
+      org.email || '',
+      org.website || '',
+    ].filter(Boolean);
+    return `<div class="pr-receipt">
+      <div class="pr-receipt-org"><strong>${esc(org.name || '')}</strong>${orgLines.map(line => `<div>${esc(line)}</div>`).join('')}</div>
+      <h2 class="pr-receipt-title">PAYMENT RECEIPT</h2>
+      <div class="pr-receipt-summary">
+        <div class="pr-receipt-kv">
+          <span>Payment Date</span><strong>${dateLabel(payment.date)}</strong>
+          <span>Reference Number</span><strong>${esc(payment.reference || '—')}</strong>
+          <span>Payment Mode</span><strong>${esc(payment.mode_label || payment.mode || '—')}</strong>
+        </div>
+        <div class="pr-receipt-amount">Amount Received<b>${inr(payment.amount)}</b></div>
+      </div>
+      <div class="pr-receipt-from"><div><strong>Received From</strong><p style="color:var(--accent);font-weight:600;">${esc(payment.party || payment.customer_name || '')}</p></div><div>Authorized Signature</div></div>
+      <h3>Payment for</h3>
+      ${allocations.length ? `<div class="pr-table-wrap"><table class="pr-receipt-table"><thead><tr><th>Invoice Number</th><th>Invoice Date</th><th class="r">Invoice Amount</th><th class="r">Payment Amount</th></tr></thead><tbody>${allocations.map(allocation => `<tr><td>${esc(allocation.number)}</td><td>${dateLabel(allocation.date)}</td><td class="r">${inr(allocation.invoice_amount || 0)}</td><td class="r">${inr(allocation.amount)}</td></tr>`).join('')}</tbody></table></div>` : `<p>${payment.payment_type === 'customer_advance' ? 'Customer advance (not allocated to an invoice).' : 'Not applied to any invoice.'}</p>`}
+      <div class="pr-more-info"><h3>More Information</h3><p>Deposit To: <strong>${esc(payment.bank_account_name || payment.account || '—')}</strong></p>${payment.notes ? `<p>Notes: ${esc(payment.notes)}</p>` : ''}<h3>Journal</h3><p>${payment.status === 'paid' ? 'Journal entry is available from the payment actions.' : 'Journal entries are created when the payment is marked paid.'}</p></div>
+    </div>`;
+  };
+  const historyPanel = async () => {
+    content.insertAdjacentHTML('beforeend', `<aside class="pr-side-panel"><header><span>Payment History</span><button type="button" class="lk" data-pr-action="close-panel" aria-label="Close history">×</button></header><div class="pr-side-panel-body">${spinner}</div></aside>`);
+    const panel = content.querySelector('.pr-side-panel');
+    try {
+      const response = await api('audit-logs/?' + qs({ entity_type: 'PaymentReceived', page_size: 200 }));
+      const items = (response.results || response || []).filter(item =>
+        String(item.entity_id) === String(detail.id) || String(item.entity_id) === String(detail.number)
+      );
+      if (!panel.isConnected) return;
+      $('.pr-side-panel-body', panel).innerHTML = items.length ? items.map(item => `<article><div><strong>${esc(item.username || 'User')}</strong><span class="sub"> · ${esc(new Date(item.timestamp).toLocaleString())}</span></div><p>${esc(item.summary || item.action || 'Payment updated')}</p></article>`).join('') : '<p class="sub">No activity recorded for this payment yet.</p>';
+    } catch (error) {
+      if (panel.isConnected) $('.pr-side-panel-body', panel).innerHTML = errBox(error.message || 'Could not load payment history.');
+    }
+  };
+  const attachmentPanel = () => {
+    const prior = content.querySelector('.pr-popover');
+    if (prior) { prior.remove(); return; }
+    const files = detail.attachments || [];
+    content.insertAdjacentHTML('beforeend', `<div class="pr-popover"><div style="display:flex;justify-content:space-between;align-items:center;"><strong>Attachments</strong><button class="lk" type="button" data-pr-action="close-popover" aria-label="Close attachments">×</button></div>
+      <div style="padding:12px 0;text-align:center;">${files.length ? files.map(file => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;"><a href="${esc(file.url || '#')}" target="_blank" rel="noopener">${esc(file.filename)}</a><button type="button" class="lk" data-pr-action="delete-attachment" data-attachment-id="${esc(file.id)}" aria-label="Delete ${esc(file.filename)}">×</button></div>`).join('') : 'No Files Attached'}</div>
+      <label class="btn" style="display:block;text-align:center;">Upload your Files<input type="file" data-pr-upload multiple hidden></label><div class="sub" style="margin-top:8px;">Maximum 10 files, 10 MB each</div></div>`);
+  };
+  const render = () => {
+    if (!payments.length) {
+      content.innerHTML = `<section class="pr-empty"><div><h2>No payments received, yet</h2><p>Payments will be added once your customers pay for their invoices.</p><div class="pr-empty-actions"><button type="button" class="btn p" data-pr-action="unpaid">GO TO UNPAID INVOICES</button><button type="button" class="lk" data-pr-action="import">Import Payments</button></div></div></section>${lifecycleMarkup()}`;
+      return;
+    }
+    const table = renderListTable();
+    if (!isSelected) {
+      content.innerHTML = table;
+      updateRows();
+      return;
+    }
+    content.innerHTML = `<div class="pr-split"><section class="pr-list-pane">${table}</section><section class="pr-detail-pane">${spinner}</section></div>`;
+    updateRows();
+    renderDetail();
+  };
+  const updateRows = () => {
+    const rows = content.querySelector('[data-pr-rows]');
+    if (!rows) return;
+    const search = (content.querySelector('[data-pr-search]')?.value || '').trim().toLowerCase();
+    const status = content.querySelector('[data-pr-status]')?.value || '';
+    const filtered = payments.filter(payment => {
+      const haystack = [payment.number, payment.reference, payment.party, payment.customer_name, payment.invoice_number, payment.mode_label].join(' ').toLowerCase();
+      return (!search || haystack.includes(search)) && (!status || payment.status === status);
+    });
+    rows.innerHTML = filtered.length ? filtered.map(rowMarkup).join('') : '';
+    const count = content.querySelector('[data-pr-count]');
+    if (count) count.textContent = `${filtered.length} payment${filtered.length === 1 ? '' : 's'}`;
+    const noResults = content.querySelector('[data-pr-no-results]');
+    if (noResults) noResults.hidden = filtered.length > 0;
+  };
+  const renderDetail = () => {
+    const pane = content.querySelector('.pr-detail-pane');
+    if (!pane || !detail) return;
+    const draft = detail.status === 'draft';
+    const voided = detail.status === 'void';
+    pane.innerHTML = `<div class="pr-detail-header"><div class="pr-detail-number">${esc(detail.number || '')}${voided ? ' <span class="badge dn">Void</span>' : ''}</div>
+      <div class="pr-detail-tools"><button type="button" class="btn" data-pr-action="attachments" title="Attachments">📎</button><button type="button" class="btn" data-pr-action="history" title="Payment History">▤</button><button type="button" class="btn" data-pr-action="close-detail" aria-label="Close payment">×</button></div></div>
+      <div class="pr-actions">
+        ${!voided && detail.status !== 'refunded' && detail.status !== 'partially_refunded' ? '<button type="button" class="btn" data-pr-action="edit">✎ Edit</button>' : ''}
+        <div class="pr-action-wrap"><button type="button" class="btn" data-pr-action="toggle-send">✉ Send⌄</button><div class="pr-menu" data-pr-menu="send" hidden><button type="button" data-pr-action="email">Send Email</button><button type="button" data-pr-action="sms">Send SMS</button></div></div>
+        <button type="button" class="btn" data-pr-action="print">▣ PDF/Print⌄</button>
+        ${!draft && !voided && detail.status !== 'refunded' ? '<button type="button" class="btn" data-pr-action="refund">↪ Refund</button>' : ''}
+        <div class="pr-action-wrap"><button type="button" class="btn" data-pr-action="toggle-detail-menu">•••</button><div class="pr-menu" data-pr-menu="detail" hidden>${detail.status === 'paid' ? '<button type="button" data-pr-action="journal">View Journal</button>' : ''}${!voided && !draft ? '<button type="button" data-pr-action="void">Void</button>' : ''}<button type="button" data-pr-action="delete">Delete</button></div></div>
+      </div>
+      <div class="pr-receipt-area">${receiptMarkup(detail)}</div>`;
+  };
+  root.addEventListener('input', event => {
+    if (event.target.matches('[data-pr-search]')) updateRows();
+  });
+  root.addEventListener('change', async event => {
+    if (event.target.matches('[data-pr-status]')) updateRows();
+    if (event.target.matches('.pr-select-all')) {
+      content.querySelectorAll('.pr-row-select').forEach(input => { input.checked = event.target.checked; });
+    }
+    if (event.target.matches('[data-pr-upload]')) {
+      const files = Array.from(event.target.files || []);
+      if ((detail.attachments || []).length + files.length > 10) {
+        toast('A payment can have no more than 10 attachments.', 'err');
+        event.target.value = '';
+        return;
+      }
+      for (const file of files) {
+        if (file.size > 10 * 1024 * 1024) {
+          toast(`${file.name} exceeds the 10 MB limit.`, 'err');
+          continue;
+        }
+        try {
+          const fileData = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+            reader.readAsDataURL(file);
+          });
+          await api('attachments/', { method: 'POST', body: {
+            entity_type: 'payment_received', entity_id: detail.id, filename: file.name,
+            file_size: file.size, mime_type: file.type || 'application/octet-stream', file_data: fileData,
+          } });
+        } catch (error) {
+          toast(error.message || `Could not upload ${file.name}.`, 'err');
+        }
+      }
+      detail = await api(`payments-received/${encodeURIComponent(detail.id)}/`);
+      renderDetail();
+      attachmentPanel();
+    }
+  });
+  root.addEventListener('click', async event => {
+    const action = event.target.closest('[data-pr-action]');
+    const row = event.target.closest('[data-payment-id]');
+    if (row && !action && !event.target.closest('a, input')) {
+      location.hash = `#/sales/payments-received/${encodeURIComponent(row.dataset.paymentId)}`;
+      return;
+    }
+    if (!action) return;
+    const type = action.dataset.prAction;
+    if (type === 'new') return openNewPayment();
+    if (type === 'unpaid') { location.hash = '#/sales/invoices'; return; }
+    if (type === 'import') return openUniversalImportModal('payments-received', 'Payments Received');
+    if (type === 'refresh') return loadPayments();
+    if (type === 'toggle-main-menu' || type === 'toggle-view-menu' || type === 'toggle-send' || type === 'toggle-detail-menu') {
+      const name = type === 'toggle-main-menu' ? 'main' : type === 'toggle-view-menu' ? 'views' : type === 'toggle-send' ? 'send' : 'detail';
+      const menu = root.querySelector(`[data-pr-menu="${name}"]`);
+      if (menu) menu.hidden = !menu.hidden;
+      return;
+    }
+    if (type === 'set-status') {
+      const statusFilter = content.querySelector('[data-pr-status]');
+      if (statusFilter) {
+        statusFilter.value = action.dataset.status;
+        updateRows();
+      }
+      root.querySelector('[data-pr-menu="views"]').hidden = true;
+      return;
+    }
+    if (type === 'close-detail') { location.hash = '#/sales/payments-received'; return; }
+    if (type === 'history') return historyPanel();
+    if (type === 'close-panel') { action.closest('.pr-side-panel')?.remove(); return; }
+    if (type === 'attachments') return attachmentPanel();
+    if (type === 'close-popover') { action.closest('.pr-popover')?.remove(); return; }
+    if (type === 'delete-attachment') {
+      try {
+        await api(`attachments/${encodeURIComponent(action.dataset.attachmentId)}/`, { method: 'DELETE' });
+        detail = await api(`payments-received/${encodeURIComponent(detail.id)}/`);
+        renderDetail();
+        attachmentPanel();
+      } catch (error) { toast(error.message || 'Could not delete attachment.', 'err'); }
+      return;
+    }
+    if (!detail) return;
+    if (type === 'edit') return paymentForm('payments-received', detail.id);
+    if (type === 'print') { window.print(); return; }
+    if (type === 'journal') return openViewJournalModal(detail, 'payments-received');
+    if (type === 'email' || type === 'sms') {
+      try {
+        const customer = await api(`customers/${detail.party_id}/`);
+        const communication = { ...detail, party_details: customer, customer_phone: customer.phone, total: detail.amount };
+        if (type === 'email') openSendEmailModal(communication, 'payments-received', loadPayments);
+        else openSendSmsModal(communication, 'payments-received', loadPayments);
+      } catch (error) { toast(error.message || 'Could not load customer contact details.', 'err'); }
+      return;
+    }
+    if (type === 'void') {
+      if (!(await confirmBox({ title: `Void Payment ${detail.number}?`, message: 'This will reverse the payment and restore allocated invoice balances.', okText: 'Void Payment', danger: true }))) return;
+      try {
+        await api(`payments-received/${detail.id}/void/`, { method: 'POST', body: {} });
+        toast(`Payment ${detail.number} voided.`, 'ok');
+        location.hash = '#/sales/payments-received';
+      } catch (error) { toast(error.message || 'Could not void payment.', 'err'); }
+      return;
+    }
+    if (type === 'delete') {
+      if (!(await confirmBox({ title: `Delete Payment ${detail.number}?`, message: 'The payment and its accounting transactions will be reversed.', okText: 'Delete', danger: true }))) return;
+      try {
+        await api(`payments-received/${detail.id}/`, { method: 'DELETE' });
+        toast(`Payment ${detail.number} deleted.`, 'ok');
+        location.hash = '#/sales/payments-received';
+      } catch (error) { toast(error.message || 'Could not delete payment.', 'err'); }
+      return;
+    }
+    if (type === 'refund') {
+      const amount = window.prompt(`Enter refund amount for ${detail.number}:`, String(detail.refundable_amount || detail.amount || ''));
+      if (amount === null) return;
+      try {
+        await api(`payments-received/${detail.id}/refund/`, { method: 'POST', body: { amount } });
+        toast(`Refund recorded for ${detail.number}.`, 'ok');
+        await loadPayments();
+      } catch (error) { toast(error.message || 'Could not refund payment.', 'err'); }
+    }
+  });
+  root.addEventListener('click', event => {
+    const menu = event.target.closest('[data-pr-menu]');
+    if (!menu && !event.target.closest('[data-pr-action^="toggle-"]')) {
+      root.querySelectorAll('[data-pr-menu]').forEach(item => { item.hidden = true; });
+    }
+  });
+  PAGE.reload = () => paymentsReceivedPage(root, selectedPaymentId);
+  await loadPayments();
 }
 
 async function partyDetail(kind, id) {

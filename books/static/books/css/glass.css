@@ -4111,13 +4111,10 @@ select option {
   border-radius:3px;
 }
 .banking-selected-account-header {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:16px;
-  flex-wrap:wrap;
-  padding:16px;
+  display:block;
+  padding:0;
   margin-bottom:14px;
+  overflow:hidden;
 }
 .banking-selected-account-header h2 {
   margin:0;
@@ -4126,16 +4123,91 @@ select option {
   font-weight:700;
 }
 .banking-selected-account-meta,
-.banking-selected-account-balance {
+.banking-selected-account-balance small {
+  display:block;
   margin-top:4px;
   color:var(--tx-muted);
   font-size:12px;
 }
 .banking-selected-account-balance strong {
-  margin-left:6px;
+  display:block;
+  margin-top:2px;
   color:var(--tx);
   font-family:monospace;
-  font-size:14px;
+  font-size:16px;
+}
+.banking-selected-account-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  flex-wrap:wrap;
+  padding:16px 22px;
+  border-bottom:1px solid var(--bd-glass);
+}
+.banking-selected-account-balance-row {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:16px 22px;
+}
+.banking-selected-account-balance-icon {
+  width:40px;
+  height:40px;
+  display:grid;
+  place-items:center;
+  border:1px solid var(--bd-glass);
+  border-radius:10px;
+  color:var(--accent);
+  background:var(--surface-glass-subtle);
+}
+.banking-account-transaction-nav {
+  display:flex;
+  align-items:stretch;
+  gap:0;
+  min-height:48px;
+  border-top:1px solid var(--bd-glass);
+  background:var(--surface-glass-subtle);
+}
+.banking-account-transaction-nav > button,
+.banking-account-transaction-status {
+  display:flex;
+  align-items:center;
+  padding:0 20px;
+  border:0;
+  border-right:1px solid var(--bd-glass);
+  background:transparent;
+  color:var(--tx-muted);
+  font:inherit;
+  font-size:13px;
+  cursor:pointer;
+}
+.banking-account-transaction-nav > button:hover,
+.banking-account-transaction-nav > button:focus-visible {
+  color:var(--tx);
+  background:var(--surface-glass);
+}
+.banking-account-transaction-status select {
+  max-width:210px;
+  padding:6px 26px 6px 8px;
+  border:0;
+  background:transparent;
+  color:var(--tx);
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+}
+.banking-account-transactions-view > .banking-reference-header,
+.banking-account-transactions-view > .banking-subnav-ribbon {
+  display:none;
+}
+.banking-account-transactions-view #bnk-panel-all-transactions .banking-all-transactions-heading,
+.banking-account-transactions-view #bnkTxFilterAccount {
+  display:none;
+}
+.banking-account-transactions-view #bnk-panel-all-transactions .banking-all-transactions-toolbar {
+  justify-content:flex-end!important;
+  margin:0 0 8px!important;
 }
 .banking-selected-account-actions {
   display:flex;
@@ -4160,10 +4232,26 @@ select option {
 .banking-table-scroll { overflow-x:auto; }
 .banking-table td { white-space:nowrap; }
 .banking-table td:nth-child(2) { color:var(--tx-muted); }
+.banking-account-transactions-view #bnk-panel-all-transactions.has-detail-preview {
+  padding-right:min(650px, 42vw);
+}
+.banking-transaction-party {
+  display:block;
+  margin-top:4px;
+  color:var(--tx-muted);
+  font-size:11px;
+}
+tr[data-banking-open-txn].is-selected {
+  background:rgba(37,99,235,.08);
+  box-shadow:inset 3px 0 var(--accent);
+}
 @media (max-width: 900px) {
   .banking-reference-header { align-items:flex-start; }
   .banking-reference-actions { max-width:70%; }
   .banking-summary-balances { flex-wrap:wrap; }
+  .banking-account-transactions-view #bnk-panel-all-transactions.has-detail-preview {
+    padding-right:0;
+  }
 }
 @media (max-width: 480px) {
   .banking-account-switch-menu { min-width:min(360px, calc(100vw - 16px)); }
@@ -4176,6 +4264,11 @@ select option {
   .banking-summary-toolbar { align-items:flex-start; gap:8px; }
   .banking-selected-account-actions { width:100%; }
   .banking-selected-account-actions .btn { flex:1; }
+  .banking-selected-account-top { align-items:flex-start; padding:14px; }
+  .banking-selected-account-balance-row { padding:14px; }
+  .banking-account-transaction-nav { overflow-x:auto; }
+  .banking-account-transaction-nav > button,
+  .banking-account-transaction-status { flex:none; padding:0 12px; }
 }
 
 .banking-subnav-ribbon {
@@ -4294,22 +4387,31 @@ select option {
 
 .banking-detail-backdrop {
   position:fixed;inset:0;z-index:10002;display:flex;justify-content:flex-end;
-  background:rgba(15,23,42,.48);backdrop-filter:blur(3px);
+  pointer-events:none;background:transparent;
 }
 tr[data-banking-open-txn]:hover { background:var(--surface-glass-subtle); }
 tr[data-banking-open-txn]:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
 .banking-detail-drawer {
-  display:flex;flex-direction:column;width:min(520px,96vw);height:100%;
+  display:flex;flex-direction:column;width:min(650px,42vw);height:100%;
   color:var(--tx);background:var(--surface-glass-solid,#fff);
-  border-left:1px solid var(--bd-glass);box-shadow:-18px 0 48px rgba(15,23,42,.22);
+  border-left:1px solid var(--bd-glass);box-shadow:-12px 0 28px rgba(15,23,42,.12);
+  pointer-events:auto;
 }
-.banking-detail-header { display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:22px;border-bottom:1px solid var(--bd-glass); }
+.banking-detail-header { display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:54px;padding:0 18px;border-bottom:1px solid var(--bd-glass); }
 .banking-detail-header h2 { margin:4px 0 8px;font-size:18px;line-height:1.35; }
 .banking-detail-eyebrow { color:var(--tx-muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em; }
+.banking-detail-tabs { display:flex;align-self:stretch;gap:22px; }
+.banking-detail-tabs button { position:relative;padding:0 4px;border:0;background:transparent;color:var(--tx-muted);font:inherit;font-size:12px;text-transform:uppercase;cursor:pointer; }
+.banking-detail-tabs button.active { color:var(--tx);font-weight:700; }
+.banking-detail-tabs button.active::after { position:absolute;right:0;bottom:0;left:0;height:2px;background:var(--accent);content:""; }
+.banking-detail-toolbar { display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--bd-glass); }
+.banking-detail-toolbar .btn { min-width:40px; }
+.banking-detail-toolbar .btn:disabled { opacity:.45;cursor:not-allowed; }
 .banking-detail-content { flex:1;overflow:auto;padding:18px 22px 24px; }
 .banking-detail-amount { display:flex;align-items:center;justify-content:space-between;padding:15px 16px;margin-bottom:16px;border:1px solid var(--bd-glass);border-radius:12px;background:var(--surface-glass-subtle); }
+.banking-detail-amount > div { display:grid;gap:5px; }
 .banking-detail-amount span,.banking-detail-muted { color:var(--tx-muted);font-size:12px; }
-.banking-detail-amount strong { font-size:19px;font-family:monospace; }
+.banking-detail-amount strong { color:#059669;font-size:20px;font-family:monospace;font-weight:500; }
 .banking-detail-section { padding:15px 0;border-bottom:1px solid var(--bd-glass); }
 .banking-detail-section-heading { display:flex;align-items:center;justify-content:space-between;gap:12px; }
 .banking-detail-section-heading h3 { margin:0 0 12px; }
@@ -4326,12 +4428,44 @@ tr[data-banking-open-txn]:focus-visible { outline:2px solid var(--accent);outlin
 .banking-detail-journal-head,.banking-detail-journal-lines > div { display:flex;justify-content:space-between;gap:12px;font-size:11px; }
 .banking-detail-journal-head { margin-bottom:5px; }
 .banking-detail-journal-lines { display:grid;gap:6px;margin-top:10px; }
+.banking-detail-journal-accordion { margin:14px 0;border-top:1px solid var(--bd-glass);border-bottom:1px solid var(--bd-glass); }
+.banking-detail-journal-accordion summary { padding:14px 8px;font-weight:700;cursor:pointer; }
+.banking-detail-journal-content { padding:4px 8px 14px; }
+.banking-detail-journal-table-head,.banking-detail-journal-total { display:grid!important;grid-template-columns:minmax(0,1fr) 76px 76px;gap:8px!important; }
+.banking-detail-journal-table-head { padding:8px 0;border-bottom:1px solid var(--bd-glass);color:var(--tx-muted);text-transform:uppercase; }
+.banking-detail-journal-lines > div:not(.banking-detail-journal-table-head):not(.banking-detail-journal-total) { display:grid;grid-template-columns:minmax(0,1fr) 76px 76px;gap:8px; }
+.banking-detail-journal-lines > div > span:not(:first-child),
+.banking-detail-journal-total > strong:not(:first-child) { text-align:right;white-space:nowrap; }
+.banking-detail-journal-total { padding-top:8px;border-top:1px solid var(--bd-glass); }
+.banking-detail-currency-note { margin:14px 0 0;color:var(--tx-muted);font-size:11px; }
+.banking-detail-allocation-table { margin-top:14px; }
+.banking-detail-allocation-head,.banking-detail-allocation-row { display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:12px;padding:9px 8px;border-bottom:1px solid var(--bd-glass); }
+.banking-detail-allocation-head { background:var(--surface-glass-subtle);color:var(--tx-muted);font-size:11px;font-weight:700;text-transform:uppercase; }
+.banking-detail-allocation-row { font-size:12px; }
+.banking-detail-allocation-row > div { display:grid;gap:4px; }
+.banking-detail-allocation-row strong { text-align:right; }
+.banking-detail-allocation-row span,.banking-detail-allocation-row small { color:var(--tx-muted); }
+.banking-detail-payment-grid { grid-template-columns:minmax(120px,.8fr) minmax(0,1.2fr); }
+.banking-detail-tabpanel[hidden] { display:none; }
+.banking-detail-edit-form { display:grid;gap:12px; }
+.banking-detail-edit-form label { display:grid;gap:5px;color:var(--tx-muted);font-size:12px; }
+.banking-detail-edit-form textarea { resize:vertical; }
+.banking-detail-edit-actions { display:flex;justify-content:flex-end;gap:8px;margin-top:8px; }
 .banking-detail-history li { display:grid;gap:3px;padding:8px 0;border-bottom:1px solid var(--bd-glass);font-size:11px; }
 .banking-detail-history span,.banking-detail-history small { color:var(--tx-muted); }
 .banking-detail-actions { display:flex;justify-content:flex-end;gap:8px;padding:14px 22px;border-top:1px solid var(--bd-glass); }
 .banking-detail-loading,.banking-detail-error { padding:32px 22px;color:var(--tx-muted); }
 .banking-detail-error { color:var(--danger,#dc2626); }
-@media (max-width:640px) { .banking-detail-drawer { width:100%; } .banking-detail-header,.banking-detail-content { padding-left:16px;padding-right:16px; } }
+@media (max-width:900px) {
+  .banking-detail-backdrop { background:rgba(15,23,42,.18); }
+  .banking-detail-drawer { width:min(600px,88vw); }
+}
+@media (max-width:640px) {
+  .banking-detail-drawer { width:100%; }
+  .banking-detail-header,.banking-detail-content { padding-left:16px;padding-right:16px; }
+  .banking-detail-tabs { gap:12px; }
+  .banking-detail-tabs button { font-size:10px; }
+}
 
 .banking-modal-overlay {
   position: fixed;

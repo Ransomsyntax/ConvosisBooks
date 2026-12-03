@@ -519,6 +519,42 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         )
         self.assertEqual(foreign_response.status_code, 404)
 
+    def test_banking_transaction_detail_includes_scoped_payment_details(self):
+        self.client.force_login(self.admin_user)
+        payment = PaymentReceived.objects.create(
+            organization=self.org,
+            number='PAY-DETAIL-01',
+            customer=self.customer,
+            date=timezone.localdate(),
+            mode='cash',
+            account='Cash',
+            bank_account=self.bank_hdfc,
+            amount=Decimal('1200.00'),
+            reference='RCPT-DETAIL-01',
+        )
+        transaction = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=payment.date,
+            description='Payment Received PAY-DETAIL-01',
+            reference=payment.reference,
+            deposit=payment.amount,
+            balance=Decimal('251200.00'),
+            status='categorized',
+            matched_entity_type='payment_received',
+            matched_entity_id=payment.pk,
+        )
+
+        response = self.client.get(f'/api/banking/transactions/{transaction.pk}/details/')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        linked_document = response.json()['linked_document']
+        self.assertEqual(linked_document['kind'], 'payment_received')
+        self.assertEqual(linked_document['number'], payment.number)
+        self.assertEqual(linked_document['party_name'], self.customer.name)
+        self.assertEqual(linked_document['mode'], 'Cash')
+        self.assertEqual(linked_document['allocations'], [])
+
     def test_account_code_optional_and_parent_type_validation(self):
         self.client.force_login(self.admin_user)
         created = self.client.post(

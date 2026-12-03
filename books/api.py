@@ -16253,6 +16253,74 @@ def banking_transaction_detail_view(request, txn_id):
         organization=organization, entity_type='BankTransaction', entity_id=str(txn.pk)
     ).order_by('-timestamp').values('timestamp', 'username', 'action', 'summary', 'status')[:50])
 
+    linked_document = None
+    if txn.matched_entity_type == 'payment_received' and txn.matched_entity_id:
+        payment = PaymentReceived.objects.filter(
+            pk=txn.matched_entity_id, organization=organization
+        ).select_related('customer').first()
+        if payment:
+            linked_document = {
+                'kind': 'payment_received',
+                'id': payment.pk,
+                'number': payment.number,
+                'date': payment.date,
+                'status': getattr(payment, 'status', 'paid'),
+                'payment_type': payment.payment_type,
+                'party_label': 'Customer',
+                'party_name': payment.customer.name,
+                'amount': payment.amount,
+                'mode': payment.get_mode_display(),
+                'reference': payment.reference,
+                'bank_charges': payment.bank_charges,
+                'income_tds': payment.income_tds,
+                'tds_amount': payment.tds_amount,
+                'tax_name': payment.tax_name,
+                'tax_amount': payment.tax_amount,
+                'notes': payment.notes,
+                'allocations': [{
+                    'number': allocation.invoice.number,
+                    'date': allocation.invoice.date,
+                    'document_amount': allocation.invoice.total,
+                    'amount_due': allocation.invoice.balance_due,
+                    'amount': allocation.amount,
+                } for allocation in payment.allocations.select_related('invoice')],
+            }
+    elif txn.matched_entity_type == 'payment_made' and txn.matched_entity_id:
+        payment = PaymentMade.objects.filter(
+            pk=txn.matched_entity_id, organization=organization
+        ).select_related('vendor').first()
+        if payment:
+            linked_document = {
+                'kind': 'payment_made',
+                'id': payment.pk,
+                'number': payment.number,
+                'date': payment.date,
+                'status': getattr(payment, 'status', 'paid'),
+                'party_label': 'Vendor',
+                'party_name': payment.vendor.name,
+                'amount': payment.amount,
+                'mode': payment.get_mode_display(),
+                'reference': payment.reference,
+                'notes': payment.notes,
+                'allocations': [{
+                    'number': allocation.bill.number,
+                    'date': allocation.bill.date,
+                    'document_amount': allocation.bill.total,
+                    'amount_due': allocation.bill.balance_due,
+                    'amount': allocation.amount,
+                } for allocation in payment.allocations.select_related('bill')],
+            }
+
+    if linked_document:
+        history_entity_type = 'PaymentReceived' if linked_document['kind'] == 'payment_received' else 'PaymentMade'
+        history.extend(AuditLog.objects.filter(
+            organization=organization,
+            entity_type=history_entity_type,
+            entity_id=linked_document['number'],
+        ).order_by('-timestamp').values('timestamp', 'username', 'action', 'summary', 'status')[:50])
+        history.sort(key=lambda event: event['timestamp'], reverse=True)
+        history = history[:50]
+
     return j({
         'transaction': {
             'id': txn.pk,
@@ -16282,6 +16350,7 @@ def banking_transaction_detail_view(request, txn_id):
         'journals': journals,
         'attachments': attachments,
         'history': history,
+        'linked_document': linked_document,
     })
 
 

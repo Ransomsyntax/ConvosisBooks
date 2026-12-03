@@ -1148,7 +1148,7 @@ function ensurePaymentReceivedStyles() {
   const style = document.createElement('style');
   style.id = 'payment-received-page-styles';
   style.textContent = `
-    .pr-page{min-width:0;color:var(--tx,#1e293b)}
+    .pr-page{width:100%;height:100%;min-width:0;min-height:0;color:var(--tx,#1e293b)}
     .pr-list-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 0 14px}
     .pr-list-title{font-size:23px;font-weight:650;margin:0;color:var(--tx,#172033)}
     .pr-list-actions,.pr-toolbar,.pr-detail-actions,.pr-document-heading{display:flex;align-items:center;gap:8px}
@@ -1174,14 +1174,14 @@ function ensurePaymentReceivedStyles() {
     .pr-list-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 2px;color:var(--tx-muted,#64748b);font-size:12px}
     .pr-pagination{display:flex;align-items:center;gap:8px}
     .pr-empty{padding:42px 18px;text-align:center;color:var(--tx-muted,#64748b)}
-    .pr-payment-layout{height:min(820px,calc(100vh - 128px));min-height:560px;display:grid;grid-template-columns:minmax(285px,350px) minmax(0,1fr);border:1px solid var(--bd-glass,#e2e8f0);background:var(--surface-glass-solid,#fff);overflow:hidden}
+    .pr-payment-layout{width:100%;height:100%;min-width:0;min-height:0;display:grid;grid-template-columns:28% 72%;border:1px solid var(--bd-glass,#e2e8f0);background:var(--surface-glass-solid,#fff);overflow:hidden}
     .pr-master-col{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--bd-glass,#e2e8f0);background:var(--surface-glass-subtle,#f8fafc)}
-    .pr-master-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:12px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-master-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
     .pr-master-head h2{font-size:14px;margin:0;font-weight:650}
-    .pr-master-search{padding:9px 10px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-master-search{padding:7px 9px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
     .pr-master-search .in{height:32px;width:100%;font-size:12px}
     .pr-master-list{overflow:auto;min-height:0;flex:1}
-    .pr-master-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px;border-bottom:1px solid var(--bd-glass,#e8ebf0);cursor:pointer}
+    .pr-master-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 9px;border-bottom:1px solid var(--bd-glass,#e8ebf0);cursor:pointer}
     .pr-master-row:hover{background:#eef2f8}
     .pr-master-row.active{background:#e8f0fe;border-left:3px solid #2563eb;padding-left:9px}
     .pr-master-row-main{min-width:0}
@@ -1190,14 +1190,14 @@ function ensurePaymentReceivedStyles() {
     .pr-master-row-meta{font-size:11px;color:var(--tx-muted,#64748b);margin-top:5px}
     .pr-master-row-amount{font-size:12px;font-weight:650;white-space:nowrap}
     .pr-detail-col{min-width:0;min-height:0;display:flex;flex-direction:column}
-    .pr-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
     .pr-detail-heading h1{font-size:18px;margin:0;font-weight:650}
     .pr-detail-heading .sub{font-size:11px}
     .pr-detail-actions{gap:6px;flex-wrap:wrap;justify-content:flex-end}
     .pr-detail-actions .btn{font-size:11px;padding:5px 9px}
     .pr-document-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--bd-glass,#e2e8f0);font-size:11px;color:var(--tx-muted,#64748b)}
-    .pr-document-frame-wrap{flex:1;min-height:0;overflow:auto;background:#e8ebef;padding:14px}
-    .pr-document-frame{display:block;width:100%;height:100%;min-height:540px;border:0;background:#fff;box-shadow:0 2px 10px rgba(15,23,42,.16)}
+    .pr-document-frame-wrap{flex:1;min-height:0;overflow:auto;background:#e8ebef;padding:8px}
+    .pr-document-frame{display:block;width:100%;height:100%;min-height:0;border:0;background:#fff;box-shadow:0 2px 10px rgba(15,23,42,.16)}
     .pr-drawer-backdrop{position:fixed;inset:0;z-index:1500;background:rgba(15,23,42,.22)}
     .pr-drawer-panel{position:absolute;inset:0 0 0 auto;width:min(440px,100vw);height:100%;display:flex;flex-direction:column;background:var(--surface-glass-solid,#fff);box-shadow:-10px 0 32px rgba(15,23,42,.18)}
     .pr-drawer-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
@@ -1205,8 +1205,9 @@ function ensurePaymentReceivedStyles() {
     .pr-drawer-body{padding:14px 18px;overflow:auto;flex:1}
     .pr-history-row{padding:12px 0;border-bottom:1px solid var(--bd-glass,#e8ebf0)}
     .pr-history-meta{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--tx-muted,#64748b);margin-bottom:5px}
-    @media(max-width:850px){.pr-payment-layout{height:calc(100vh - 110px);grid-template-columns:minmax(230px,32%) minmax(0,1fr)}.pr-detail-actions .btn{padding:5px 7px}}
-    @media(max-width:620px){.pr-list-header{align-items:flex-start}.pr-list-title{font-size:19px}.pr-payment-layout{height:calc(100vh - 100px);min-height:480px;grid-template-columns:1fr;grid-template-rows:minmax(135px,28%) minmax(0,1fr)}.pr-master-col{border-right:0;border-bottom:1px solid var(--bd-glass,#e2e8f0)}.pr-master-head{padding:7px 9px}.pr-master-search{padding:6px 9px}.pr-master-row{padding:7px 9px}.pr-master-row.active{padding-left:6px}.pr-detail-heading{align-items:flex-start}.pr-detail-actions{gap:4px}.pr-document-frame-wrap{padding:5px}.pr-document-frame{min-height:420px}}
+    @media(max-width:1024px){.pr-payment-layout{grid-template-columns:28% 72%}.pr-detail-heading{gap:8px}.pr-detail-actions{max-width:72%;gap:4px}.pr-detail-actions .btn{padding:5px 7px}}
+    @media(max-width:850px){.pr-payment-layout{grid-template-columns:32% 68%}.pr-detail-heading{align-items:flex-start}.pr-detail-actions{max-width:68%}}
+    @media(max-width:620px){.pr-list-header{align-items:flex-start}.pr-list-title{font-size:19px}.pr-payment-layout{grid-template-columns:1fr;grid-template-rows:minmax(135px,28%) minmax(0,1fr)}.pr-master-col{border-right:0;border-bottom:1px solid var(--bd-glass,#e2e8f0)}.pr-master-head{padding:7px 9px}.pr-master-search{padding:6px 9px}.pr-master-row{padding:7px 9px}.pr-master-row.active{padding-left:6px}.pr-detail-heading{align-items:flex-start}.pr-detail-actions{max-width:100%;gap:4px}.pr-document-frame-wrap{padding:5px}}
   `;
   document.head.appendChild(style);
 }
@@ -1221,8 +1222,12 @@ function paymentReceivedParams() {
   return params;
 }
 
-async function paymentsReceivedPage(root) {
+async function paymentsReceivedPage(root, subAction = '') {
   ensurePaymentReceivedStyles();
+  if (subAction && subAction !== 'new') {
+    await paymentReceiptMasterDetail(root, subAction);
+    return;
+  }
   root.innerHTML = `
     <div class="pr-page">
       <div class="pr-list-header">
@@ -1548,6 +1553,24 @@ async function paymentReceiptMasterDetail(root, selectedId) {
     clearTimeout(filterTimer);
     filterTimer = setTimeout(renderMasterRows, 150);
   });
+  page.addEventListener('keydown', async event => {
+    if (event.key === 'Escape') {
+      const hasModal = Boolean(document.querySelector('.modal-overlay, [role="dialog"], [role="region"][aria-label*="Payment"]'));
+      if (hasModal) return;
+      event.preventDefault();
+      if (location.hash !== '#/sales/payments-received') location.hash = '#/sales/payments-received';
+      else paymentsReceivedPage(root);
+      return;
+    }
+    if (event.key === 'Enter') {
+      const row = event.target.closest('[data-pr-select-payment]');
+      if (!row) return;
+      event.preventDefault();
+      const nextHash = `#/sales/payments-received/${row.dataset.prSelectPayment}`;
+      if (location.hash !== nextHash) location.hash = nextHash;
+      await loadPayment(row.dataset.prSelectPayment);
+    }
+  });
   page.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (event.target.closest('.pr-menu-wrap') === null) page.querySelectorAll('.pr-popup').forEach(menu => menu.classList.remove('on'));
@@ -1558,6 +1581,8 @@ async function paymentReceiptMasterDetail(root, selectedId) {
     }
     const row = event.target.closest('[data-pr-select-payment]');
     if (row && !button) {
+      const nextHash = `#/sales/payments-received/${row.dataset.prSelectPayment}`;
+      if (location.hash !== nextHash) location.hash = nextHash;
       await loadPayment(row.dataset.prSelectPayment);
       return;
     }
@@ -1568,7 +1593,8 @@ async function paymentReceiptMasterDetail(root, selectedId) {
       return;
     }
     if (action === 'back') {
-      paymentsReceivedPage(root);
+      if (location.hash !== '#/sales/payments-received') location.hash = '#/sales/payments-received';
+      else paymentsReceivedPage(root);
     } else if (action === 'import') {
       openUniversalImportModal('payments-received', 'Payments Received');
     } else if (action === 'edit' && currentPayment) {
@@ -1622,7 +1648,8 @@ async function paymentReceiptMasterDetail(root, selectedId) {
       try {
         await api(`payments-received/${currentPayment.id}/`, { method: 'DELETE' });
         toast(`Payment ${currentPayment.number} deleted.`, 'ok');
-        paymentsReceivedPage(root);
+        if (location.hash !== '#/sales/payments-received') location.hash = '#/sales/payments-received';
+        else paymentsReceivedPage(root);
       } catch (error) {
         toast(error.message, 'err');
       }
@@ -6913,7 +6940,14 @@ async function expenseDetail(id) {
 
 async function paymentDetail(kind, id) {
   const rec = kind === 'payments-received';
-  if (rec) return paymentReceiptMasterDetail($('#pg'), id);
+  if (rec) {
+    if (location.hash !== `#/sales/payments-received/${id}`) {
+      location.hash = `#/sales/payments-received/${id}`;
+    } else {
+      await paymentReceiptMasterDetail($('#pg'), id);
+    }
+    return;
+  }
   const d = await api(`${kind}/${id}/`);
   const isVoid = d.status === 'void';
   const m = Modal.open({
@@ -8265,38 +8299,48 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   function selectedAccountHeaderMarkup(account) {
     return `
       <section id="bnkSelectedAccountContext" class="banking-selected-account-header glass-card">
-        <div>
-          <button type="button" class="banking-account-switch-trigger" id="bnkAccountSwitch" aria-haspopup="menu" aria-expanded="false">
-            ${esc(account.name)} <i class="fa-solid fa-caret-down"></i>
-          </button>
-          <div class="banking-selected-account-meta">Account Number: ${esc(account.number)}</div>
-          <div class="banking-selected-account-balance">Amount in Convo Books <strong>₹${Number(account.balance || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong></div>
+        <div class="banking-selected-account-top">
+          <div>
+            <button type="button" class="banking-account-switch-trigger" id="bnkAccountSwitch" aria-haspopup="menu" aria-expanded="false">
+              ${esc(account.name)} <i class="fa-solid fa-caret-down"></i>
+            </button>
+            <div class="banking-selected-account-meta">Account Number: ${esc(account.number)}</div>
+          </div>
+          <div class="banking-selected-account-actions">
+            <button type="button" class="btn" id="bnkAccountQuickCategorize">Quick Categorize</button>
+            <button type="button" class="btn" id="bnkAccountAddTransaction" aria-haspopup="menu" aria-expanded="false">Add Transaction <i class="fa-solid fa-caret-down"></i></button>
+            <button type="button" class="btn" id="bnkAccountRecordDeposit">Record Deposit</button>
+            <button type="button" class="btn" id="bnkAccountSettings" aria-haspopup="menu" aria-expanded="false" aria-label="Bank account settings"><i class="fa-solid fa-gear"></i></button>
+            <button type="button" class="btn" id="bnkAccountClose" aria-label="Close account transactions">×</button>
+          </div>
         </div>
-        <div class="banking-selected-account-actions">
-          <button type="button" class="btn" id="bnkAccountQuickCategorize">Quick Categorize</button>
-          <button type="button" class="btn" id="bnkAccountAddTransaction" aria-haspopup="menu" aria-expanded="false">Add Transaction <i class="fa-solid fa-caret-down"></i></button>
-          <button type="button" class="btn" id="bnkAccountImportStatement">Import Statement</button>
-          <button type="button" class="btn" id="bnkAccountRecordDeposit">Record Deposit</button>
-          <button type="button" class="btn" id="bnkAccountSettings" aria-haspopup="menu" aria-expanded="false" aria-label="Bank account settings"><i class="fa-solid fa-gear"></i></button>
-          <button type="button" class="btn" id="bnkAccountClose" aria-label="Close account transactions">×</button>
+        <div class="banking-selected-account-balance-row">
+          <span class="banking-selected-account-balance-icon"><i class="fa-solid fa-money-bill-transfer"></i></span>
+          <div class="banking-selected-account-balance">
+            <small>Amount in Convo Books</small>
+            <strong>₹${Number(account.balance || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong>
+          </div>
         </div>
-        <div class="banking-selected-account-filter">
-          <label for="bnkAccountTransactionStatus">Transaction status</label>
-          <select id="bnkAccountTransactionStatus" class="in" aria-label="Filter transactions by status">
-            <option value="all" ${(root.dataset.bankingTransactionStatus || 'all') === 'all' ? 'selected' : ''}>All</option>
-            <option value="matched" ${root.dataset.bankingTransactionStatus === 'matched' ? 'selected' : ''}>Matched</option>
-            <option value="manually_added" ${root.dataset.bankingTransactionStatus === 'manually_added' ? 'selected' : ''}>Manually Added</option>
-            <option value="categorized" ${root.dataset.bankingTransactionStatus === 'categorized' ? 'selected' : ''}>Categorized</option>
-            <option value="reconciled" ${root.dataset.bankingTransactionStatus === 'reconciled' ? 'selected' : ''}>Reconciled</option>
-            <option value="unreconciled" ${root.dataset.bankingTransactionStatus === 'unreconciled' ? 'selected' : ''}>Unreconciled</option>
-          </select>
-        </div>
+        <nav class="banking-account-transaction-nav" aria-label="Bank account transactions">
+          <button type="button" data-banking-account-view="dashboard">Dashboard</button>
+          <button type="button" data-banking-account-view="uncategorized-transactions">${uncategorizedFeeds.length} Uncategorized Transactions</button>
+          <label class="banking-account-transaction-status">
+            <select id="bnkAccountTransactionStatus" aria-label="All Transactions status filter">
+              <option value="all" ${(root.dataset.bankingTransactionStatus || 'all') === 'all' ? 'selected' : ''}>All Transactions</option>
+              <option value="matched" ${root.dataset.bankingTransactionStatus === 'matched' ? 'selected' : ''}>Matched</option>
+              <option value="manually_added" ${root.dataset.bankingTransactionStatus === 'manually_added' ? 'selected' : ''}>Manually Added</option>
+              <option value="categorized" ${root.dataset.bankingTransactionStatus === 'categorized' ? 'selected' : ''}>Categorized</option>
+              <option value="reconciled" ${root.dataset.bankingTransactionStatus === 'reconciled' ? 'selected' : ''}>Reconciled</option>
+              <option value="unreconciled" ${root.dataset.bankingTransactionStatus === 'unreconciled' ? 'selected' : ''}>Unreconciled</option>
+            </select>
+          </label>
+        </nav>
       </section>
     `;
   }
 
   root.innerHTML = `
-    <div class="banking-module-container ${currentTab === 'dashboard' ? 'banking-overview-active' : ''}">
+    <div class="banking-module-container ${currentTab === 'dashboard' ? 'banking-overview-active' : ''} ${currentTab === 'all-transactions' && selectedBankAccount ? 'banking-account-transactions-view' : ''}">
 
       <header class="banking-reference-header">
         <h1>Banking Overview</h1>
@@ -8391,7 +8435,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         </div>
         <div class="glass-card" style="overflow-x:auto;">
           <table class="tbl" style="width:100%;margin:0;">
-            <thead id="bnkAllTxThead">
+            <thead>
               <tr>
                 <th>Statement Ref</th>
                 <th>Bank Account</th>
@@ -8409,12 +8453,12 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
       <div id="bnk-panel-all-transactions" class="bnk-panel" style="display:${currentTab === 'all-transactions' ? 'block' : 'none'};">
         ${selectedBankAccount ? selectedAccountHeaderMarkup(selectedBankAccount) : ''}
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
-          <div>
+        <div class="banking-all-transactions-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+        <div class="banking-all-transactions-heading">
             <h2 style="font-size:18px;font-weight:700;color:var(--tx);margin:0;">All Bank Transactions</h2>
             <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Master ledger of raw bank feeds and mapped transactions</div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="banking-all-transactions-controls" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <input type="search" id="bnkGlobalSearch" class="in" placeholder="Search transactions" aria-label="Search transactions" value="${esc(transactionSearchQuery)}" style="font-size:12px;height:32px;min-width:220px;"/>
             <select id="bnkTxFilterAccount" class="in" aria-label="Filter by bank account" style="font-size:12px;height:32px;min-width:200px;">
               <option value="ALL" ${selectedTransactionAccount === 'ALL' ? 'selected' : ''}>All Bank Accounts</option>
@@ -8424,7 +8468,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         </div>
         <div class="glass-card" style="overflow-x:auto;">
           <table class="tbl" style="width:100%;margin:0;">
-            <thead>
+            <thead id="bnkAllTxThead">
               <tr>
                 <th>Date</th>
                 <th>Account</th>
@@ -8957,7 +9001,11 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   `;
 
   function switchTab(tabId) {
+    if (tabId !== 'all-transactions' && root.querySelector('#bnkTransactionDetailOverlay')) {
+      closeBankingTransactionDetail();
+    }
     currentTab = tabId;
+    updateAccountTransactionViewClass(tabId);
     root.querySelectorAll('.bnk-panel').forEach(p => p.style.display = 'none');
     root.querySelectorAll('.banking-nav-tab').forEach(b => b.classList.remove('active'));
 
@@ -8973,6 +9021,14 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     if (tabId === 'dashboard') {
       setTimeout(initOverviewChart, 60);
     }
+  }
+
+  function updateAccountTransactionViewClass(tabId = currentTab) {
+    const accountFilter = root.querySelector('#bnkTxFilterAccount')?.value || 'ALL';
+    root.querySelector('.banking-module-container')?.classList.toggle(
+      'banking-account-transactions-view',
+      tabId === 'all-transactions' && accountFilter !== 'ALL'
+    );
   }
 
   function renderDashboardAccounts() {
@@ -9230,6 +9286,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       tbody.innerHTML = pageTransactions.map(t => {
         const dr = parseFloat(t.withdrawal || 0);
         const cr = parseFloat(t.deposit || 0);
+        const selected = String(root.dataset.bankingSelectedTransactionId || '') === String(t.id);
         const statusLabels = {
           manually_added: 'Manually Added',
           unreconciled: 'Unreconciled',
@@ -9239,11 +9296,21 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
           reconciled: 'Reconciled'
         };
         if (accountView) {
+          const transactionType = t.matched_entity_type === 'payment_received'
+            ? 'Customer Payment'
+            : t.matched_entity_type === 'payment_made'
+              ? 'Vendor Payment'
+              : (t.transaction_type || 'Bank Transaction');
+          const partyLabel = t.matched_entity_type === 'payment_received'
+            ? 'Customer'
+            : t.matched_entity_type === 'payment_made'
+              ? 'Vendor'
+              : '';
           return `
-            <tr data-banking-open-txn="${t.id}" tabindex="0" aria-label="View transaction details for ${esc(t.description || t.reference || 'bank transaction')}" style="cursor:pointer;">
+            <tr data-banking-open-txn="${t.id}" class="${selected ? 'is-selected' : ''}" tabindex="0" aria-label="View transaction details for ${esc(t.description || t.reference || 'bank transaction')}" style="cursor:pointer;">
               <td style="font-family:monospace;">${fmtBankDate(t.date)}</td>
               <td style="font-family:monospace;color:var(--tx-muted);">${esc(t.reference || '—')}</td>
-              <td>${esc(t.transaction_type || 'Bank Transaction')}</td>
+              <td><div>${esc(transactionType)}</div>${partyLabel && t.payee ? `<small class="banking-transaction-party">${partyLabel}: ${esc(t.payee)}</small>` : ''}</td>
               <td><span class="banking-badge-pill ${t.status === 'matched' ? 'banking-badge-indigo' : t.status === 'categorized' ? 'banking-badge-emerald' : 'banking-badge-amber'}">${esc(statusLabels[t.status] || t.status || 'Pending')}</span></td>
               <td style="text-align:right;font-family:monospace;">${cr > 0 ? '₹' + cr.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'}</td>
               <td style="text-align:right;font-family:monospace;">${dr > 0 ? '₹' + dr.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'}</td>
@@ -9252,7 +9319,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
           `;
         }
         return `
-          <tr data-banking-open-txn="${t.id}" tabindex="0" aria-label="View transaction details for ${esc(t.description || t.reference || 'bank transaction')}" style="cursor:pointer;">
+          <tr data-banking-open-txn="${t.id}" class="${selected ? 'is-selected' : ''}" tabindex="0" aria-label="View transaction details for ${esc(t.description || t.reference || 'bank transaction')}" style="cursor:pointer;">
             <td style="font-family:monospace;">${fmtBankDate(t.date)}</td>
             <td style="font-weight:600;">${esc(t.bank_account_name || 'Account')}</td>
             <td>
@@ -9280,109 +9347,271 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     if (nextButton) nextButton.disabled = transactionPage >= pageCount;
   }
 
+  let activeBankingDetail = null;
+
   function closeBankingTransactionDetail() {
     root.querySelector('#bnkTransactionDetailOverlay')?.remove();
+    activeBankingDetail = null;
+    root._bankingActiveDetail = null;
+    delete root.dataset.bankingSelectedTransactionId;
+    delete root.dataset.bankingDetailTab;
+    root.querySelector('#bnk-panel-all-transactions')?.classList.remove('has-detail-preview');
+    renderAllTransactions();
   }
 
   function bankingTransactionDetailMarkup(detail) {
     const transaction = detail.transaction;
+    const linked = detail.linked_document || null;
     const money = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const metadata = transaction.match_metadata || {};
     const attachments = detail.attachments || [];
     const journals = detail.journals || [];
     const history = detail.history || [];
+    const activeTab = root.dataset.bankingDetailTab === 'history' ? 'history' : 'details';
+    const hasLaterTransaction = allTransactions.some(item =>
+      String(item.bank_account_id || item.bank_account) === String(transaction.bank_account_id)
+      && (String(item.date).slice(0, 10) > String(transaction.date).slice(0, 10)
+        || (String(item.date).slice(0, 10) === String(transaction.date).slice(0, 10) && Number(item.id) > Number(transaction.id)))
+    );
+    const canDelete = !transaction.matched_entity_type
+      && !transaction.category_account_id
+      && !transaction.is_cleared
+      && !transaction.reconciled_at
+      && !['matched', 'categorized', 'reconciled'].includes(transaction.status)
+      && !hasLaterTransaction;
+    const allocationRows = linked && Array.isArray(linked.allocations) ? linked.allocations : [];
+    const linkedAllocationMarkup = linked ? `
+      <section class="banking-detail-section">
+        <h3>${esc(linked.party_label)} and payment details</h3>
+        <dl class="banking-detail-grid banking-detail-payment-grid">
+          <dt>${esc(linked.party_label)}</dt><dd>${esc(linked.party_name || '—')}</dd>
+          <dt>${linked.kind === 'payment_received' ? 'Bank Charges (if any)' : 'Payment Mode'}</dt>
+          <dd>${linked.kind === 'payment_received' ? money(linked.bank_charges) : esc(linked.mode || '—')}</dd>
+          ${linked.kind === 'payment_received' ? `<dt>Received Via</dt><dd>${esc(linked.mode || '—')}</dd>` : ''}
+          ${linked.income_tds ? `<dt>Income TDS</dt><dd>${money(linked.tds_amount)}</dd>` : ''}
+          ${linked.tax_name ? `<dt>Advance Tax</dt><dd>${esc(linked.tax_name)}${linked.tax_amount ? ` · ${money(linked.tax_amount)}` : ''}</dd>` : ''}
+          <dt>Payment #</dt><dd>${esc(linked.number || '—')}</dd>
+          <dt>Payment Date</dt><dd>${fmtBankDate(linked.date)}</dd>
+          <dt>Reference</dt><dd>${esc(linked.reference || '—')}</dd>
+        </dl>
+        ${allocationRows.length ? `
+          <div class="banking-detail-allocation-table">
+            <div class="banking-detail-allocation-head"><span>${linked.kind === 'payment_received' ? 'Invoice Details' : 'Bill Details'}</span><span>Payment</span></div>
+            ${allocationRows.map(allocation => `
+              <div class="banking-detail-allocation-row">
+                <div><strong>${esc(allocation.number)}</strong><span>Due ${money(allocation.amount_due)}</span><small>${fmtBankDate(allocation.date)}</small></div>
+                <strong>${money(allocation.amount)}</strong>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<p class="banking-detail-muted">${linked.payment_type === 'customer_advance' ? 'Customer advance is available as unapplied customer credit.' : 'No invoice or bill allocation is linked to this payment.'}</p>`}
+      </section>
+    ` : '';
+    const journalMarkup = journals.length ? journals.map(journal => {
+      const debits = journal.items.reduce((sum, item) => sum + Number(item.debit || 0), 0);
+      const credits = journal.items.reduce((sum, item) => sum + Number(item.credit || 0), 0);
+      return `
+        <article class="banking-detail-journal">
+          <div class="banking-detail-journal-head"><strong>${esc(journal.number)}</strong><span>${fmtBankDate(journal.date)}</span></div>
+          <div class="banking-detail-muted">${esc(journal.entry_type)}${journal.reference ? ` · ${esc(journal.reference)}` : ''}</div>
+          <div class="banking-detail-journal-lines">
+            <div class="banking-detail-journal-table-head"><span>Account</span><span>Debit</span><span>Credit</span></div>
+            ${journal.items.map(item => `
+              <div><span>${esc(item.account_code)} · ${esc(item.account_name)}</span><span>${money(item.debit)}</span><span>${money(item.credit)}</span></div>
+            `).join('')}
+            <div class="banking-detail-journal-total"><strong>Total</strong><strong>${money(debits)}</strong><strong>${money(credits)}</strong></div>
+          </div>
+        </article>
+      `;
+    }).join('') : '<p class="banking-detail-muted">No posted journal entry is linked to this transaction.</p>';
+
     return `
       <div class="banking-detail-backdrop" id="bnkTransactionDetailOverlay" data-banking-transaction-id="${transaction.id}">
-        <aside class="banking-detail-drawer" role="dialog" aria-modal="true" aria-labelledby="bnkTransactionDetailTitle">
+        <aside class="banking-detail-drawer" aria-label="Bank transaction details">
           <header class="banking-detail-header">
-            <div>
-              <span class="banking-detail-eyebrow">Bank transaction</span>
-              <h2 id="bnkTransactionDetailTitle">${esc(transaction.payee || transaction.description || 'Transaction')}</h2>
-              <span class="banking-badge-pill banking-badge-${transaction.status === 'matched' ? 'indigo' : transaction.status === 'categorized' ? 'emerald' : 'amber'}">${esc(transaction.status || 'Pending')}</span>
+            <div class="banking-detail-tabs" role="tablist" aria-label="Transaction details sections">
+              <button type="button" role="tab" data-banking-detail-tab="details" aria-selected="${activeTab === 'details'}" class="${activeTab === 'details' ? 'active' : ''}">Transaction Details</button>
+              <button type="button" role="tab" data-banking-detail-tab="history" aria-selected="${activeTab === 'history'}" class="${activeTab === 'history' ? 'active' : ''}">Comments &amp; History</button>
             </div>
             <button type="button" class="btn" data-banking-detail-close aria-label="Close transaction details">×</button>
           </header>
+          <div class="banking-detail-toolbar" aria-label="Transaction actions">
+            <button type="button" class="btn" data-banking-edit-transaction>Edit</button>
+            <button type="button" class="btn" data-banking-print-transaction aria-label="Print transaction"><i class="fa-solid fa-print"></i></button>
+            <button type="button" class="btn" data-banking-attachment-browse aria-label="Add attachment"><i class="fa-solid fa-paperclip"></i></button>
+            <input type="file" data-banking-attachment-input hidden>
+            <button type="button" class="btn" data-banking-delete-transaction ${canDelete ? '' : 'disabled'} title="${canDelete ? 'Delete transaction' : 'This transaction is linked, reconciled, categorized, or has later ledger activity.'}" aria-label="Delete transaction"><i class="fa-solid fa-trash"></i></button>
+          </div>
           <div class="banking-detail-content">
-            <section class="banking-detail-amount">
-              <span>${Number(transaction.deposit || 0) > 0 ? 'Deposit' : 'Withdrawal'}</span>
-              <strong>${money(transaction.deposit || transaction.withdrawal)}</strong>
+            <section class="banking-detail-tabpanel" role="tabpanel" data-banking-detail-panel="details" ${activeTab === 'details' ? '' : 'hidden'}>
+              <section class="banking-detail-amount">
+                <div><strong>${money(transaction.deposit || transaction.withdrawal)}</strong><span>${fmtBankDate(transaction.date)}</span></div>
+                <span class="banking-badge-pill banking-badge-${transaction.status === 'matched' ? 'indigo' : transaction.status === 'categorized' ? 'emerald' : 'amber'}">${esc(transaction.status || 'Pending')}</span>
+              </section>
+              ${linked ? linkedAllocationMarkup : ''}
+              <section class="banking-detail-section">
+                <h3>Transaction details</h3>
+                <dl class="banking-detail-grid">
+                  <dt>Account</dt><dd>${esc(transaction.bank_account_name || '—')}</dd>
+                  <dt>Reference</dt><dd>${esc(transaction.reference || '—')}</dd>
+                  <dt>Type</dt><dd>${esc(transaction.transaction_type || 'Bank Transaction')}</dd>
+                  <dt>Category</dt><dd>${esc(transaction.category_account_name || '—')}</dd>
+                  <dt>Location</dt><dd>${esc(transaction.business_location || transaction.location || '—')}</dd>
+                  <dt>Running balance</dt><dd>${money(transaction.balance)}</dd>
+                  <dt>Reconciliation</dt><dd>${transaction.reconciled_at ? `Reconciled ${fmtBankDate(transaction.cleared_date || transaction.date)}` : transaction.is_cleared ? `Cleared ${fmtBankDate(transaction.cleared_date || transaction.date)}` : 'Not reconciled'}</dd>
+                </dl>
+                ${transaction.notes ? `<p class="banking-detail-notes">${esc(transaction.notes)}</p>` : ''}
+              </section>
+              ${!linked && detail.matched_records.length ? `
+                <section class="banking-detail-section">
+                  <h3>Matched records</h3>
+                  <ul class="banking-detail-list">${detail.matched_records.map(record => `
+                    <li><span>${esc(record.display)}</span><strong>${record.amount ? money(record.amount) : ''}</strong></li>
+                  `).join('')}</ul>
+                  ${metadata.notes ? `<p class="banking-detail-notes">${esc(metadata.notes)}</p>` : ''}
+                </section>
+              ` : ''}
+              <details class="banking-detail-journal-accordion">
+                <summary>Display Journal</summary>
+                <div class="banking-detail-journal-content">
+                  ${journalMarkup}
+                  <p class="banking-detail-currency-note">Amounts are displayed in the organization base currency.</p>
+                </div>
+              </details>
+              <section class="banking-detail-section">
+                <div class="banking-detail-section-heading"><h3>Attachments</h3><button type="button" class="btn" data-banking-attachment-browse>Add attachment</button></div>
+                ${attachments.length ? `<ul class="banking-detail-list">${attachments.map(file => `
+                  <li><span>${esc(file.filename)} <small>${Number(file.file_size || 0).toLocaleString('en-IN')} bytes</small></span><div><button type="button" class="btn" data-banking-open-attachment="${file.id}">Open</button><button type="button" class="btn" data-banking-remove-attachment="${file.id}" data-filename="${esc(file.filename)}" aria-label="Remove ${esc(file.filename)}">Remove</button></div></li>
+                `).join('')}</ul>` : '<p class="banking-detail-muted">No attachments.</p>'}
+              </section>
             </section>
-            <section class="banking-detail-section">
-              <h3>Transaction details</h3>
-              <dl class="banking-detail-grid">
-                <dt>Date</dt><dd>${fmtBankDate(transaction.date)}</dd>
-                <dt>Account</dt><dd>${esc(transaction.bank_account_name || '—')}</dd>
-                <dt>Reference</dt><dd>${esc(transaction.reference || '—')}</dd>
-                <dt>Type</dt><dd>${esc(transaction.transaction_type || 'Bank Transaction')}</dd>
-                <dt>Category</dt><dd>${esc(transaction.category_account_name || '—')}</dd>
-                <dt>Location</dt><dd>${esc(transaction.business_location || transaction.location || '—')}</dd>
-                <dt>Running balance</dt><dd>${money(transaction.balance)}</dd>
-                <dt>Reconciliation</dt><dd>${transaction.reconciled_at ? `Reconciled ${fmtBankDate(transaction.cleared_date || transaction.date)}` : transaction.is_cleared ? `Cleared ${fmtBankDate(transaction.cleared_date || transaction.date)}` : 'Not reconciled'}</dd>
-              </dl>
-              ${transaction.notes ? `<p class="banking-detail-notes">${esc(transaction.notes)}</p>` : ''}
-            </section>
-            <section class="banking-detail-section">
-              <h3>Matched records</h3>
-              ${detail.matched_records.length ? `<ul class="banking-detail-list">${detail.matched_records.map(record => `
-                <li><span>${esc(record.display)}</span><strong>${record.amount ? money(record.amount) : ''}</strong></li>
-              `).join('')}</ul>` : `<p class="banking-detail-muted">${esc(metadata.entity_label || metadata.entity_labels?.join(', ') || 'No matched accounting record.')}</p>`}
-              ${metadata.notes ? `<p class="banking-detail-notes">${esc(metadata.notes)}</p>` : ''}
-            </section>
-            <section class="banking-detail-section" id="bnkTransactionJournalSection">
-              <h3>Journal entries</h3>
-              ${journals.length ? journals.map(journal => `
-                <article class="banking-detail-journal">
-                  <div class="banking-detail-journal-head"><strong>${esc(journal.number)}</strong><span>${fmtBankDate(journal.date)}</span></div>
-                  <div class="banking-detail-muted">${esc(journal.entry_type)}${journal.reference ? ` · ${esc(journal.reference)}` : ''}</div>
-                  <div class="banking-detail-journal-lines">${journal.items.map(item => `
-                    <div><span>${esc(item.account_code)} · ${esc(item.account_name)}</span><span>${Number(item.debit || 0) ? `Dr ${money(item.debit)}` : `Cr ${money(item.credit)}`}</span></div>
-                  `).join('')}</div>
-                </article>
-              `).join('') : '<p class="banking-detail-muted">No posted journal entry is linked to this transaction.</p>'}
-            </section>
-            <section class="banking-detail-section">
-              <div class="banking-detail-section-heading"><h3>Attachments</h3><button type="button" class="btn" data-banking-attachment-browse>Add attachment</button></div>
-              <input type="file" data-banking-attachment-input hidden>
-              ${attachments.length ? `<ul class="banking-detail-list">${attachments.map(file => `
-                <li><span>${esc(file.filename)} <small>${Number(file.file_size || 0).toLocaleString('en-IN')} bytes</small></span><div><button type="button" class="btn" data-banking-open-attachment="${file.id}">Open</button><button type="button" class="btn" data-banking-remove-attachment="${file.id}" data-filename="${esc(file.filename)}" aria-label="Remove ${esc(file.filename)}">Remove</button></div></li>
-              `).join('')}</ul>` : '<p class="banking-detail-muted">No attachments.</p>'}
-            </section>
-            <section class="banking-detail-section">
-              <h3>Payment history</h3>
+            <section class="banking-detail-tabpanel" role="tabpanel" data-banking-detail-panel="history" ${activeTab === 'history' ? '' : 'hidden'}>
+              ${linked && linked.notes ? `<section class="banking-detail-section"><h3>Payment notes</h3><p class="banking-detail-notes">${esc(linked.notes)}</p></section>` : ''}
               ${history.length ? `<ul class="banking-detail-history">${history.map(event => `
                 <li><strong>${esc(event.action)}</strong><span>${esc(event.summary)}</span><small>${esc(event.username || 'System')} · ${fmtBankDate(event.timestamp)}</small></li>
               `).join('')}</ul>` : '<p class="banking-detail-muted">No activity recorded.</p>'}
             </section>
           </div>
           <footer class="banking-detail-actions">
-            ${transaction.status === 'matched' ? `<button type="button" class="btn" data-act="unlink-match" data-id="${transaction.id}">Unmatch</button>` : `<button type="button" class="btn" data-act="quick-categorize" data-id="${transaction.id}">Categorize</button>`}
-            <button type="button" class="btn p" data-banking-detail-close>Done</button>
+            ${transaction.status === 'matched'
+              ? `<button type="button" class="btn" data-act="unlink-match" data-id="${transaction.id}">Unmatch</button>`
+              : !['categorized', 'reconciled'].includes(transaction.status)
+                ? `<button type="button" class="btn" data-act="quick-categorize" data-id="${transaction.id}">Categorize</button>`
+                : ''}
           </footer>
         </aside>
       </div>
     `;
   }
 
+  function wireBankingDetailEditButton() {
+    const button = root.querySelector('[data-banking-edit-transaction]');
+    if (!button || button.dataset.bankingEditBound === 'true') return;
+    button.dataset.bankingEditBound = 'true';
+    button.addEventListener('click', async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const detail = activeBankingDetail || root._bankingActiveDetail;
+      const linked = detail?.linked_document;
+      if (!linked) return;
+      try {
+        if (linked.kind === 'payment_received' && typeof window.paymentReceivedForm === 'function') {
+          await window.paymentReceivedForm(linked.id);
+        } else if (linked.kind === 'payment_made' && typeof window.paymentMadeForm === 'function') {
+          await window.paymentMadeForm(linked.id);
+        } else if (typeof window.paymentForm === 'function') {
+          await window.paymentForm(
+            linked.kind === 'payment_received' ? 'payments-received' : 'payments-made',
+            linked.id
+          );
+        } else {
+          throw new Error('The linked payment editor is unavailable.');
+        }
+      } catch (error) {
+        toast(error.message || 'Could not open the linked payment editor.', 'err');
+      }
+    });
+  }
+
   async function openBankingTransactionDetail(transactionId) {
     closeBankingTransactionDetail();
+    const panel = root.querySelector('#bnk-panel-all-transactions');
+    if (!panel) return;
+    root.dataset.bankingSelectedTransactionId = String(transactionId);
+    root.dataset.bankingDetailTab = 'details';
+    panel.classList.add('has-detail-preview');
+    renderAllTransactions();
     const overlay = document.createElement('div');
     overlay.className = 'banking-detail-backdrop';
     overlay.id = 'bnkTransactionDetailOverlay';
     overlay.dataset.bankingTransactionId = transactionId;
-    overlay.innerHTML = '<aside class="banking-detail-drawer" role="dialog" aria-modal="true" aria-label="Bank transaction details"><div class="banking-detail-loading">Loading transaction details…</div></aside>';
-    root.appendChild(overlay);
+    overlay.innerHTML = '<aside class="banking-detail-drawer" aria-label="Bank transaction details"><div class="banking-detail-loading">Loading transaction details…</div></aside>';
+    panel.appendChild(overlay);
     try {
       const detail = await api(`banking/transactions/${encodeURIComponent(transactionId)}/details/`);
-      if (overlay.isConnected) overlay.outerHTML = bankingTransactionDetailMarkup(detail);
+      if (!overlay.isConnected) return;
+      activeBankingDetail = detail;
+      root._bankingActiveDetail = detail;
+      overlay.outerHTML = bankingTransactionDetailMarkup(detail);
+      wireBankingDetailEditButton();
     } catch (error) {
       if (!overlay.isConnected) return;
       overlay.innerHTML = `
-        <aside class="banking-detail-drawer" role="dialog" aria-modal="true" aria-label="Bank transaction details">
+        <aside class="banking-detail-drawer" aria-label="Bank transaction details">
           <header class="banking-detail-header"><h2>Transaction details</h2><button type="button" class="btn" data-banking-detail-close aria-label="Close transaction details">×</button></header>
           <p class="banking-detail-error">${esc(error.message || 'Could not load transaction details.')}</p>
         </aside>
       `;
     }
+  }
+
+  function bankingTransactionEditMarkup(transaction) {
+    return `
+      <form class="banking-detail-edit-form" data-banking-transaction-edit-form>
+        <p class="banking-detail-muted">Posted amounts and bank account are locked here to protect ledger balances. Edit the linked payment to change its accounting details.</p>
+        <label>Description<input class="in" name="description" maxlength="500" required value="${esc(transaction.description || '')}"></label>
+        <label>Reference #<input class="in" name="reference" maxlength="100" value="${esc(transaction.reference || '')}"></label>
+        <label>Payee<input class="in" name="payee" maxlength="150" value="${esc(transaction.payee || '')}"></label>
+        <label>Transaction type<input class="in" name="transaction_type" maxlength="50" value="${esc(transaction.transaction_type || '')}"></label>
+        <label>Notes<textarea class="in" name="notes" maxlength="1000" rows="4">${esc(transaction.notes || '')}</textarea></label>
+        <div class="banking-detail-edit-actions">
+          <button type="button" class="btn" data-banking-edit-cancel>Cancel</button>
+          <button type="button" class="btn p" data-banking-edit-save>Save Changes</button>
+        </div>
+      </form>
+    `;
+  }
+
+  function printBankingTransactionDetail() {
+    if (!activeBankingDetail) return;
+    const { transaction } = activeBankingDetail;
+    const linked = activeBankingDetail.linked_document;
+    const popup = window.open('', '_blank');
+    if (!popup) {
+      toast('Allow pop-ups to print the transaction details.', 'err');
+      return;
+    }
+    const allocationRows = linked && Array.isArray(linked.allocations) ? linked.allocations : [];
+    const allocationMarkup = allocationRows.map(allocation => `
+      <tr><td>${esc(allocation.number)}</td><td>${fmtBankDate(allocation.date)}</td><td>${Number(allocation.amount).toLocaleString('en-IN', {minimumFractionDigits:2})}</td></tr>
+    `).join('');
+    popup.document.open();
+    popup.document.write(`<!doctype html><html><head><title>${esc(linked?.number || transaction.reference || 'Bank Transaction')}</title>
+      <style>body{font:14px Arial,sans-serif;color:#111827;margin:32px}h1{font-size:20px}dl{display:grid;grid-template-columns:160px 1fr;gap:8px}dt{color:#64748b}dd{margin:0}table{width:100%;border-collapse:collapse;margin-top:20px}th,td{text-align:left;padding:8px;border-bottom:1px solid #d1d5db}th{text-transform:uppercase;font-size:11px;color:#64748b}@media print{body{margin:12mm}}</style>
+      </head><body><h1>${esc(linked ? linked.kind === 'payment_received' ? 'Customer Payment' : 'Vendor Payment' : 'Bank Transaction')}</h1>
+      <p><strong>${esc(linked?.number || transaction.reference || '—')}</strong> · ${fmtBankDate(linked?.date || transaction.date)}</p>
+      <dl><dt>Account</dt><dd>${esc(transaction.bank_account_name || '—')}</dd>
+      <dt>Party</dt><dd>${esc(linked?.party_name || transaction.payee || '—')}</dd>
+      <dt>Amount</dt><dd>₹${Number(linked?.amount || transaction.deposit || transaction.withdrawal || 0).toLocaleString('en-IN', {minimumFractionDigits:2})}</dd>
+      <dt>Payment mode</dt><dd>${esc(linked?.mode || '—')}</dd>
+      <dt>Reference</dt><dd>${esc(linked?.reference || transaction.reference || '—')}</dd>
+      <dt>Status</dt><dd>${esc(linked?.status || transaction.status || '—')}</dd></dl>
+      ${allocationRows.length ? `<table><thead><tr><th>Invoice / Bill</th><th>Date</th><th>Payment</th></tr></thead><tbody>${allocationMarkup}</tbody></table>` : ''}
+      ${activeBankingDetail.journals?.length ? `<h2>Journal entries</h2>${activeBankingDetail.journals.map(journal => `<p>${esc(journal.number)} · ${fmtBankDate(journal.date)} · ${esc(journal.entry_type)}</p>`).join('')}` : ''}
+      </body></html>`);
+    popup.document.close();
+    popup.focus();
+    setTimeout(() => popup.print(), 100);
   }
 
   function renderMatchedTable() {
@@ -10115,6 +10344,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
   async function runBankAccountMenuAction(action, accountId) {
     if (action.startsWith('switch:')) {
+      if (root.querySelector('#bnkTransactionDetailOverlay')) closeBankingTransactionDetail();
       const selectedAccount = bankAccounts.find(item => String(item.id) === action.slice('switch:'.length));
       if (!selectedAccount || selectedAccount.status === 'Inactive') {
         toast('The selected active bank account is no longer available. Refresh Banking and try again.', 'err');
@@ -10130,6 +10360,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       if (panel) panel.insertAdjacentHTML('afterbegin', selectedAccountHeaderMarkup(selectedAccount));
       const filter = root.querySelector('#bnkTxFilterAccount');
       if (filter) filter.value = String(selectedAccount.id);
+      updateAccountTransactionViewClass();
       const search = root.querySelector('#bnkGlobalSearch');
       if (search) search.value = '';
       const status = root.querySelector('#bnkAccountTransactionStatus');
@@ -10390,8 +10621,122 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   }
 
   root._bankingClickHandler = async e => {
-    if (e.target.closest('[data-banking-detail-close]') || e.target.id === 'bnkTransactionDetailOverlay') {
+    const currentDetail = () => activeBankingDetail || root._bankingActiveDetail || null;
+    const detailTab = e.target.closest('[data-banking-detail-tab]');
+    if (detailTab && currentDetail()) {
+      root.dataset.bankingDetailTab = detailTab.dataset.bankingDetailTab;
+      const overlay = root.querySelector('#bnkTransactionDetailOverlay');
+      if (overlay) {
+        overlay.outerHTML = bankingTransactionDetailMarkup(currentDetail());
+        wireBankingDetailEditButton();
+      }
+      return;
+    }
+    if (e.target.closest('[data-banking-detail-close]')) {
       closeBankingTransactionDetail();
+      return;
+    }
+    if (e.target.closest('[data-banking-edit-transaction]')) {
+      const detail = currentDetail();
+      if (!detail) return;
+      const linked = detail.linked_document;
+      if (linked && ['payment_received', 'payment_made'].includes(linked.kind)) {
+        try {
+          if (typeof window.paymentForm === 'function') {
+            await window.paymentForm(linked.kind === 'payment_received' ? 'payments-received' : 'payments-made', linked.id);
+          } else if (linked.kind === 'payment_received' && typeof window.paymentReceivedForm === 'function') {
+            await window.paymentReceivedForm(linked.id);
+          } else if (linked.kind === 'payment_made' && typeof window.paymentMadeForm === 'function') {
+            await window.paymentMadeForm(linked.id);
+          } else {
+            throw new Error('The linked payment editor is unavailable.');
+          }
+        } catch (error) {
+          toast(error.message || 'Could not open the linked payment editor.', 'err');
+        }
+        return;
+      }
+      root.dataset.bankingDetailTab = 'details';
+      const currentOverlay = root.querySelector('#bnkTransactionDetailOverlay');
+      if (currentOverlay) currentOverlay.outerHTML = bankingTransactionDetailMarkup(detail);
+      const content = root.querySelector('#bnkTransactionDetailOverlay .banking-detail-tabpanel[data-banking-detail-panel="details"]');
+      if (content) content.innerHTML = bankingTransactionEditMarkup(activeBankingDetail.transaction);
+      return;
+    }
+    if (e.target.closest('[data-banking-edit-cancel]')) {
+      const detail = currentDetail();
+      if (detail) await openBankingTransactionDetail(detail.transaction.id);
+      return;
+    }
+    if (e.target.closest('[data-banking-edit-save]')) {
+      const overlay = root.querySelector('#bnkTransactionDetailOverlay');
+      const form = overlay?.querySelector('[data-banking-transaction-edit-form]');
+      const transaction = currentDetail()?.transaction;
+      if (!form || !transaction) return;
+      const saveButton = e.target.closest('[data-banking-edit-save]');
+      const body = {
+        description: form.elements.description.value.trim(),
+        reference: form.elements.reference.value.trim(),
+        payee: form.elements.payee.value.trim(),
+        transaction_type: form.elements.transaction_type.value.trim(),
+        notes: form.elements.notes.value.trim(),
+      };
+      if (!body.description) {
+        toast('Enter a transaction description.', 'err');
+        form.elements.description.focus();
+        return;
+      }
+      if (saveButton) {
+        saveButton.disabled = true;
+        saveButton.textContent = 'Saving…';
+      }
+      try {
+        const updated = await api(`bank-transactions/${encodeURIComponent(transaction.id)}/`, {
+          method: 'PUT',
+          body,
+        });
+        const saved = updated && String(updated.id) === String(transaction.id)
+          ? updated
+          : await api(`bank-transactions/${encodeURIComponent(transaction.id)}/`);
+        if (!saved || String(saved.id) !== String(transaction.id)) {
+          throw new Error('The saved transaction could not be reloaded.');
+        }
+        const index = allTransactions.findIndex(item => String(item.id) === String(saved.id));
+        if (index >= 0) allTransactions[index] = saved;
+        renderAllTransactions();
+        toast('Transaction details updated.', 'ok');
+        await openBankingTransactionDetail(transaction.id);
+      } catch (error) {
+        toast(error.message || 'Could not update the transaction.', 'err');
+        if (saveButton && saveButton.isConnected) {
+          saveButton.disabled = false;
+          saveButton.textContent = 'Save Changes';
+        }
+      }
+      return;
+    }
+    if (e.target.closest('[data-banking-print-transaction]')) {
+      printBankingTransactionDetail();
+      return;
+    }
+    const deleteTransactionButton = e.target.closest('[data-banking-delete-transaction]');
+    if (deleteTransactionButton) {
+      if (deleteTransactionButton.disabled || !activeBankingDetail) return;
+      const transaction = activeBankingDetail.transaction;
+      const confirmed = await confirmBox({
+        title: 'Delete bank transaction?',
+        message: 'This will remove the latest unlinked transaction from the bank ledger. Reconciled, categorized, matched, and earlier ledger entries cannot be deleted here.',
+        okText: 'Delete',
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        await api(`bank-transactions/${encodeURIComponent(transaction.id)}/`, { method: 'DELETE' });
+        toast('Bank transaction deleted.', 'ok');
+        await renderBankingModule(root, currentTab);
+      } catch (error) {
+        toast(error.message || 'Could not delete the bank transaction.', 'err');
+      }
       return;
     }
     if (e.target.closest('[data-banking-attachment-browse]')) {
@@ -10441,6 +10786,18 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     const transactionRow = e.target.closest('[data-banking-open-txn]');
     if (transactionRow && !e.target.closest('button, a, input, select, textarea')) {
       await openBankingTransactionDetail(transactionRow.dataset.bankingOpenTxn);
+      return;
+    }
+    const accountViewTrigger = e.target.closest('[data-banking-account-view]');
+    if (accountViewTrigger) {
+      const tabId = accountViewTrigger.dataset.bankingAccountView;
+      if (tabId === 'uncategorized-transactions') {
+        root.dataset.bankingUncategorizedAccount = root.dataset.bankingTransactionAccount || '';
+        switchTab(tabId);
+        renderSplitMatchView();
+      } else {
+        switchTab(tabId);
+      }
       return;
     }
     const accountMenuTrigger = e.target.closest('[data-banking-account-menu]');
@@ -10623,6 +10980,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
           root.dataset.bankingTransactionAccount = accountCard.dataset.bankingAccountCard;
           root.dataset.bankingTransactionStatus = 'all';
           accountFilter.value = root.dataset.bankingTransactionAccount;
+            updateAccountTransactionViewClass();
           const selectedAccount = bankAccounts.find(account => String(account.id) === String(root.dataset.bankingTransactionAccount));
           const panel = root.querySelector('#bnk-panel-all-transactions');
           const context = panel?.querySelector('#bnkSelectedAccountContext');
@@ -11105,6 +11463,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     if (e.target && e.target.id === 'bnkTxFilterAccount') {
       root.dataset.bankingTransactionAccount = e.target.value;
       if (e.target.value === 'ALL') root.dataset.bankingTransactionStatus = 'all';
+      updateAccountTransactionViewClass();
       const panel = root.querySelector('#bnk-panel-all-transactions');
       const context = panel?.querySelector('#bnkSelectedAccountContext');
       if (context) context.remove();

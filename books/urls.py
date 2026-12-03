@@ -44,6 +44,7 @@ urlpatterns = [
     path('banking/statement-import/', api.banking_import_view),
     path('statement-batches/<int:pk>/download/', api.bank_statement_download_view),
     path('banking/feed-sync/<int:bank_account_id>/', api.banking_feed_sync_view),
+    path('banking/transactions/<int:txn_id>/details/', api.banking_transaction_detail_view),
     path('banking/rules/', api.banking_rules_view),
     path('banking/rules/<int:pk>/', api.banking_rules_detail_view),
     path('banking/rollback/<int:batch_id>/', api.banking_rollback_view),

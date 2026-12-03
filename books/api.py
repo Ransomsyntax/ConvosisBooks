@@ -13,7 +13,7 @@ import uuid
 from smtplib import SMTPException
 from types import SimpleNamespace
 from html import escape
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import lru_cache, wraps
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13168,6 +13168,10 @@ def attachments_view(request, pk=None):
                 pk=eid, organization=user_org
             ).exists():
                 raise ApiError(404, 'Payment received record not found.')
+            if etype == 'bank_transaction' and not BankTransaction.objects.filter(
+                pk=eid, organization=user_org
+            ).exists():
+                raise ApiError(404, 'Bank transaction not found.')
             att = Attachment.objects.create(
                 organization=user_org,
                 entity_type=etype, entity_id=eid, file=f,
@@ -13190,6 +13194,10 @@ def attachments_view(request, pk=None):
                 pk=eid, organization=user_org
             ).exists():
                 raise ApiError(404, 'Payment received record not found.')
+            if etype == 'bank_transaction' and not BankTransaction.objects.filter(
+                pk=eid, organization=user_org
+            ).exists():
+                raise ApiError(404, 'Bank transaction not found.')
             att = Attachment.objects.create(
                 organization=user_org,
                 entity_type=etype, entity_id=eid, filename=fname, file_size=fsize,
@@ -15662,55 +15670,104 @@ def _normalize_statement_amount(value):
         amount = Decimal(text)
         if negative:
             amount = -amount
+        if not amount.is_finite():
+            return ''
         return format(amount.quantize(Decimal('0.01')), 'f')
-    except Exception:
-        return '0.00'
+    except (InvalidOperation, ValueError):
+        return ''
 
 
-def _bank_statement_rows_from_tabular(headers, values_by_row):
+def _bank_statement_mapping_suggestions(headers):
     normalized_headers = [
         re.sub(r'[^a-z0-9]', '', str(header or '').lower())
         for header in headers
     ]
-    date_idx = next((i for i, h in enumerate(normalized_headers) if h in ('date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate')), -1)
-    desc_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('narr', 'desc', 'remark', 'particular', 'details'))), -1)
-    ref_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('ref', 'chq', 'cheque', 'utr', 'transactionid'))), -1)
-    dr_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('withdrawal', 'debit', 'dr'))), -1)
-    cr_idx = next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('deposit', 'credit', 'cr'))), -1)
-    amount_idx = next((i for i, h in enumerate(normalized_headers) if h in ('amount', 'total')), -1)
+    return {
+        'date': next((i for i, h in enumerate(normalized_headers) if h in ('date', 'txndate', 'valuedate', 'transactiondate', 'bookingdate')), -1),
+        'description': next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('narr', 'desc', 'remark', 'particular', 'details'))), -1),
+        'reference': next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('ref', 'chq', 'cheque', 'utr', 'transactionid'))), -1),
+        'withdrawal': next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('withdrawal', 'debit', 'dr'))), -1),
+        'deposit': next((i for i, h in enumerate(normalized_headers) if h and any(x in h for x in ('deposit', 'credit', 'cr'))), -1),
+        'amount': next((i for i, h in enumerate(normalized_headers) if h in ('amount', 'total')), -1),
+    }
+
+
+def _bank_statement_rows_from_tabular(headers, values_by_row, field_mapping=None):
+    indices = _bank_statement_mapping_suggestions(headers)
+    if field_mapping is not None:
+        for field in indices:
+            raw_index = field_mapping.get(field)
+            if raw_index in (None, ''):
+                indices[field] = -1
+                continue
+            try:
+                index = int(raw_index)
+            except (TypeError, ValueError):
+                raise ApiError(400, f'The mapped {field} column is invalid.')
+            if index < 0 or index >= len(headers):
+                raise ApiError(400, f'The mapped {field} column is invalid.')
+            indices[field] = index
+
+    date_idx = indices['date']
+    desc_idx = indices['description']
+    ref_idx = indices['reference']
+    dr_idx = indices['withdrawal']
+    cr_idx = indices['deposit']
+    amount_idx = indices['amount']
     if date_idx < 0 or (dr_idx < 0 and cr_idx < 0 and amount_idx < 0):
         raise ApiError(400, 'The statement must include a transaction date and at least one debit, credit, or amount column.')
+    if field_mapping is not None and desc_idx < 0:
+        raise ApiError(400, 'Map a description column before previewing the statement.')
+
     rows = []
     for values in values_by_row:
         def get(idx):
-            return str(values[idx]).strip() if 0 <= idx < len(values) and values[idx] is not None else ''
+            return values[idx] if 0 <= idx < len(values) and values[idx] is not None else ''
+
         if not any(str(v).strip() for v in values if v is not None):
             continue
-        deposit_raw = get(cr_idx)
-        withdrawal_raw = get(dr_idx)
+
+        errors = []
+        deposit_raw = str(get(cr_idx) or '').strip()
+        withdrawal_raw = str(get(dr_idx) or '').strip()
+        amount_raw = str(get(amount_idx) or '').strip()
         deposit = _normalize_statement_amount(deposit_raw) if deposit_raw else '0.00'
         withdrawal = _normalize_statement_amount(withdrawal_raw) if withdrawal_raw else '0.00'
-        if not deposit and not withdrawal and amount_idx >= 0:
-            amount_text = get(amount_idx).replace('₹', '').replace(',', '').strip()
-            try:
+        if deposit_raw and not deposit:
+            errors.append('Invalid deposit amount.')
+        if withdrawal_raw and not withdrawal:
+            errors.append('Invalid withdrawal amount.')
+        if amount_raw and not deposit_raw and not withdrawal_raw:
+            amount_text = _normalize_statement_amount(amount_raw)
+            if not amount_text:
+                errors.append('Invalid amount.')
+            else:
                 amount = Decimal(amount_text)
                 if amount >= 0:
                     deposit = str(amount)
                 else:
                     withdrawal = str(abs(amount))
-            except Exception:
-                pass
+        if deposit and Decimal(deposit) < 0:
+            withdrawal = format(Decimal(withdrawal or '0.00') + abs(Decimal(deposit)), 'f')
+            deposit = '0.00'
+        if withdrawal and Decimal(withdrawal) < 0:
+            deposit = format(Decimal(deposit or '0.00') + abs(Decimal(withdrawal)), 'f')
+            withdrawal = '0.00'
+
+        raw_date = get(date_idx)
+        parsed_date = _parse_bank_statement_date(raw_date)
         rows.append({
-            'date': get(date_idx),
-            'description': get(desc_idx) or 'Bank Transaction',
-            'reference': get(ref_idx),
+            'date': parsed_date.isoformat() if parsed_date else str(raw_date or '').strip(),
+            'description': str(get(desc_idx) or '').strip(),
+            'reference': str(get(ref_idx) or '').strip(),
             'deposit': deposit or '0.00',
             'withdrawal': withdrawal or '0.00',
+            'import_errors': errors,
         })
     return rows
 
 
-def _parse_bank_statement_file(original_content, extension, encoding='utf-8'):
+def _bank_statement_table_from_file(original_content, extension, encoding='utf-8'):
     if extension in ('.xlsx', '.xlsm'):
         try:
             from openpyxl import load_workbook
@@ -15722,45 +15779,12 @@ def _parse_bank_statement_file(original_content, extension, encoding='utf-8'):
             raise ApiError(400, 'The Excel statement could not be read. Upload an XLSX file with a transaction table.') from exc
         if not matrix:
             raise ApiError(400, 'The Excel statement contains no rows.')
-        return _bank_statement_rows_from_tabular(matrix[0], matrix[1:])
+        return list(matrix[0]), [list(row) for row in matrix[1:]]
+
     if extension == '.pdf':
-        try:
-            from pypdf import PdfReader
-            reader = PdfReader(io.BytesIO(original_content))
-            text = '\n'.join((page.extract_text() or '') for page in reader.pages)
-        except Exception as exc:
-            raise ApiError(400, 'The PDF statement could not be read. Upload a text-based PDF or CSV statement.') from exc
-        date_pattern = re.compile(r'(?<!\d)((?:\d{4}[-/]\d{1,2}[-/]\d{1,2})|(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}))(?!\d)')
-        amount_pattern = re.compile(r'(?<![\w])(?:₹\s*)?-?\d[\d,]*(?:\.\d{1,2})?(?![\w])')
-        rows = []
-        for line in text.splitlines():
-            date_match = date_pattern.search(line)
-            if not date_match:
-                continue
-            amounts = [m.group(0).replace('₹', '').replace(',', '').strip() for m in amount_pattern.finditer(line)]
-            if not amounts:
-                continue
-            amount_values = []
-            for amount_text in amounts:
-                try:
-                    amount_values.append(Decimal(amount_text))
-                except Exception:
-                    pass
-            if not amount_values:
-                continue
-            signed_amount = amount_values[-1]
-            line_lower = line.lower()
-            withdrawal = signed_amount < 0 or any(word in line_lower for word in ('debit', 'withdrawal', 'dr'))
-            rows.append({
-                'date': date_match.group(1),
-                'description': re.sub(date_pattern, '', line).strip() or 'Bank Transaction',
-                'reference': '',
-                'deposit': str(abs(signed_amount)) if not withdrawal else '0.00',
-                'withdrawal': str(abs(signed_amount)) if withdrawal else '0.00',
-            })
-        if not rows:
-            raise ApiError(400, 'No readable transaction rows were found in the PDF. Upload a CSV/XLSX statement or a text-based PDF.')
-        return rows
+        rows = _parse_bank_statement_pdf(original_content)
+        headers = ['Date', 'Description', 'Reference', 'Deposit', 'Withdrawal']
+        return headers, [[row.get(key, '') for key in ('date', 'description', 'reference', 'deposit', 'withdrawal')] for row in rows]
 
     encoding = (encoding or 'utf-8').lower().replace('_', '-')
     encodings = {
@@ -15782,13 +15806,143 @@ def _parse_bank_statement_file(original_content, extension, encoding='utf-8'):
             continue
     if content is None:
         raise ApiError(400, f'The statement could not be decoded using {encoding}.')
-    sample = content[:2048]
-    delimiter_counts = {candidate: sample.count(candidate) for candidate in (',', ';', '\t')}
+    delimiter_counts = {candidate: content[:2048].count(candidate) for candidate in (',', ';', '\t')}
     delimiter = max(delimiter_counts, key=delimiter_counts.get)
-    reader = csv.DictReader(io.StringIO(content), delimiter=delimiter)
-    headers = reader.fieldnames or []
-    values = [list(row.values()) for row in reader]
-    return _bank_statement_rows_from_tabular(headers, values)
+    matrix = list(csv.reader(io.StringIO(content), delimiter=delimiter))
+    if not matrix:
+        raise ApiError(400, 'The statement contains no rows.')
+    return matrix[0], matrix[1:]
+
+
+def _parse_bank_statement_pdf(original_content):
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(original_content))
+        text = '\n'.join((page.extract_text() or '') for page in reader.pages)
+    except Exception as exc:
+        raise ApiError(400, 'The PDF statement could not be read. Upload a text-based PDF or CSV statement.') from exc
+    date_pattern = re.compile(r'(?<!\d)((?:\d{4}[-/]\d{1,2}[-/]\d{1,2})|(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}))(?!\d)')
+    amount_pattern = re.compile(r'(?<![\w])(?:₹\s*)?-?\d[\d,]*(?:\.\d{1,2})?(?![\w])')
+    rows = []
+    for line in text.splitlines():
+        date_match = date_pattern.search(line)
+        if not date_match:
+            continue
+        amounts = [m.group(0).replace('₹', '').replace(',', '').strip() for m in amount_pattern.finditer(line)]
+        if not amounts:
+            continue
+        amount_values = []
+        for amount_text in amounts:
+            try:
+                amount_values.append(Decimal(amount_text))
+            except (InvalidOperation, ValueError):
+                continue
+        if not amount_values:
+            continue
+        signed_amount = amount_values[-1]
+        line_lower = line.lower()
+        withdrawal = signed_amount < 0 or bool(re.search(r'\b(?:debit|withdrawal|dr)\b', line_lower))
+        rows.append({
+            'date': date_match.group(1),
+            'description': re.sub(date_pattern, '', line).strip() or 'Bank Transaction',
+            'reference': '',
+            'deposit': str(abs(signed_amount)) if not withdrawal else '0.00',
+            'withdrawal': str(abs(signed_amount)) if withdrawal else '0.00',
+            'import_errors': [],
+        })
+    if not rows:
+        raise ApiError(400, 'No readable transaction rows were found in the PDF. Upload a CSV/XLSX statement or a text-based PDF.')
+    return rows
+
+
+def _parse_bank_statement_file(original_content, extension, encoding='utf-8', field_mapping=None):
+    if extension == '.pdf':
+        rows = _parse_bank_statement_pdf(original_content)
+        if field_mapping is None:
+            return rows
+        headers = ['Date', 'Description', 'Reference', 'Deposit', 'Withdrawal']
+        values = [[row.get(key, '') for key in ('date', 'description', 'reference', 'deposit', 'withdrawal')] for row in rows]
+        return _bank_statement_rows_from_tabular(headers, values, field_mapping)
+
+    headers, values = _bank_statement_table_from_file(original_content, extension, encoding)
+    return _bank_statement_rows_from_tabular(headers, values, field_mapping)
+
+
+def _parse_bank_statement_date(value):
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    raw_value = str(value or '').strip()
+    for date_format in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y'):
+        try:
+            return datetime.datetime.strptime(raw_value, date_format).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _preview_bank_statement_rows(rows, bank_account):
+    preview_rows = []
+    seen_hashes = set()
+    valid_count = 0
+    duplicate_count = 0
+    for row_number, row in enumerate(rows, start=1):
+        errors = list(row.get('import_errors') or [])
+        transaction_date = _parse_bank_statement_date(row.get('date'))
+        if not transaction_date:
+            errors.append('Invalid transaction date.')
+        description = str(row.get('description') or '').strip()
+        if not description:
+            errors.append('Description is required.')
+        try:
+            deposit = Decimal(str(row.get('deposit') or '0').replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
+            withdrawal = Decimal(str(row.get('withdrawal') or '0').replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
+            if not deposit.is_finite() or not withdrawal.is_finite() or deposit < 0 or withdrawal < 0:
+                errors.append('Amounts must be finite and non-negative.')
+            elif deposit == 0 and withdrawal == 0:
+                errors.append('A deposit or withdrawal amount is required.')
+        except (InvalidOperation, TypeError, ValueError):
+            deposit = withdrawal = Decimal('0.00')
+            errors.append('Invalid transaction amount.')
+
+        duplicate = False
+        if transaction_date and not errors:
+            transaction_hash = services.compute_txn_hash(
+                transaction_date,
+                withdrawal,
+                deposit,
+                str(row.get('reference') or ''),
+                description,
+            )
+            duplicate = transaction_hash in seen_hashes or BankTransaction.objects.filter(
+                bank_account=bank_account,
+                transaction_hash=transaction_hash,
+            ).exists()
+            seen_hashes.add(transaction_hash)
+        if duplicate:
+            duplicate_count += 1
+        if not errors:
+            valid_count += 1
+        preview_rows.append({
+            'row_number': row_number,
+            'date': transaction_date.isoformat() if transaction_date else str(row.get('date') or ''),
+            'description': description,
+            'reference': str(row.get('reference') or ''),
+            'deposit': str(deposit),
+            'withdrawal': str(withdrawal),
+            'duplicate': duplicate,
+            'errors': errors,
+        })
+
+    return {
+        'row_count': len(rows),
+        'valid_count': valid_count,
+        'invalid_count': len(rows) - valid_count,
+        'duplicate_count': duplicate_count,
+        'rows': preview_rows[:100],
+        'rows_truncated': len(preview_rows) > 100,
+    }
 
 
 @api_view
@@ -15802,18 +15956,19 @@ def banking_import_view(request):
     file_obj = request.FILES.get('file')
     filename = 'statement.csv'
     original_content = None
+    extension = ''
+    encoding = request.POST.get('encoding') or 'utf-8'
+    preview_mode = request.POST.get('preview_mode') or ''
+    field_mapping = None
 
     if file_obj:
         filename = Path(str(file_obj.name).replace('\\', '/')).name
         extension = Path(filename).suffix.lower()
-        content_type = (getattr(file_obj, 'content_type', '') or '').lower()
         if file_obj.size > 25 * 1024 * 1024:
             raise ApiError(400, 'Bank statement files must be 25 MB or smaller.')
         original_content = file_obj.read()
         if extension not in ('.csv', '.tsv', '.txt', '.xlsx', '.xlsm', '.pdf'):
             raise ApiError(400, 'Unsupported statement format. Upload CSV, TSV, TXT, XLSX/XLSM, or PDF.')
-        encoding = request.POST.get('encoding') or 'utf-8'
-        rows = _parse_bank_statement_file(original_content, extension, encoding)
     else:
         try:
             d = body(request)
@@ -15832,6 +15987,42 @@ def banking_import_view(request):
         raise ApiError(404, 'Bank account not found in your organization.')
     if not ba.active or ba.is_archived:
         raise ApiError(400, 'Reactivate this bank account before importing a statement.')
+
+    if preview_mode:
+        if not original_content:
+            raise ApiError(400, 'Upload a statement file before requesting a preview.')
+        if preview_mode == 'configure':
+            headers, sample = _bank_statement_table_from_file(original_content, extension, encoding)
+            return j({
+                'headers': [str(header or '') for header in headers],
+                'sample_rows': [[str(value) if value is not None else '' for value in row] for row in sample[:5]],
+                'row_count': len(sample),
+                'suggested_mapping': {
+                    key: value if value >= 0 else None
+                    for key, value in _bank_statement_mapping_suggestions(headers).items()
+                },
+            })
+        if preview_mode != 'review':
+            raise ApiError(400, 'Unknown statement preview stage.')
+        try:
+            field_mapping = json.loads(request.POST.get('field_mapping') or '{}')
+        except (TypeError, ValueError):
+            raise ApiError(400, 'The statement field mapping is invalid.')
+        if not isinstance(field_mapping, dict):
+            raise ApiError(400, 'The statement field mapping is invalid.')
+        rows = _parse_bank_statement_file(original_content, extension, encoding, field_mapping)
+        return j(_preview_bank_statement_rows(rows, ba))
+
+    if original_content is not None:
+        raw_mapping = request.POST.get('field_mapping')
+        if raw_mapping:
+            try:
+                field_mapping = json.loads(raw_mapping)
+            except (TypeError, ValueError):
+                raise ApiError(400, 'The statement field mapping is invalid.')
+            if not isinstance(field_mapping, dict):
+                raise ApiError(400, 'The statement field mapping is invalid.')
+        rows = _parse_bank_statement_file(original_content, extension, encoding, field_mapping)
 
     today = timezone.localdate()
     if not rows:
@@ -15875,17 +16066,14 @@ def banking_import_view(request):
             created = []
             duplicates = 0
 
-            for r in rows:
-                dt = None
-                raw_dt = str(r.get('date') or '').strip()
-                for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y'):
-                    try:
-                        dt = datetime.datetime.strptime(raw_dt, fmt).date()
-                        break
-                    except ValueError:
-                        pass
+            for row_index, r in enumerate(rows, start=1):
+                raw_dt = r.get('date')
+                dt = _parse_bank_statement_date(raw_dt)
                 if not dt:
-                    raise ApiError(400, f"Invalid transaction date in row: {raw_dt or 'missing'}")
+                    raise ApiError(400, f"Invalid transaction date in row: {str(raw_dt or 'missing')}")
+                row_errors = r.get('import_errors') or []
+                if row_errors:
+                    raise ApiError(400, f"Invalid statement row {row_index}: {' '.join(row_errors)}")
 
                 try:
                     dep = Decimal(str(r.get('deposit') or 0).replace('₹', '').replace('$', '').replace(',', '').strip() or '0')
@@ -15976,6 +16164,128 @@ def bank_statement_download_view(request, pk):
     response['Cache-Control'] = 'private, no-store'
     response['X-Content-Type-Options'] = 'nosniff'
     return response
+
+@api_view
+@role_required(UserProfile.ADMIN, UserProfile.ACCOUNTANT)
+def banking_transaction_detail_view(request, txn_id):
+    if request.method != 'GET':
+        raise ApiError(405, 'Method not allowed.')
+
+    organization = get_user_org(request.user, request)
+    if not organization:
+        raise ApiError(403, 'An organization is required to view bank transaction details.')
+
+    txn = BankTransaction.objects.select_related(
+        'bank_account', 'category_account', 'business_location'
+    ).filter(pk=txn_id, organization=organization).first()
+    if not txn:
+        raise ApiError(404, 'Bank transaction not found.')
+
+    match_models = {
+        'invoice': (Invoice, 'customer', 'Invoice'),
+        'bill': (Bill, 'vendor', 'Bill'),
+        'payment_received': (PaymentReceived, 'customer', 'Customer Payment'),
+        'payment_made': (PaymentMade, 'vendor', 'Vendor Payment'),
+        'expense': (Expense, 'vendor', 'Expense'),
+    }
+    metadata = txn.match_metadata if isinstance(txn.match_metadata, dict) else {}
+    requested_matches = metadata.get('matches') if txn.matched_entity_type == 'multi' else [{
+        'entity_type': txn.matched_entity_type,
+        'entity_id': txn.matched_entity_id,
+    }]
+    matched_records = []
+    document_numbers = []
+    for match in requested_matches if isinstance(requested_matches, list) else []:
+        if not isinstance(match, dict):
+            continue
+        entity_type = str(match.get('entity_type') or '').strip()
+        entity_id = match.get('entity_id')
+        model_info = match_models.get(entity_type)
+        if not model_info or not str(entity_id or '').isdigit():
+            continue
+        model, party_attr, label = model_info
+        document = model.objects.filter(pk=int(entity_id), organization=organization).first()
+        if not document:
+            continue
+        number = str(getattr(document, 'number', '') or f'#{document.pk}')
+        party = getattr(document, party_attr, None)
+        party_name = str(getattr(party, 'name', '') or '')
+        display = f'{label} {number}'
+        if party_name:
+            display = f'{display} ({party_name})'
+        matched_records.append({
+            'entity_type': entity_type,
+            'entity_id': document.pk,
+            'number': number,
+            'display': display,
+            'date': getattr(document, 'date', None),
+            'amount': str(match.get('amount') or getattr(document, 'amount', '')),
+        })
+        if getattr(document, 'number', None):
+            document_numbers.append(document.number)
+
+    journal_query = Q(reference__in=[f'BANK-CAT-{txn.pk}', f'BANK-SPLIT-{txn.pk}'])
+    for number in set(document_numbers):
+        journal_query |= Q(reference__icontains=number) | Q(notes__icontains=number)
+    journals = []
+    for journal in Journal.objects.filter(
+        organization=organization, status='published'
+    ).filter(journal_query).prefetch_related('items__account').order_by('-date', '-id').distinct():
+        items = [{
+            'account_code': item.account.code,
+            'account_name': item.account.name,
+            'debit': str(item.debit),
+            'credit': str(item.credit),
+            'description': item.description,
+        } for item in journal.items.all()]
+        journals.append({
+            'id': journal.pk,
+            'number': journal.number,
+            'date': journal.date,
+            'entry_type': journal.entry_type,
+            'reference': journal.reference,
+            'notes': journal.notes,
+            'items': items,
+        })
+
+    attachments = list(Attachment.objects.filter(
+        organization=organization, entity_type='bank_transaction', entity_id=txn.pk
+    ).values('id', 'filename', 'file_size', 'mime_type', 'created_at'))
+    history = list(AuditLog.objects.filter(
+        organization=organization, entity_type='BankTransaction', entity_id=str(txn.pk)
+    ).order_by('-timestamp').values('timestamp', 'username', 'action', 'summary', 'status')[:50])
+
+    return j({
+        'transaction': {
+            'id': txn.pk,
+            'bank_account_id': txn.bank_account_id,
+            'bank_account_name': txn.bank_account.name,
+            'date': txn.date,
+            'description': txn.description,
+            'reference': txn.reference,
+            'transaction_type': txn.transaction_type,
+            'payee': txn.payee,
+            'location': txn.location,
+            'business_location': txn.business_location.name if txn.business_location else '',
+            'withdrawal': txn.withdrawal,
+            'deposit': txn.deposit,
+            'balance': txn.balance,
+            'status': txn.status,
+            'category_account_name': txn.category_account.name if txn.category_account else '',
+            'matched_entity_type': txn.matched_entity_type,
+            'matched_entity_id': txn.matched_entity_id,
+            'match_metadata': metadata,
+            'notes': txn.notes,
+            'is_cleared': txn.is_cleared,
+            'cleared_date': txn.cleared_date,
+            'reconciled_at': txn.reconciled_at,
+        },
+        'matched_records': matched_records,
+        'journals': journals,
+        'attachments': attachments,
+        'history': history,
+    })
+
 
 @api_view
 def banking_match_suggestions_view(request, txn_id):

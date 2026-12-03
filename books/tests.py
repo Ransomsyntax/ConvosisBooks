@@ -14,6 +14,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.test.utils import override_settings
 from django.utils import timezone
@@ -385,6 +386,138 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         self.assertFalse(BankTransaction.objects.filter(pk=unmatched.pk).exists())
         self.bank_hdfc.refresh_from_db()
         self.assertEqual(self.bank_hdfc.current_balance, Decimal('250050.00'))
+
+    def test_statement_import_preview_maps_columns_without_writing_then_imports_once(self):
+        self.client.force_login(self.admin_user)
+        statement = (
+            'Txn Date,Particulars,UTR No,DR,CR\n'
+            '2026-01-15,Customer payment,UTR-ONE,0.00,1200.00\n'
+            '2026-01-16,Bank fee,FEE-ONE,25.00,0.00\n'
+        ).encode('utf-8')
+        mapping = json.dumps({
+            'date': 0,
+            'description': 1,
+            'reference': 2,
+            'withdrawal': 3,
+            'deposit': 4,
+            'amount': None,
+        })
+
+        configure_response = self.client.post(
+            '/api/banking/statement-import/',
+            {
+                'bank_account': str(self.bank_hdfc.pk),
+                'encoding': 'utf-8',
+                'preview_mode': 'configure',
+                'file': SimpleUploadedFile('statement.csv', statement, content_type='text/csv'),
+            },
+        )
+        self.assertEqual(configure_response.status_code, 200, configure_response.content)
+        self.assertEqual(configure_response.json()['headers'], ['Txn Date', 'Particulars', 'UTR No', 'DR', 'CR'])
+
+        review_response = self.client.post(
+            '/api/banking/statement-import/',
+            {
+                'bank_account': str(self.bank_hdfc.pk),
+                'encoding': 'utf-8',
+                'preview_mode': 'review',
+                'field_mapping': mapping,
+                'file': SimpleUploadedFile('statement.csv', statement, content_type='text/csv'),
+            },
+        )
+        self.assertEqual(review_response.status_code, 200, review_response.content)
+        self.assertEqual(review_response.json()['valid_count'], 2)
+        self.assertEqual(review_response.json()['invalid_count'], 0)
+        self.assertEqual(BankTransaction.objects.filter(bank_account=self.bank_hdfc).count(), 0)
+        self.bank_hdfc.refresh_from_db()
+        self.assertEqual(self.bank_hdfc.current_balance, Decimal('250000.00'))
+
+        import_response = self.client.post(
+            '/api/banking/statement-import/',
+            {
+                'bank_account': str(self.bank_hdfc.pk),
+                'encoding': 'utf-8',
+                'field_mapping': mapping,
+                'file': SimpleUploadedFile('statement.csv', statement, content_type='text/csv'),
+            },
+        )
+        self.assertEqual(import_response.status_code, 200, import_response.content)
+        self.assertEqual(import_response.json()['imported'], 2)
+        transactions = BankTransaction.objects.filter(bank_account=self.bank_hdfc).order_by('date')
+        self.assertEqual(list(transactions.values_list('deposit', 'withdrawal')), [
+            (Decimal('1200.00'), Decimal('0.00')),
+            (Decimal('0.00'), Decimal('25.00')),
+        ])
+        self.bank_hdfc.refresh_from_db()
+        self.assertEqual(self.bank_hdfc.current_balance, Decimal('251175.00'))
+
+    def test_statement_import_preview_marks_invalid_mapped_amounts(self):
+        self.client.force_login(self.admin_user)
+        statement = b'Txn Date,Description,Amount\n2026-01-15,Invalid amount,not-money\n'
+        response = self.client.post(
+            '/api/banking/statement-import/',
+            {
+                'bank_account': str(self.bank_hdfc.pk),
+                'encoding': 'utf-8',
+                'preview_mode': 'review',
+                'field_mapping': json.dumps({
+                    'date': 0,
+                    'description': 1,
+                    'reference': None,
+                    'deposit': None,
+                    'withdrawal': None,
+                    'amount': 2,
+                }),
+                'file': SimpleUploadedFile('statement.csv', statement, content_type='text/csv'),
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual(result['invalid_count'], 1)
+        self.assertIn('Invalid amount.', result['rows'][0]['errors'])
+        self.assertEqual(BankTransaction.objects.filter(bank_account=self.bank_hdfc).count(), 0)
+
+    def test_banking_transaction_detail_returns_scoped_accounting_context(self):
+        self.client.force_login(self.admin_user)
+        transaction = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=timezone.localdate(),
+            description='Card settlement',
+            reference='SETTLEMENT-01',
+            deposit=Decimal('125.00'),
+            balance=Decimal('250125.00'),
+            status='unreconciled',
+        )
+
+        response = self.client.get(f'/api/banking/transactions/{transaction.pk}/details/')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload['transaction']['id'], transaction.pk)
+        self.assertEqual(payload['transaction']['bank_account_name'], self.bank_hdfc.name)
+        self.assertEqual(payload['transaction']['reference'], 'SETTLEMENT-01')
+        self.assertEqual(payload['matched_records'], [])
+        self.assertEqual(payload['journals'], [])
+
+        other_org = Organization.objects.create(name='Other Tenant')
+        other_account = BankAccount.objects.create(
+            organization=other_org,
+            name='Other Tenant Bank',
+            bank_name='Other Bank',
+            account_number='OTHER-001',
+        )
+        foreign_transaction = BankTransaction.objects.create(
+            organization=other_org,
+            bank_account=other_account,
+            date=timezone.localdate(),
+            description='Tenant boundary check',
+            deposit=Decimal('10.00'),
+        )
+        foreign_response = self.client.get(
+            f'/api/banking/transactions/{foreign_transaction.pk}/details/'
+        )
+        self.assertEqual(foreign_response.status_code, 404)
 
     def test_account_code_optional_and_parent_type_validation(self):
         self.client.force_login(self.admin_user)

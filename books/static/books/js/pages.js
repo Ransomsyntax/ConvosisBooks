@@ -8131,6 +8131,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   let transactionPage = 1;
   const transactionPageSize = 50;
   let transactionSearchQuery = '';
+  let bankStatementMappingSuggestion = {};
   const dataLoadErrors = [];
 
   async function loadBankingResource(label, load, fallback) {
@@ -8265,7 +8266,9 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     return `
       <section id="bnkSelectedAccountContext" class="banking-selected-account-header glass-card">
         <div>
-          <h2>${esc(account.name)}</h2>
+          <button type="button" class="banking-account-switch-trigger" id="bnkAccountSwitch" aria-haspopup="menu" aria-expanded="false">
+            ${esc(account.name)} <i class="fa-solid fa-caret-down"></i>
+          </button>
           <div class="banking-selected-account-meta">Account Number: ${esc(account.number)}</div>
           <div class="banking-selected-account-balance">Amount in Convo Books <strong>₹${Number(account.balance || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong></div>
         </div>
@@ -8639,47 +8642,98 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       </div>
 
       <div id="bnk-panel-import-bank-statements" class="bnk-panel" style="display:${currentTab === 'import-bank-statements' ? 'block' : 'none'};">
-        <div style="margin-bottom:16px;">
-          <h2 style="font-size:18px;font-weight:700;color:var(--tx);margin:0;">Import Bank Statements</h2>
-          <div style="font-size:12px;color:var(--tx-muted);margin-top:2px;">Upload a CSV bank statement into Convosis Books</div>
-        </div>
-
-        <div class="glass-card" style="padding:12px 16px;margin-bottom:12px;display:flex;align-items:center;gap:10px;">
-          <label style="font-size:12px;font-weight:600;">Bank Account</label>
-          <select id="bnkImportAccountSelect" class="in" style="max-width:320px;font-size:12px;">
-            <option value="" ${selectedImportAccount ? '' : 'selected'}>Select bank account</option>
-            ${bankAccounts.filter(account => account.status !== 'Inactive').map(account => `<option value="${account.id}" ${String(account.id) === String(selectedImportAccount) ? 'selected' : ''}>${esc(account.name)} (${esc(account.number)})</option>`).join('')}
-          </select>
-        </div>
-        <div id="bnkImportValidation" role="alert" aria-live="polite" style="display:none;color:#b91c1c;font-size:12px;margin:-6px 0 12px;"></div>
-
-        <div class="banking-drop-zone" id="bnkDropZone">
-          <input type="file" id="bnkFileInput" style="display:none;" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf"/>
-          <div style="width:64px;height:64px;margin:0 auto 12px;border-radius:50%;background:rgba(37,99,235,0.1);display:grid;place-items:center;color:#2563eb;font-size:26px;">
-            <i class="fa-solid fa-cloud-arrow-up"></i>
+        <div class="banking-import-workspace">
+          <div class="banking-import-heading">
+            <div>
+              <h2 id="bnkImportTitle">Import Statement</h2>
+              <div style="font-size:12px;color:var(--tx-muted);">Review and map statement fields before importing into Convo Books.</div>
+            </div>
+            <button type="button" class="btn" id="bnkImportCancelTop" aria-label="Close statement import">×</button>
           </div>
-          <div style="font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px;">Choose a bank statement CSV file</div>
-          <div style="font-size:12px;color:var(--tx-muted);margin-bottom:14px;">CSV, TSV, TXT, XLSX, XLSM or text-based PDF · maximum 25 MB</div>
-          <select id="bnkImportEncoding" class="in" style="width:220px;margin:0 auto 10px;font-size:12px;">
-            <option value="utf-8">UTF-8</option>
-            <option value="utf-16">UTF-16</option>
-            <option value="iso-8859-1">ISO-8859-1</option>
-            <option value="iso-8859-2">ISO-8859-2</option>
-            <option value="iso-8859-9">ISO-8859-9</option>
-            <option value="gb2312">GB2312</option>
-            <option value="big5">Big5</option>
-            <option value="shift-jis">Shift_JIS</option>
-          </select>
-          <button type="button" class="btn p" id="bnkBrowseFilesBtn" style="font-size:12px;padding:6px 16px;">Browse Files</button>
-        </div>
+          <ol class="banking-import-steps" aria-label="Statement import progress">
+            <li data-import-indicator="configure" class="active"><span>1</span> Configure</li>
+            <li data-import-indicator="map"><span>2</span> Map Fields</li>
+            <li data-import-indicator="preview"><span>3</span> Preview</li>
+          </ol>
+          <div id="bnkImportValidation" role="alert" aria-live="polite" style="display:none;color:#b91c1c;font-size:12px;margin:0 0 12px;"></div>
 
-        <div id="bnkUploadPreview" class="glass-card" style="display:none;padding:16px;margin-top:16px;align-items:center;justify-content:space-between;">
-          <span style="font-size:12.5px;font-weight:700;color:#059669;display:flex;align-items:center;gap:6px;">
-            <i class="fa-solid fa-file-csv"></i> Statement Loaded: <span id="bnkLoadedFileName">statement.csv</span>
-          </span>
-          <button type="button" class="btn" id="bnkProcessImportBtn" disabled style="background:#10b981;color:#fff;border-color:#10b981;font-size:12px;padding:6px 14px;font-weight:600;">
-            Run Feed Auto-Match Process
-          </button>
+          <section class="banking-import-step" data-import-step="configure">
+            <div class="glass-card banking-import-account">
+              <label for="bnkImportAccountSelect">Bank Account</label>
+              <select id="bnkImportAccountSelect" class="in">
+                <option value="" ${selectedImportAccount ? '' : 'selected'}>Select bank account</option>
+                ${bankAccounts.filter(account => account.status !== 'Inactive').map(account => `<option value="${account.id}" ${String(account.id) === String(selectedImportAccount) ? 'selected' : ''}>${esc(account.name)} (${esc(account.number)})</option>`).join('')}
+              </select>
+            </div>
+            <div class="banking-drop-zone" id="bnkDropZone">
+              <input type="file" id="bnkFileInput" style="display:none;" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf"/>
+              <div class="banking-import-upload-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+              <div style="font-size:14px;font-weight:600;color:var(--tx);margin-bottom:4px;">Drag and drop a statement file</div>
+              <div style="font-size:12px;color:var(--tx-muted);margin-bottom:14px;">CSV, TSV, TXT, XLSX, XLSM or text-based PDF · maximum 25 MB</div>
+              <button type="button" class="btn p" id="bnkBrowseFilesBtn">Choose File</button>
+              <div id="bnkUploadPreview" class="banking-import-file" style="display:none;">
+                <i class="fa-solid fa-file-lines"></i> <span id="bnkLoadedFileName"></span>
+              </div>
+            </div>
+            <div class="banking-import-options">
+              <label for="bnkEncodingSearch">Character Encoding</label>
+              <div>
+                <input type="search" id="bnkEncodingSearch" class="in" placeholder="Search encodings" aria-label="Search character encodings"/>
+                <select id="bnkImportEncoding" class="in" aria-label="Character encoding">
+                  <option value="utf-8">UTF-8 (Unicode)</option>
+                  <option value="utf-16">UTF-16 (Unicode)</option>
+                  <option value="iso-8859-1">ISO-8859-1</option>
+                  <option value="iso-8859-2">ISO-8859-2</option>
+                  <option value="iso-8859-9">ISO-8859-9 (Turkish)</option>
+                  <option value="gb2312">GB2312 (Simplified Chinese)</option>
+                  <option value="big5">Big5 (Traditional Chinese)</option>
+                  <option value="shift-jis">Shift_JIS (Japanese)</option>
+                </select>
+              </div>
+            </div>
+            <section class="glass-card banking-import-tips">
+              <h3>Page Tips</h3>
+              <ul>
+                <li>Match the statement's transaction date, description, and debit or credit columns in the next step.</li>
+                <li>Imported statement lines remain uncategorized until reviewed and matched.</li>
+                <li>Download a CSV sample to see the accepted column format.</li>
+              </ul>
+              <button type="button" class="lk" id="bnkDownloadSampleStatement">Download sample file</button>
+            </section>
+            <div class="banking-import-actions">
+              <button type="button" class="btn" id="bnkImportCancel">Cancel</button>
+              <button type="button" class="btn p" id="bnkImportNextBtn" disabled>Next</button>
+            </div>
+          </section>
+
+          <section class="banking-import-step" data-import-step="map" hidden>
+            <p class="banking-import-instruction">Map each field to the corresponding column in your statement. Date, description, and at least one amount column are required.</p>
+            <div id="bnkImportMappingFields" class="banking-import-mapping"></div>
+            <div class="banking-table-scroll">
+              <table class="banking-table"><thead id="bnkImportSampleHead"></thead><tbody id="bnkImportSampleBody"></tbody></table>
+            </div>
+            <div class="banking-import-actions">
+              <button type="button" class="btn" id="bnkImportBackConfigure">Back</button>
+              <div><button type="button" class="btn" id="bnkImportCancelMap">Cancel</button>
+                <button type="button" class="btn p" id="bnkImportReviewBtn">Preview Transactions</button></div>
+            </div>
+          </section>
+
+          <section class="banking-import-step" data-import-step="preview" hidden>
+            <div id="bnkImportSummary" class="banking-import-summary" aria-live="polite"></div>
+            <div class="banking-table-scroll">
+              <table class="banking-table">
+                <thead><tr><th>Row</th><th>Date</th><th>Description</th><th>Reference</th><th class="r">Deposit</th><th class="r">Withdrawal</th><th>Validation</th></tr></thead>
+                <tbody id="bnkImportPreviewRows"></tbody>
+              </table>
+            </div>
+            <div id="bnkImportTruncated" style="display:none;color:var(--tx-muted);font-size:12px;margin-top:8px;"></div>
+            <div class="banking-import-actions">
+              <button type="button" class="btn" id="bnkImportBackMap">Back to Mapping</button>
+              <div><button type="button" class="btn" id="bnkImportCancelPreview">Cancel</button>
+                <button type="button" class="btn p" id="bnkImportConfirmBtn" disabled>Import Statement</button></div>
+            </div>
+          </section>
         </div>
       </div>
 
@@ -9186,7 +9240,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         };
         if (accountView) {
           return `
-            <tr>
+            <tr data-banking-open-txn="${t.id}" tabindex="0" aria-label="View transaction details for ${esc(t.description || t.reference || 'bank transaction')}" style="cursor:pointer;">
               <td style="font-family:monospace;">${fmtBankDate(t.date)}</td>
               <td style="font-family:monospace;color:var(--tx-muted);">${esc(t.reference || '—')}</td>
               <td>${esc(t.transaction_type || 'Bank Transaction')}</td>
@@ -9198,7 +9252,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
           `;
         }
         return `
-          <tr>
+          <tr data-banking-open-txn="${t.id}" tabindex="0" aria-label="View transaction details for ${esc(t.description || t.reference || 'bank transaction')}" style="cursor:pointer;">
             <td style="font-family:monospace;">${fmtBankDate(t.date)}</td>
             <td style="font-weight:600;">${esc(t.bank_account_name || 'Account')}</td>
             <td>
@@ -9224,6 +9278,111 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     const nextButton = root.querySelector('#bnkAllTxNext');
     if (previousButton) previousButton.disabled = transactionPage <= 1;
     if (nextButton) nextButton.disabled = transactionPage >= pageCount;
+  }
+
+  function closeBankingTransactionDetail() {
+    root.querySelector('#bnkTransactionDetailOverlay')?.remove();
+  }
+
+  function bankingTransactionDetailMarkup(detail) {
+    const transaction = detail.transaction;
+    const money = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const metadata = transaction.match_metadata || {};
+    const attachments = detail.attachments || [];
+    const journals = detail.journals || [];
+    const history = detail.history || [];
+    return `
+      <div class="banking-detail-backdrop" id="bnkTransactionDetailOverlay" data-banking-transaction-id="${transaction.id}">
+        <aside class="banking-detail-drawer" role="dialog" aria-modal="true" aria-labelledby="bnkTransactionDetailTitle">
+          <header class="banking-detail-header">
+            <div>
+              <span class="banking-detail-eyebrow">Bank transaction</span>
+              <h2 id="bnkTransactionDetailTitle">${esc(transaction.payee || transaction.description || 'Transaction')}</h2>
+              <span class="banking-badge-pill banking-badge-${transaction.status === 'matched' ? 'indigo' : transaction.status === 'categorized' ? 'emerald' : 'amber'}">${esc(transaction.status || 'Pending')}</span>
+            </div>
+            <button type="button" class="btn" data-banking-detail-close aria-label="Close transaction details">×</button>
+          </header>
+          <div class="banking-detail-content">
+            <section class="banking-detail-amount">
+              <span>${Number(transaction.deposit || 0) > 0 ? 'Deposit' : 'Withdrawal'}</span>
+              <strong>${money(transaction.deposit || transaction.withdrawal)}</strong>
+            </section>
+            <section class="banking-detail-section">
+              <h3>Transaction details</h3>
+              <dl class="banking-detail-grid">
+                <dt>Date</dt><dd>${fmtBankDate(transaction.date)}</dd>
+                <dt>Account</dt><dd>${esc(transaction.bank_account_name || '—')}</dd>
+                <dt>Reference</dt><dd>${esc(transaction.reference || '—')}</dd>
+                <dt>Type</dt><dd>${esc(transaction.transaction_type || 'Bank Transaction')}</dd>
+                <dt>Category</dt><dd>${esc(transaction.category_account_name || '—')}</dd>
+                <dt>Location</dt><dd>${esc(transaction.business_location || transaction.location || '—')}</dd>
+                <dt>Running balance</dt><dd>${money(transaction.balance)}</dd>
+                <dt>Reconciliation</dt><dd>${transaction.reconciled_at ? `Reconciled ${fmtBankDate(transaction.cleared_date || transaction.date)}` : transaction.is_cleared ? `Cleared ${fmtBankDate(transaction.cleared_date || transaction.date)}` : 'Not reconciled'}</dd>
+              </dl>
+              ${transaction.notes ? `<p class="banking-detail-notes">${esc(transaction.notes)}</p>` : ''}
+            </section>
+            <section class="banking-detail-section">
+              <h3>Matched records</h3>
+              ${detail.matched_records.length ? `<ul class="banking-detail-list">${detail.matched_records.map(record => `
+                <li><span>${esc(record.display)}</span><strong>${record.amount ? money(record.amount) : ''}</strong></li>
+              `).join('')}</ul>` : `<p class="banking-detail-muted">${esc(metadata.entity_label || metadata.entity_labels?.join(', ') || 'No matched accounting record.')}</p>`}
+              ${metadata.notes ? `<p class="banking-detail-notes">${esc(metadata.notes)}</p>` : ''}
+            </section>
+            <section class="banking-detail-section" id="bnkTransactionJournalSection">
+              <h3>Journal entries</h3>
+              ${journals.length ? journals.map(journal => `
+                <article class="banking-detail-journal">
+                  <div class="banking-detail-journal-head"><strong>${esc(journal.number)}</strong><span>${fmtBankDate(journal.date)}</span></div>
+                  <div class="banking-detail-muted">${esc(journal.entry_type)}${journal.reference ? ` · ${esc(journal.reference)}` : ''}</div>
+                  <div class="banking-detail-journal-lines">${journal.items.map(item => `
+                    <div><span>${esc(item.account_code)} · ${esc(item.account_name)}</span><span>${Number(item.debit || 0) ? `Dr ${money(item.debit)}` : `Cr ${money(item.credit)}`}</span></div>
+                  `).join('')}</div>
+                </article>
+              `).join('') : '<p class="banking-detail-muted">No posted journal entry is linked to this transaction.</p>'}
+            </section>
+            <section class="banking-detail-section">
+              <div class="banking-detail-section-heading"><h3>Attachments</h3><button type="button" class="btn" data-banking-attachment-browse>Add attachment</button></div>
+              <input type="file" data-banking-attachment-input hidden>
+              ${attachments.length ? `<ul class="banking-detail-list">${attachments.map(file => `
+                <li><span>${esc(file.filename)} <small>${Number(file.file_size || 0).toLocaleString('en-IN')} bytes</small></span><div><button type="button" class="btn" data-banking-open-attachment="${file.id}">Open</button><button type="button" class="btn" data-banking-remove-attachment="${file.id}" data-filename="${esc(file.filename)}" aria-label="Remove ${esc(file.filename)}">Remove</button></div></li>
+              `).join('')}</ul>` : '<p class="banking-detail-muted">No attachments.</p>'}
+            </section>
+            <section class="banking-detail-section">
+              <h3>Payment history</h3>
+              ${history.length ? `<ul class="banking-detail-history">${history.map(event => `
+                <li><strong>${esc(event.action)}</strong><span>${esc(event.summary)}</span><small>${esc(event.username || 'System')} · ${fmtBankDate(event.timestamp)}</small></li>
+              `).join('')}</ul>` : '<p class="banking-detail-muted">No activity recorded.</p>'}
+            </section>
+          </div>
+          <footer class="banking-detail-actions">
+            ${transaction.status === 'matched' ? `<button type="button" class="btn" data-act="unlink-match" data-id="${transaction.id}">Unmatch</button>` : `<button type="button" class="btn" data-act="quick-categorize" data-id="${transaction.id}">Categorize</button>`}
+            <button type="button" class="btn p" data-banking-detail-close>Done</button>
+          </footer>
+        </aside>
+      </div>
+    `;
+  }
+
+  async function openBankingTransactionDetail(transactionId) {
+    closeBankingTransactionDetail();
+    const overlay = document.createElement('div');
+    overlay.className = 'banking-detail-backdrop';
+    overlay.id = 'bnkTransactionDetailOverlay';
+    overlay.dataset.bankingTransactionId = transactionId;
+    overlay.innerHTML = '<aside class="banking-detail-drawer" role="dialog" aria-modal="true" aria-label="Bank transaction details"><div class="banking-detail-loading">Loading transaction details…</div></aside>';
+    root.appendChild(overlay);
+    try {
+      const detail = await api(`banking/transactions/${encodeURIComponent(transactionId)}/details/`);
+      if (overlay.isConnected) overlay.outerHTML = bankingTransactionDetailMarkup(detail);
+    } catch (error) {
+      if (!overlay.isConnected) return;
+      overlay.innerHTML = `
+        <aside class="banking-detail-drawer" role="dialog" aria-modal="true" aria-label="Bank transaction details">
+          <header class="banking-detail-header"><h2>Transaction details</h2><button type="button" class="btn" data-banking-detail-close aria-label="Close transaction details">×</button></header>
+          <p class="banking-detail-error">${esc(error.message || 'Could not load transaction details.')}</p>
+        </aside>
+      `;
+    }
   }
 
   function renderMatchedTable() {
@@ -9947,7 +10106,6 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     document.removeEventListener('keydown', state.onDocumentKeyDown, true);
     document.removeEventListener('scroll', state.onScroll, true);
     window.removeEventListener('resize', state.onScroll);
-    state.trigger.removeEventListener('keydown', state.onTriggerKeyDown);
     state.menu.remove();
     root._bankingAccountMenuState = null;
     root._bankingAccountMenuClose = null;
@@ -9956,6 +10114,30 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   }
 
   async function runBankAccountMenuAction(action, accountId) {
+    if (action.startsWith('switch:')) {
+      const selectedAccount = bankAccounts.find(item => String(item.id) === action.slice('switch:'.length));
+      if (!selectedAccount || selectedAccount.status === 'Inactive') {
+        toast('The selected active bank account is no longer available. Refresh Banking and try again.', 'err');
+        return;
+      }
+      root.dataset.bankingTransactionAccount = String(selectedAccount.id);
+      root.dataset.bankingTransactionStatus = 'all';
+      transactionPage = 1;
+      transactionSearchQuery = '';
+      const panel = root.querySelector('#bnk-panel-all-transactions');
+      const currentContext = panel?.querySelector('#bnkSelectedAccountContext');
+      if (currentContext) currentContext.remove();
+      if (panel) panel.insertAdjacentHTML('afterbegin', selectedAccountHeaderMarkup(selectedAccount));
+      const filter = root.querySelector('#bnkTxFilterAccount');
+      if (filter) filter.value = String(selectedAccount.id);
+      const search = root.querySelector('#bnkGlobalSearch');
+      if (search) search.value = '';
+      const status = root.querySelector('#bnkAccountTransactionStatus');
+      if (status) status.value = 'all';
+      renderAllTransactions();
+      return;
+    }
+
     const account = bankAccounts.find(item => String(item.id) === String(accountId));
     if (!account) {
       toast('The selected bank account is no longer available. Refresh Banking and try again.', 'err');
@@ -10105,7 +10287,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
     const account = bankAccounts.find(item => String(item.id) === String(accountId));
     const menu = document.createElement('div');
-    menu.className = 'banking-account-action-menu';
+    menu.className = `banking-account-action-menu${menuType === 'switch' ? ' banking-account-switch-menu' : ''}`;
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', `${account ? account.name : 'Bank account'} ${menuType === 'settings' ? 'settings' : 'actions'}`);
     const activeLabel = account && account.status === 'Inactive' ? 'Mark as Active' : 'Mark as Inactive';
@@ -10132,10 +10314,19 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         ['add:adjustment', 'Banking Adjustment']
       ]
     };
-    const actions = menuActions[menuType] || menuActions.account;
-    menu.innerHTML = actions.map(([action, label]) => `
-      <button type="button" role="menuitem" tabindex="-1" data-account-menu-action="${action}">${label}</button>
-    `).join('');
+    const switchableAccounts = bankAccounts.filter(item => item.status !== 'Inactive');
+    const actions = menuType === 'switch'
+      ? switchableAccounts.map(item => [`switch:${item.id}`, item.name, item])
+      : (menuActions[menuType] || menuActions.account).map(([action, label]) => [action, label, null]);
+    menu.innerHTML = `${menuType === 'switch' ? `
+      <div class="banking-account-switch-heading" role="presentation">
+        <span>Account Details</span><span>Amount in Convo Books</span>
+      </div>
+    ` : ''}${actions.map(([action, label, switchAccount]) => `
+      <button type="button" role="menuitem" tabindex="-1" data-account-menu-action="${action}">
+        ${switchAccount ? `<span>${esc(label)}${String(switchAccount.id) === String(accountId) ? ' <span aria-current="true">✓</span>' : ''}</span><strong>₹${Number(switchAccount.balance || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong>` : label}
+      </button>
+    `).join('') || '<div class="banking-account-switch-empty">No active bank accounts available.</div>'}`;
     document.body.appendChild(menu);
 
     const rect = trigger.getBoundingClientRect();
@@ -10174,12 +10365,6 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         closeBankAccountMenu(true);
       }
     };
-    const onTriggerKeyDown = event => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        menuItems()[event.key === 'ArrowDown' ? 0 : menuItems().length - 1]?.focus();
-      }
-    };
     const onScroll = () => closeBankAccountMenu();
 
     menu.addEventListener('click', async event => {
@@ -10199,18 +10384,74 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     document.addEventListener('keydown', onDocumentKeyDown, true);
     document.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onScroll);
-    trigger.addEventListener('keydown', onTriggerKeyDown);
-    root._bankingAccountMenuState = { accountId, menu, menuType, trigger, onOutsidePointerDown, onDocumentKeyDown, onScroll, onTriggerKeyDown };
+    root._bankingAccountMenuState = { accountId, menu, menuType, trigger, onOutsidePointerDown, onDocumentKeyDown, onScroll };
     root._bankingAccountMenuClose = () => closeBankAccountMenu();
     menuItems()[0]?.focus();
   }
 
   root._bankingClickHandler = async e => {
+    if (e.target.closest('[data-banking-detail-close]') || e.target.id === 'bnkTransactionDetailOverlay') {
+      closeBankingTransactionDetail();
+      return;
+    }
+    if (e.target.closest('[data-banking-attachment-browse]')) {
+      root.querySelector('[data-banking-attachment-input]')?.click();
+      return;
+    }
+    const removeAttachmentButton = e.target.closest('[data-banking-remove-attachment]');
+    if (removeAttachmentButton) {
+      const attachmentId = removeAttachmentButton.dataset.bankingRemoveAttachment;
+      const confirmed = await confirmBox({
+        title: 'Remove attachment?',
+        message: `Remove ${removeAttachmentButton.dataset.filename || 'this attachment'} from the transaction?`,
+        okText: 'Remove',
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        await api(`attachments/${encodeURIComponent(attachmentId)}/`, { method: 'DELETE' });
+        toast('Attachment removed.', 'ok');
+        const transactionId = root.querySelector('#bnkTransactionDetailOverlay')?.dataset.bankingTransactionId;
+        if (transactionId) await openBankingTransactionDetail(transactionId);
+      } catch (error) {
+        toast(error.message || 'Could not remove the attachment.', 'err');
+      }
+      return;
+    }
+    const attachmentButton = e.target.closest('[data-banking-open-attachment]');
+    if (attachmentButton) {
+      const attachmentWindow = window.open('about:blank', '_blank');
+      if (attachmentWindow) attachmentWindow.opener = null;
+      try {
+        const attachment = await api(`attachments/${encodeURIComponent(attachmentButton.dataset.bankingOpenAttachment)}/`);
+        const attachmentUrl = attachment.url || attachment.file_data;
+        if (!attachmentUrl) throw new Error('This attachment is unavailable.');
+        const protocol = new URL(attachmentUrl, window.location.href).protocol;
+        if (!['http:', 'https:', 'data:', 'blob:'].includes(protocol)) {
+          throw new Error('This attachment has an unsupported URL.');
+        }
+        if (attachmentWindow) attachmentWindow.location.href = attachmentUrl;
+        else toast('Allow pop-ups to open this attachment.', 'err');
+      } catch (error) {
+        attachmentWindow?.close();
+        toast(error.message || 'Could not open the attachment.', 'err');
+      }
+      return;
+    }
+    const transactionRow = e.target.closest('[data-banking-open-txn]');
+    if (transactionRow && !e.target.closest('button, a, input, select, textarea')) {
+      await openBankingTransactionDetail(transactionRow.dataset.bankingOpenTxn);
+      return;
+    }
     const accountMenuTrigger = e.target.closest('[data-banking-account-menu]');
     if (accountMenuTrigger) {
       e.preventDefault();
       e.stopPropagation();
       openBankAccountMenu(accountMenuTrigger, accountMenuTrigger.dataset.bankingAccountMenu);
+      return;
+    }
+    if (e.target.closest('#bnkAccountSwitch')) {
+      openBankAccountMenu(e.target.closest('#bnkAccountSwitch'), root.dataset.bankingTransactionAccount, 'switch');
       return;
     }
     if (e.target.closest('#bnkAccountQuickCategorize')) {
@@ -10525,34 +10766,91 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       return;
     }
 
-    if (btn.id === 'bnkProcessImportBtn') {
-      const fileInput = root.querySelector('#bnkFileInput');
-      const file = fileInput && fileInput.files ? fileInput.files[0] : null;
-      const importAccount = root.querySelector('#bnkImportAccountSelect')?.value;
-      const fileError = file ? bankStatementFileError(file) : 'Choose a CSV statement file before importing.';
-      if (fileError || !importAccount) {
-        updateBankStatementImportState(fileError || 'Select a bank account before importing.');
+    if (btn.id === 'bnkImportCancelTop' || btn.id === 'bnkImportCancel' || btn.id === 'bnkImportCancelMap' || btn.id === 'bnkImportCancelPreview') {
+      cancelBankStatementImport();
+      return;
+    }
+    if (btn.id === 'bnkImportBackConfigure') {
+      setBankStatementStep('configure');
+      return;
+    }
+    if (btn.id === 'bnkImportBackMap') {
+      setBankStatementStep('map');
+      return;
+    }
+    if (btn.id === 'bnkImportNextBtn') {
+      const fileError = root.querySelector('#bnkFileInput')?.files?.[0]
+        ? bankStatementFileError(root.querySelector('#bnkFileInput').files[0])
+        : 'Choose a statement file before continuing.';
+      if (fileError || !root.querySelector('#bnkImportAccountSelect')?.value) {
+        updateBankStatementImportState(fileError || 'Select a bank account before continuing.');
         return;
       }
-
+      try {
+        btn.disabled = true;
+        btn.textContent = 'Reading file...';
+        const data = await requestBankStatementStage('configure');
+        if (!Array.isArray(data.headers) || !data.headers.length) throw new Error('No columns were found in the selected statement.');
+        renderBankStatementMapping(data);
+        setBankStatementStep('map');
+      } catch (err) {
+        updateBankStatementImportState(err.message || 'Could not read the statement file.');
+      } finally {
+        if (btn.isConnected) {
+          btn.textContent = 'Next';
+          updateBankStatementImportState();
+        }
+      }
+      return;
+    }
+    if (btn.id === 'bnkImportReviewBtn') {
+      const mapping = getBankStatementFieldMapping();
+      const hasAmount = ['deposit', 'withdrawal', 'amount'].some(field => mapping[field] != null);
+      if (mapping.date == null || mapping.description == null || !hasAmount) {
+        updateBankStatementImportState('Map Transaction Date, Description, and at least one amount column.');
+        return;
+      }
+      try {
+        btn.disabled = true;
+        btn.textContent = 'Validating...';
+        const data = await requestBankStatementStage('review', mapping);
+        renderBankStatementPreview(data);
+        setBankStatementStep('preview');
+      } catch (err) {
+        updateBankStatementImportState(err.message || 'Could not validate the statement mapping.');
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = 'Preview Transactions';
+        }
+      }
+      return;
+    }
+    if (btn.id === 'bnkImportConfirmBtn') {
+      if (!bankStatementPreviewData || bankStatementPreviewData.invalid_count || btn.disabled) return;
+      const file = root.querySelector('#bnkFileInput')?.files?.[0];
+      const accountId = root.querySelector('#bnkImportAccountSelect')?.value;
+      if (!file || !accountId) {
+        updateBankStatementImportState('Select a bank account and statement file before importing.');
+        return;
+      }
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('bank_account', importAccount);
-      const encoding = root.querySelector('#bnkImportEncoding')?.value || 'utf-8';
-      formData.append('encoding', encoding);
-      const importButton = btn;
-      importButton.disabled = true;
-      importButton.textContent = 'Importing...';
+      formData.append('bank_account', accountId);
+      formData.append('encoding', root.querySelector('#bnkImportEncoding')?.value || 'utf-8');
+      formData.append('field_mapping', JSON.stringify(getBankStatementFieldMapping()));
       try {
-        const data = await api('banking/statement-import/', { method: 'POST', body: formData });
-        toast(data.message || 'Statement imported successfully', 'ok');
-        renderBankingModule(root, 'uncategorized-transactions');
+        btn.disabled = true;
+        btn.textContent = 'Importing...';
+        const result = await api('banking/statement-import/', { method: 'POST', body: formData });
+        toast(result.message || 'Statement imported successfully.', 'ok');
+        await renderBankingModule(root, 'uncategorized-transactions');
       } catch (err) {
-        toast(err.message || 'Could not import bank statement.', 'err');
+        updateBankStatementImportState(err.message || 'Could not import the statement.');
       } finally {
-        if (importButton.isConnected) {
-          importButton.textContent = 'Run Feed Auto-Match Process';
-          updateBankStatementImportState();
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = 'Import Statement';
         }
       }
       return;
@@ -10560,16 +10858,33 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   };
   root.addEventListener('click', root._bankingClickHandler);
   root._bankingKeyHandler = event => {
-    const trigger = event.target.closest('[data-banking-account-menu], #bnkAccountAddTransaction, #bnkAccountSettings');
+    if (event.key === 'Escape' && root.querySelector('#bnkTransactionDetailOverlay')) {
+      closeBankingTransactionDetail();
+      return;
+    }
+    const transactionRow = event.target.closest('[data-banking-open-txn]');
+    if (transactionRow && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      openBankingTransactionDetail(transactionRow.dataset.bankingOpenTxn);
+      return;
+    }
+    const trigger = event.target.closest('[data-banking-account-menu], #bnkAccountAddTransaction, #bnkAccountSettings, #bnkAccountSwitch');
     if (!trigger || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     event.preventDefault();
+    event.stopPropagation();
     const menuType = trigger.id === 'bnkAccountSettings'
       ? 'settings'
       : trigger.id === 'bnkAccountAddTransaction'
         ? 'add'
+        : trigger.id === 'bnkAccountSwitch'
+          ? 'switch'
         : 'account';
     const accountId = trigger.dataset.bankingAccountMenu || root.dataset.bankingTransactionAccount;
     openBankAccountMenu(trigger, accountId, menuType);
+    if (event.key === 'ArrowUp') {
+      const items = root._bankingAccountMenuState?.menu.querySelectorAll('[role="menuitem"]');
+      items?.[items.length - 1]?.focus();
+    }
   };
   root.addEventListener('keydown', root._bankingKeyHandler);
 
@@ -10769,7 +11084,24 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     });
   }
 
-  root._bankingChangeHandler = e => {
+  root._bankingChangeHandler = async e => {
+    if (e.target?.matches('[data-banking-attachment-input]')) {
+      const file = e.target.files?.[0];
+      const transactionId = root.querySelector('#bnkTransactionDetailOverlay')?.dataset.bankingTransactionId;
+      if (!file || !transactionId) return;
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('entity_type', 'bank_transaction');
+      formData.append('entity_id', transactionId);
+      try {
+        await api('attachments/', { method: 'POST', body: formData });
+        toast('Attachment added.', 'ok');
+        await openBankingTransactionDetail(transactionId);
+      } catch (error) {
+        toast(error.message || 'Could not add the attachment.', 'err');
+      }
+      return;
+    }
     if (e.target && e.target.id === 'bnkTxFilterAccount') {
       root.dataset.bankingTransactionAccount = e.target.value;
       if (e.target.value === 'ALL') root.dataset.bankingTransactionStatus = 'all';
@@ -10935,7 +11267,9 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
   const fileInput = root.querySelector('#bnkFileInput');
   const importAccountSelect = root.querySelector('#bnkImportAccountSelect');
-  const importButton = root.querySelector('#bnkProcessImportBtn');
+  const importButton = root.querySelector('#bnkImportNextBtn');
+  let bankStatementConfigureData = null;
+  let bankStatementPreviewData = null;
 
   function bankStatementFileError(file) {
     const extension = file.name.split('.').pop().toLowerCase();
@@ -10953,13 +11287,136 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     const file = fileInput && fileInput.files ? fileInput.files[0] : null;
     const fileError = file ? bankStatementFileError(file) : '';
     const error = message || fileError || (file && !importAccountSelect?.value
-      ? 'Select a bank account before importing.'
+      ? 'Select a bank account before continuing.'
       : '');
     if (validation) {
       validation.textContent = error;
       validation.style.display = error ? 'block' : 'none';
     }
     if (importButton) importButton.disabled = !file || !importAccountSelect?.value || Boolean(error);
+    const account = bankAccounts.find(item => String(item.id) === String(importAccountSelect?.value));
+    const title = root.querySelector('#bnkImportTitle');
+    if (title) title.textContent = account ? `Import Statements for ${account.name}` : 'Import Statement';
+  }
+
+  function setBankStatementStep(step) {
+    root.querySelectorAll('[data-import-step]').forEach(section => {
+      section.hidden = section.dataset.importStep !== step;
+    });
+    root.querySelectorAll('[data-import-indicator]').forEach(indicator => {
+      indicator.classList.toggle('active', indicator.dataset.importIndicator === step);
+    });
+    const validation = root.querySelector('#bnkImportValidation');
+    if (validation) {
+      validation.textContent = '';
+      validation.style.display = 'none';
+    }
+  }
+
+  function getBankStatementFieldMapping() {
+    const mapping = {};
+    root.querySelectorAll('[data-import-mapping]').forEach(select => {
+      mapping[select.dataset.importMapping] = select.value === '' ? null : Number(select.value);
+    });
+    return mapping;
+  }
+
+  function renderBankStatementMapping(data) {
+    bankStatementConfigureData = data;
+    bankStatementMappingSuggestion = data.suggested_mapping || {};
+    const mappingRoot = root.querySelector('#bnkImportMappingFields');
+    const tableHead = root.querySelector('#bnkImportSampleHead');
+    const tableBody = root.querySelector('#bnkImportSampleBody');
+    if (!mappingRoot || !tableHead || !tableBody) return;
+
+    const fields = [
+      ['date', 'Transaction Date*'],
+      ['description', 'Description*'],
+      ['reference', 'Reference Number'],
+      ['deposit', 'Deposit / Credit'],
+      ['withdrawal', 'Withdrawal / Debit'],
+      ['amount', 'Amount'],
+    ];
+    const headers = data.headers || [];
+    mappingRoot.innerHTML = fields.map(([field, label]) => {
+      const suggested = bankStatementMappingSuggestion[field];
+      return `
+        <label class="banking-import-map-field">${label}
+          <select class="in" data-import-mapping="${field}">
+            <option value="">Not mapped</option>
+            ${headers.map((header, index) => `<option value="${index}" ${suggested != null && Number(suggested) === index ? 'selected' : ''}>${esc(header || `Column ${index + 1}`)}</option>`).join('')}
+          </select>
+        </label>
+      `;
+    }).join('');
+    tableHead.innerHTML = `<tr>${headers.map(header => `<th>${esc(header)}</th>`).join('')}</tr>`;
+    tableBody.innerHTML = (data.sample_rows || []).map(row => `
+      <tr>${headers.map((_, index) => `<td>${esc(row[index] || '')}</td>`).join('')}</tr>
+    `).join('') || `<tr><td colspan="${Math.max(1, headers.length)}" style="text-align:center;padding:20px;color:var(--tx-muted);">No statement rows found.</td></tr>`;
+  }
+
+  async function requestBankStatementStage(previewMode, fieldMapping) {
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+    const accountId = importAccountSelect?.value;
+    if (!file || !accountId) throw new Error('Select a bank account and statement file before continuing.');
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('bank_account', accountId);
+    formData.append('encoding', root.querySelector('#bnkImportEncoding')?.value || 'utf-8');
+    formData.append('preview_mode', previewMode);
+    if (fieldMapping) formData.append('field_mapping', JSON.stringify(fieldMapping));
+    return api('banking/statement-import/', { method: 'POST', body: formData });
+  }
+
+  function renderBankStatementPreview(data) {
+    bankStatementPreviewData = data;
+    const summary = root.querySelector('#bnkImportSummary');
+    const tableBody = root.querySelector('#bnkImportPreviewRows');
+    const confirmButton = root.querySelector('#bnkImportConfirmBtn');
+    const truncated = root.querySelector('#bnkImportTruncated');
+    if (summary) {
+      summary.innerHTML = `
+        <span><strong>${Number(data.row_count || 0)}</strong> statement rows</span>
+        <span><strong>${Number(data.valid_count || 0)}</strong> valid</span>
+        <span><strong>${Number(data.duplicate_count || 0)}</strong> possible duplicates (will be skipped)</span>
+        <span><strong>${Number(data.invalid_count || 0)}</strong> invalid</span>
+      `;
+    }
+    if (tableBody) {
+      tableBody.innerHTML = (data.rows || []).map(row => {
+        const invalid = row.errors && row.errors.length;
+        const state = invalid
+          ? `<span class="banking-import-validation-state">${esc(row.errors.join(' '))}</span>`
+          : row.duplicate
+            ? '<span class="banking-import-duplicate-state">Possible duplicate</span>'
+            : '<span>Ready to import</span>';
+        return `
+          <tr class="banking-import-preview-row ${invalid ? 'invalid' : row.duplicate ? 'duplicate' : ''}">
+            <td>${row.row_number}</td><td>${esc(row.date)}</td><td>${esc(row.description)}</td><td>${esc(row.reference)}</td>
+            <td class="r">${esc(row.deposit)}</td><td class="r">${esc(row.withdrawal)}</td><td>${state}</td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--tx-muted);">No transaction rows found.</td></tr>';
+    }
+    if (truncated) {
+      truncated.style.display = data.rows_truncated ? 'block' : 'none';
+      truncated.textContent = data.rows_truncated ? 'Showing the first 100 rows. All rows will be validated again when you confirm the import.' : '';
+    }
+    if (confirmButton) confirmButton.disabled = !data.row_count || Boolean(data.invalid_count);
+  }
+
+  function cancelBankStatementImport() {
+    if (fileInput) fileInput.value = '';
+    bankStatementConfigureData = null;
+    bankStatementPreviewData = null;
+    const uploadPreview = root.querySelector('#bnkUploadPreview');
+    if (uploadPreview) uploadPreview.style.display = 'none';
+    const fileName = root.querySelector('#bnkLoadedFileName');
+    if (fileName) fileName.textContent = '';
+    setBankStatementStep('configure');
+    updateBankStatementImportState();
+    const target = root.dataset.bankingTransactionAccount ? 'all-transactions' : 'dashboard';
+    switchTab(target);
   }
 
   if (fileInput) {
@@ -10975,15 +11432,57 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         if (nameElem) nameElem.innerText = file.name;
         const preview = root.querySelector('#bnkUploadPreview');
         if (preview) preview.style.display = 'flex';
+        bankStatementConfigureData = null;
+        bankStatementPreviewData = null;
       } else {
         const preview = root.querySelector('#bnkUploadPreview');
         if (preview) preview.style.display = 'none';
       }
       updateBankStatementImportState(fileError);
     });
+    const dropZone = root.querySelector('#bnkDropZone');
+    if (dropZone) {
+      dropZone.addEventListener('dragover', event => {
+        event.preventDefault();
+        dropZone.classList.add('is-dragging');
+      });
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('is-dragging'));
+      dropZone.addEventListener('drop', event => {
+        event.preventDefault();
+        dropZone.classList.remove('is-dragging');
+        if (!event.dataTransfer?.files?.length) return;
+        fileInput.files = event.dataTransfer.files;
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
   }
   if (importAccountSelect) {
-    importAccountSelect.addEventListener('change', () => updateBankStatementImportState());
+    importAccountSelect.addEventListener('change', () => {
+      bankStatementConfigureData = null;
+      bankStatementPreviewData = null;
+      updateBankStatementImportState();
+    });
+  }
+  const encodingSearch = root.querySelector('#bnkEncodingSearch');
+  const encodingSelect = root.querySelector('#bnkImportEncoding');
+  if (encodingSearch && encodingSelect) {
+    encodingSearch.addEventListener('input', () => {
+      const query = encodingSearch.value.trim().toLowerCase();
+      Array.from(encodingSelect.options).forEach(option => {
+        option.hidden = Boolean(query && !option.text.toLowerCase().includes(query));
+      });
+    });
+  }
+  const sampleStatementButton = root.querySelector('#bnkDownloadSampleStatement');
+  if (sampleStatementButton) {
+    sampleStatementButton.addEventListener('click', () => {
+      const sample = 'Date,Description,Reference,Deposit,Withdrawal\r\n2026-01-15,Customer payment,UTR-001,1200.00,0.00\r\n2026-01-16,Bank fee,FEE-001,0.00,25.00\r\n';
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([sample], { type: 'text/csv;charset=utf-8' }));
+      link.download = 'convo-bank-statement-sample.csv';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    });
   }
   updateBankStatementImportState();
 

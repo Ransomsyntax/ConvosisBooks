@@ -13,10 +13,21 @@
 | PR-QA-007 | PDF templates | Template/editor regression suite passes | Included in the 24 passing PDF-template and payment integration tests | Pass | `python manage.py test books.test_pdf_templates books.test_invoice_payment_integration --verbosity 1` |
 | PR-QA-008 | Statement email attachments | Customer statement email includes PDF and CSV attachments | Updated assertion verifies both attachment MIME types | Pass | `python manage.py test books.test_phase3_reports --verbosity 1` |
 | PR-QA-009 | Migration lock and reports | Related migration-lock and phase 3 report tests pass | 5 tests passed after updating the attachment assertion | Pass | `python manage.py test books.test_migration_lock books.test_phase3_reports --verbosity 1` |
+| PR-QA-010 | Payment landing route | The route must render the implemented Payments Received page instead of an undefined handler | Implemented an explicit `paymentsReceivedPage` route/page handler | Pass | `node --check` and source-level route validation |
+| PR-QA-010A | Payment landing empty state | Empty state must show the required title, actions, and lifecycle | Empty state implemented with exact text and payment method/lifecycle sections | Implemented / Not browser-verified | `books/static/books/js/pages.js` |
+| PR-QA-011 | Payment listing arrangement | List must use the required Payment #, Reference Number, Customer, Invoice, Amount, and Unused Amount columns | Listing configuration updated to the required columns | Pass | `books/static/books/js/pages.js` |
+| PR-QA-012 | JavaScript syntax | Payments Received scripts must parse successfully | Both `pages.js` and `app.js` passed `node --check` | Pass | JavaScript syntax check |
+| PR-QA-013 | Payment integration | Payment create/edit/status/invoice synchronization flows must pass | 10 targeted integration and invoice-sync tests passed | Pass | `python manage.py test books.test_invoice_payment_integration books.test_invoice_status_sync --verbosity 1` |
+| PR-QA-014 | Django migration state | Model changes must not leave pending migrations | No model migration changes detected | Pass | `python manage.py makemigrations --check --dry-run` |
+| PR-QA-015 | Document numbering | Payment and vendor document numbering suites must pass | Vendor numbering and a Payment Received numbering case returned 400 in the existing suite; investigation remains open | Fail | `python manage.py test books.test_document_numbering` |
 
 ## Files Changed
 
 The complete authorized staged worktree contains 122 changed paths: payment APIs/models/migrations; PDF template rendering, editor UI, tests, and mirrored frontend/static assets; deployment and migration scripts/docs; README/build configuration; and deletion of the `reference_screenshots` archive. The full path-level inventory is available in `git diff --cached --name-status`.
+
+This final UI correction changed:
+- `books/static/books/js/pages.js` — added the Payments Received landing-page handler, required empty state/lifecycle UI, corrected page title, and updated listing and customer-navigation columns.
+- `PAYMENTS_RECEIVED_QA_REPORT.md` — added final syntax, route, integration, migration, and numbering evidence.
 
 ## APIs Modified
 

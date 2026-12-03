@@ -1138,6 +1138,57 @@ function exportTableToCsv(containerEl, filename = 'report.csv') {
   toast('Exported to CSV!', 'ok');
 }
 
+async function paymentsReceivedPage(root) {
+  root.innerHTML = `<div class="bc">Home / Sales</div><div class="hd"><h1>All Received Payments</h1><div class="act"><button class="btn" type="button" data-pr-import><i class="fa-solid fa-file-import"></i> Import Payments</button><button class="btn p" type="button" data-pr-new>+ New</button></div></div><div class="card" style="margin-top:14px"><div class="cb">${spinner}</div></div>`;
+  root.querySelector('[data-pr-new]').addEventListener('click', () => paymentForm('payments-received'));
+  root.querySelector('[data-pr-import]').addEventListener('click', () => openUniversalImportModal('payments-received', 'Payments Received'));
+  try {
+    const result = await api('payments-received/?page=1&page_size=1');
+    if (!root.isConnected) return;
+    if (result.count > 0) {
+      listPage(root, LISTS['payments-received']);
+      return;
+    }
+    root.innerHTML = `<div class="bc">Home / Sales</div><div class="hd"><h1>All Received Payments</h1><div class="act"><button class="btn" type="button" data-pr-import><i class="fa-solid fa-file-import"></i> Import Payments</button><button class="btn p" type="button" data-pr-new>+ New</button></div></div>
+      <div class="card" style="margin-top:14px;padding:24px 20px;">
+        <div style="text-align:center;padding:18px 0 26px;">
+          <div style="font-size:30px;color:#94a3b8;margin-bottom:10px;"><i class="fa-solid fa-wallet"></i></div>
+          <h2 style="margin:0 0 8px;font-size:18px;">No payments received, yet.</h2>
+          <p class="sub" style="margin:0 0 16px;">Payments will be added once your customers pay for their invoices.</p>
+          <button class="btn p" type="button" data-pr-unpaid>Go to Unpaid Invoices</button>
+          <button class="btn" type="button" data-pr-import style="margin-left:8px;"><i class="fa-solid fa-file-import"></i> Import Payments</button>
+        </div>
+        <div style="border-top:1px solid var(--bd);padding-top:20px;">
+          <h3 style="font-size:14px;margin:0 0 16px;">Payment lifecycle</h3>
+          <div style="display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;">
+            ${[['Initial Request','Initial request'],['Reminder 1','Reminder 1'],['Reminder 2','Reminder 2'],['Reminder N','Reminder N']].map((item, index) => `${index ? '<span class="sub">&rarr;</span>' : ''}<span class="btn" style="cursor:default;">${esc(item[0])}</span>`).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:24px;">
+            <div>
+              <h4 style="font-size:13px;margin:0 0 8px;">Payment methods</h4>
+              <p class="sub" style="margin:0;">PayPal · Credit Card · Bank · Manual / Offline</p>
+            </div>
+            <div>
+              <h4 style="font-size:13px;margin:0 0 8px;">Paid Through Client Portal</h4>
+              <p class="sub" style="margin:0;">Automatic recurring invoice charges and online payment gateway receipts.</p>
+            </div>
+          </div>
+          <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--bd);">
+            <p class="sub" style="margin:0 0 6px;">Automatic recurring invoice charges are processed through your configured payment gateway.</p>
+            <p class="sub" style="margin:0 0 6px;">Configure payment gateways to accept online payments from customers.</p>
+            <p class="sub" style="margin:0 0 6px;">Record offline bank, cash, cheque or card payments manually.</p>
+            <p class="sub" style="margin:0;">Send payment receipts to customers by email or SMS after recording a payment.</p>
+          </div>
+        </div>
+      </div>`;
+    root.querySelector('[data-pr-new]').addEventListener('click', () => paymentForm('payments-received'));
+    root.querySelectorAll('[data-pr-import]').forEach(button => button.addEventListener('click', () => openUniversalImportModal('payments-received', 'Payments Received')));
+    root.querySelector('[data-pr-unpaid]').addEventListener('click', () => { location.hash = '#/sales/invoices?status=unpaid'; });
+  } catch (error) {
+    if (root.isConnected) root.innerHTML = errBox(error.message, true);
+  }
+}
+
 function listPage(root, cfg) {
   const st = { q: '', page: 1, size: 10, ordering: cfg.ordering || '', f: {} };
   let cache = {};
@@ -2014,11 +2065,21 @@ const LISTS = {
     onAction: (a, r) => a === 'view' ? docMasterDetail($('#pg'), 'bills', r.id) : a === 'edit' ? docMasterDetail($('#pg'), 'bills', r.id, true) : null,
   },
   'payments-received': {
-    api: 'payments-received', title: 'Payments Received', bc: 'Sales', newLabel: 'Record payment', onNew: () => paymentForm('payments-received'), ordering: '-date', empty: 'No payments recorded yet.',
-    cols: [{ h: 'Date', s: 'date', f: r => fd(r.date) }, { h: 'Receipt#', s: 'number', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.number)}</button>` }, { h: 'Customer', f: r => esc(r.party) }, { h: 'Mode', f: r => esc(r.mode_label) }, { h: 'Reference', f: r => esc(r.reference || '—') }, { h: 'Amount', s: 'amount', ...money(r => inr(r.amount)) }, { h: 'Unapplied', ...money(r => inr(r.unapplied)) }],
+    api: 'payments-received', title: 'All Received Payments', bc: 'Sales', newLabel: 'New', onNew: () => paymentForm('payments-received'), ordering: '-date', empty: 'No payments received, yet.',
+    cols: [
+      { h: 'Date', s: 'date', f: r => fd(r.date) },
+      { h: 'Payment #', s: 'number', f: r => `<button class="lk" type="button" data-act="view" data-id="${r.id}">${esc(r.number)}</button>` },
+      { h: 'Reference Number', f: r => esc(r.reference || '—') },
+      { h: 'Customer Name', f: r => `<button class="lk" type="button" data-party="${r.customer_id || r.party_id}" data-act="customer">${esc(r.party)}</button>` },
+      { h: 'Invoice #', f: r => esc(r.invoice_number || '—') },
+      { h: 'Mode', f: r => esc(r.mode_label) },
+      { h: 'Amount', s: 'amount', ...money(r => inr(r.amount)) },
+      { h: 'Unused Amount', ...money(r => inr(r.unapplied)) }
+    ],
     actions: r => r.status === 'void' ? [['view', 'View']] : [['view', 'View'], ['edit', 'Edit'], ['void', 'Void Payment']],
     onAction: async (a, r) => {
       if (a === 'view') return paymentDetail('payments-received', r.id);
+      if (a === 'customer') return partyDetail('customers', r.customer_id || r.party_id);
       if (a === 'edit') return paymentForm('payments-received', r);
       if (a === 'void') {
         const conf = await confirmBox({
@@ -13981,6 +14042,7 @@ window.chartOfAccountsPage = chartOfAccountsPage;
 if (typeof window !== 'undefined') {
   window.partyDetail = partyDetail;
   window.listPage = listPage;
+  window.paymentsReceivedPage = paymentsReceivedPage;
   window.docMasterDetail = docMasterDetail;
   window.docDetail = docDetail;
   window.renderBankingModule = renderBankingModule;

@@ -7223,6 +7223,7 @@ class BankTransactionResource(Resource):
             'balance': o.balance,
             'status': o.status,
             'is_cleared': o.is_cleared,
+            'cleared_date': o.cleared_date,
             'category_account_id': o.category_account_id,
             'category_account_name': o.category_account.name if o.category_account else '',
             'matched_entity_type': o.matched_entity_type,
@@ -15927,6 +15928,36 @@ def bank_statement_download_view(request, pk):
 def banking_match_suggestions_view(request, txn_id):
     matches = services.get_advanced_bank_match_suggestions(txn_id)
     return j(matches)
+
+@api_view
+def banking_bulk_match_suggestions_view(request):
+    if request.method != 'POST':
+        raise ApiError(405, 'Method not allowed.')
+    raw_ids = body(request).get('transaction_ids')
+    if not isinstance(raw_ids, list) or len(raw_ids) > 100:
+        raise ApiError(400, 'Provide a list of up to 100 transaction IDs.')
+    try:
+        transaction_ids = [int(value) for value in raw_ids]
+    except (TypeError, ValueError):
+        raise ApiError(400, 'One or more transaction IDs are invalid.')
+    if any(value <= 0 for value in transaction_ids) or len(transaction_ids) != len(set(transaction_ids)):
+        raise ApiError(400, 'Transaction IDs must be positive and unique.')
+
+    organization = get_user_org(request.user, request)
+    if not organization:
+        raise ApiError(403, 'An organization is required to load match suggestions.')
+    transactions = list(BankTransaction.objects.filter(
+        organization=organization,
+        pk__in=transaction_ids,
+    ))
+    if len(transactions) != len(transaction_ids):
+        raise ApiError(404, 'One or more transactions were not found.')
+
+    suggestions_by_transaction = {
+        str(transaction.pk): services.get_advanced_bank_match_suggestions(transaction.pk)
+        for transaction in transactions
+    }
+    return j({'suggestions_by_transaction': suggestions_by_transaction})
 
 @api_view
 @role_required(UserProfile.ADMIN, UserProfile.ACCOUNTANT)

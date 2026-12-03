@@ -47,6 +47,7 @@ urlpatterns = [
     path('banking/rules/', api.banking_rules_view),
     path('banking/rules/<int:pk>/', api.banking_rules_detail_view),
     path('banking/rollback/<int:batch_id>/', api.banking_rollback_view),
+    path('banking/match-suggestions/bulk/', api.banking_bulk_match_suggestions_view),
     path('banking/match-suggestions/<int:txn_id>/', api.banking_match_suggestions_view),
     path('banking/match/<int:txn_id>/', api.banking_match_action_view),
     path('banking/unmatch/<int:txn_id>/', api.banking_unmatch_action_view),

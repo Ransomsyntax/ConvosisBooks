@@ -6824,6 +6824,30 @@ def get_monthly_cashflow_report(org=None, bank_account_id=None, start_date=None,
     }
 
 def get_bank_dashboard_summary(bank_account_id=None, org=None):
+    cash_in_hand = Decimal('0.00')
+    if org:
+        bank_gl_account_ids = BankAccount.objects.filter(
+            organization=org,
+            gl_account__isnull=False,
+        ).values_list('gl_account_id', flat=True)
+        cash_account_ids = Account.objects.filter(
+            organization=org,
+            account_type=Account.ASSET,
+        ).filter(
+            Q(name__icontains='cash') | Q(sub_type__icontains='cash')
+        ).exclude(
+            pk__in=bank_gl_account_ids
+        ).values_list('pk', flat=True)
+        cash_totals = JournalItem.objects.filter(
+            account_id__in=cash_account_ids,
+            journal__organization=org,
+            journal__status='published',
+        ).aggregate(
+            debits=Sum('debit'),
+            credits=Sum('credit'),
+        )
+        cash_in_hand = (cash_totals['debits'] or Decimal('0.00')) - (cash_totals['credits'] or Decimal('0.00'))
+
     acc = None
     if bank_account_id:
         acc = BankAccount.objects.filter(pk=bank_account_id)
@@ -6838,6 +6862,7 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
             'counts': {'all': 0, 'uncategorized': 0, 'matched': 0, 'categorized': 0, 'manually_added': 0, 'excluded': 0},
             'total_books_balance': '0.00',
             'total_bank_balance': '0.00',
+            'cash_in_hand': format(cash_in_hand, '.2f'),
             'total_unrec_count': 0,
             'accounts': [],
             'all_accounts': [],
@@ -6855,7 +6880,7 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
 
     masked = f"xxxx{acc.account_number[-4:] if len(acc.account_number) >= 4 else acc.account_number}"
     today = timezone.localdate()
-    feed_last_fetched = acc.last_feed_date.strftime('%d/%m/%Y') if acc.last_feed_date else today.strftime('%d/%m/%Y')
+    feed_last_fetched = acc.last_feed_date.strftime('%d/%m/%Y') if acc.last_feed_date else ''
 
     all_active = BankAccount.objects.filter(active=True)
     if org:
@@ -6884,7 +6909,7 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
             'unrec_count': a_unrec,
             'account_type': a.account_type,
             'currency': a.currency,
-            'last_feed_date': a.last_feed_date.strftime('%d/%m/%Y') if a.last_feed_date else '20/10/2026'
+            'last_feed_date': a.last_feed_date.strftime('%d/%m/%Y') if a.last_feed_date else ''
         })
 
     recent_txns_qs = BankTransaction.objects.all()
@@ -6919,7 +6944,7 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
             'branch_name': acc.branch_name or 'HO Kottayam',
             'amount_in_books': str(acc.current_balance),
             'amount_in_bank': str(acc.bank_balance if acc.bank_balance != 0 else acc.current_balance),
-            'last_feed_date': acc.last_feed_date.strftime('%d/%m/%Y') if acc.last_feed_date else '20/10/2026',
+            'last_feed_date': acc.last_feed_date.strftime('%d/%m/%Y') if acc.last_feed_date else '',
             'feed_last_fetched': feed_last_fetched,
         },
         'counts': {
@@ -6932,6 +6957,7 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
         },
         'total_books_balance': str(total_books_balance),
         'total_bank_balance': str(total_bank_balance),
+        'cash_in_hand': format(cash_in_hand, '.2f'),
         'total_unrec_count': total_unrec_count,
         'accounts': all_accs,
         'all_accounts': all_accs,
@@ -7461,25 +7487,84 @@ def complete_bank_reconciliation(data, user=None):
     if not acc:
         raise ApiError(404, 'Bank account not found.')
 
-    stmt_date = data.get('statement_date') or timezone.localdate()
-    check_transaction_lock(stmt_date)
-    ending_bal = Decimal(str(data.get('statement_ending_balance', 0)))
+    raw_stmt_date = data.get('statement_date') or timezone.localdate()
+    try:
+        stmt_date = raw_stmt_date if isinstance(raw_stmt_date, date) else date.fromisoformat(str(raw_stmt_date))
+    except (TypeError, ValueError):
+        raise ApiError(400, 'Enter a valid statement ending date.')
+    check_transaction_lock(stmt_date, org=acc.organization)
+    if acc.last_reconciled_date and stmt_date < acc.last_reconciled_date:
+        raise ApiError(400, 'Statement ending date cannot be earlier than the last completed reconciliation.')
+
+    raw_ending_balance = data.get('statement_ending_balance')
+    if raw_ending_balance is None or str(raw_ending_balance).strip() == '':
+        raise ApiError(400, 'Enter the statement ending balance.')
+    try:
+        ending_bal = Decimal(str(raw_ending_balance).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        raise ApiError(400, 'Enter a valid statement ending balance.')
+    if not ending_bal.is_finite():
+        raise ApiError(400, 'Enter a valid statement ending balance.')
+
     cleared_ids = data.get('cleared_transaction_ids', [])
-    notes = data.get('notes', '')
+    if not isinstance(cleared_ids, list):
+        raise ApiError(400, 'Cleared transaction IDs must be a list.')
+    try:
+        cleared_ids = [int(value) for value in cleared_ids]
+    except (TypeError, ValueError):
+        raise ApiError(400, 'One or more selected transactions are invalid.')
+    if any(value <= 0 for value in cleared_ids):
+        raise ApiError(400, 'One or more selected transactions are invalid.')
+    if len(cleared_ids) != len(set(cleared_ids)):
+        raise ApiError(400, 'A transaction can only be selected once.')
+    notes = str(data.get('notes') or '')
 
     cleared_txns = list(BankTransaction.objects.select_for_update().filter(bank_account=acc, pk__in=cleared_ids))
+    if len(cleared_txns) != len(cleared_ids):
+        raise ApiError(400, 'One or more selected transactions do not belong to this bank account.')
     already_reconciled = [t.id for t in cleared_txns if t.status == 'reconciled']
     if already_reconciled:
         raise ApiError(409, f"One or more transactions ({already_reconciled}) have already been reconciled by another session.")
+    if any(t.status == 'excluded' or t.is_cleared for t in cleared_txns):
+        raise ApiError(409, 'Excluded or already-cleared transactions cannot be reconciled.')
+    if any(t.date and t.date > stmt_date for t in cleared_txns):
+        raise ApiError(400, 'Transactions dated after the statement ending date cannot be cleared.')
+    for txn in cleared_txns:
+        check_transaction_lock(txn.date, org=acc.organization)
 
+    opening_balance = acc.opening_balance
+    if acc.opening_balance_date and acc.opening_balance_date > stmt_date:
+        opening_balance = Decimal('0.00')
     cleared_dep = sum((t.deposit for t in cleared_txns), Decimal('0.00'))
     cleared_wd = sum((t.withdrawal for t in cleared_txns), Decimal('0.00'))
-    cleared_bal = acc.opening_balance + cleared_dep - cleared_wd
+    previous_cleared_totals = BankTransaction.objects.filter(
+        bank_account=acc,
+        is_cleared=True,
+        cleared_date__lte=stmt_date,
+    ).exclude(status='excluded').aggregate(
+        deposits=Sum('deposit'),
+        withdrawals=Sum('withdrawal'),
+    )
+    cleared_bal = (
+        opening_balance
+        + (previous_cleared_totals['deposits'] or Decimal('0.00'))
+        - (previous_cleared_totals['withdrawals'] or Decimal('0.00'))
+        + cleared_dep
+        - cleared_wd
+    )
+    book_totals = BankTransaction.objects.filter(
+        bank_account=acc,
+        date__lte=stmt_date,
+    ).exclude(status='excluded').aggregate(
+        deposits=Sum('deposit'),
+        withdrawals=Sum('withdrawal'),
+    )
+    book_bal = opening_balance + (book_totals['deposits'] or Decimal('0.00')) - (book_totals['withdrawals'] or Decimal('0.00'))
     diff = ending_bal - cleared_bal
     if abs(diff) > Decimal('0.01'):
         raise ApiError(409, f'Reconciliation cannot be completed while the difference is ₹{diff}.')
 
-    BankTransaction.objects.filter(bank_account=acc, pk__in=cleared_ids).update(
+    BankTransaction.objects.filter(bank_account=acc, pk__in=[t.pk for t in cleared_txns]).update(
         is_cleared=True, cleared_date=stmt_date, status='reconciled'
     )
 
@@ -7493,9 +7578,9 @@ def complete_bank_reconciliation(data, user=None):
         cleared_deposits=cleared_dep,
         cleared_withdrawals=cleared_wd,
         cleared_balance=cleared_bal,
-        book_balance=acc.current_balance,
+        book_balance=book_bal,
         difference=diff,
-        cleared_count=len(cleared_ids),
+        cleared_count=len(cleared_txns),
         status='completed',
         notes=notes,
         created_by=user if getattr(user, 'pk', None) else None
@@ -7506,13 +7591,13 @@ def complete_bank_reconciliation(data, user=None):
     acc.last_reconciled_date = stmt_date
     acc.save(update_fields=['bank_balance', 'last_feed_date', 'last_reconciled_date'])
 
-    log_audit(user, 'reconcile', 'BankReconciliation', rec.pk, f"Completed reconciliation {rec.reconciliation_number} for {acc.name}: cleared {len(cleared_ids)} transactions, ending balance ₹{ending_bal}")
+    log_audit(user, 'reconcile', 'BankReconciliation', rec.pk, f"Completed reconciliation {rec.reconciliation_number} for {acc.name}: cleared {len(cleared_txns)} transactions, ending balance ₹{ending_bal}")
     return {
         'id': rec.pk,
         'number': rec.reconciliation_number,
         'status': 'completed',
         'difference': str(diff),
-        'cleared_count': len(cleared_ids),
+        'cleared_count': len(cleared_txns),
         'message': f"Reconciliation {rec.reconciliation_number} completed."
     }
 

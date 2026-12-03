@@ -945,6 +945,34 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         self.assertEqual(transactions.count(), 2)
         self.assertTrue(all(txn.organization == self.org for txn in transactions))
 
+    def test_bank_dashboard_summary_calculates_cash_balance_from_cash_ledger(self):
+        petty_cash = Account.objects.create(
+            organization=self.org,
+            code='1015',
+            name='Petty Cash',
+            account_type=Account.ASSET,
+        )
+        journal = Journal.objects.create(
+            organization=self.org,
+            number='CASH-LEDGER-001',
+            date=timezone.localdate(),
+            entry_type='manual',
+        )
+        JournalItem.objects.create(journal=journal, account=petty_cash, debit=Decimal('500.00'))
+        JournalItem.objects.create(journal=journal, account=self.gl_sales, credit=Decimal('500.00'))
+        cash_payment = Journal.objects.create(
+            organization=self.org,
+            number='CASH-LEDGER-002',
+            date=timezone.localdate(),
+            entry_type='manual',
+        )
+        JournalItem.objects.create(journal=cash_payment, account=self.gl_exp, debit=Decimal('100.00'))
+        JournalItem.objects.create(journal=cash_payment, account=petty_cash, credit=Decimal('100.00'))
+
+        summary = services.get_bank_dashboard_summary(org=self.org)
+
+        self.assertEqual(summary['cash_in_hand'], '400.00')
+
     def test_complete_bank_reconciliation(self):
         today = timezone.localdate()
         txn = BankTransaction.objects.create(
@@ -967,6 +995,9 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         }
         res = services.complete_bank_reconciliation(rec_data, user=self.admin_user)
         self.assertEqual(res['status'], 'completed')
+        reconciliation = BankReconciliation.objects.get(pk=res['id'])
+        self.assertEqual(reconciliation.book_balance, Decimal('275000.00'))
+        self.assertEqual(reconciliation.cleared_count, 1)
 
         txn.refresh_from_db()
         self.assertEqual(txn.status, 'reconciled')
@@ -996,6 +1027,162 @@ class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
         self.assertEqual(ctx.exception.status, 409)
         txn.refresh_from_db()
         self.assertNotEqual(txn.status, 'reconciled')
+
+    def test_bank_reconciliation_rejects_transaction_after_statement_date(self):
+        today = timezone.localdate()
+        txn = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=today + timedelta(days=1),
+            description='Future deposit',
+            deposit=Decimal('100.00'),
+            withdrawal=Decimal('0.00'),
+            status='unmatched',
+        )
+
+        with self.assertRaises(services.ApiError) as ctx:
+            services.complete_bank_reconciliation({
+                'bank_account_id': self.bank_hdfc.pk,
+                'statement_date': str(today),
+                'statement_ending_balance': '250100.00',
+                'cleared_transaction_ids': [txn.pk],
+            }, user=self.admin_user)
+
+        self.assertEqual(ctx.exception.status, 400)
+        txn.refresh_from_db()
+        self.assertNotEqual(txn.status, 'reconciled')
+
+    def test_bank_reconciliation_rejects_transaction_from_another_account(self):
+        today = timezone.localdate()
+        txn = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_icici,
+            date=today,
+            description='Other account deposit',
+            deposit=Decimal('100.00'),
+            withdrawal=Decimal('0.00'),
+            status='unmatched',
+        )
+
+        with self.assertRaises(services.ApiError) as ctx:
+            services.complete_bank_reconciliation({
+                'bank_account_id': self.bank_hdfc.pk,
+                'statement_date': str(today),
+                'statement_ending_balance': '250000.00',
+                'cleared_transaction_ids': [txn.pk],
+            }, user=self.admin_user)
+
+        self.assertEqual(ctx.exception.status, 400)
+        txn.refresh_from_db()
+        self.assertNotEqual(txn.status, 'reconciled')
+
+    def test_bank_reconciliation_rejects_duplicate_transaction_ids(self):
+        today = timezone.localdate()
+        txn = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=today,
+            description='Duplicate selection deposit',
+            deposit=Decimal('100.00'),
+            withdrawal=Decimal('0.00'),
+            status='unmatched',
+        )
+
+        with self.assertRaises(services.ApiError) as ctx:
+            services.complete_bank_reconciliation({
+                'bank_account_id': self.bank_hdfc.pk,
+                'statement_date': str(today),
+                'statement_ending_balance': '250100.00',
+                'cleared_transaction_ids': [txn.pk, txn.pk],
+            }, user=self.admin_user)
+
+        self.assertEqual(ctx.exception.status, 400)
+        txn.refresh_from_db()
+        self.assertNotEqual(txn.status, 'reconciled')
+
+    def test_bulk_bank_match_suggestions_are_scoped_to_the_current_organization(self):
+        self.client.force_login(self.admin_user)
+        own_transaction = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=timezone.localdate(),
+            description='Own organization receipt',
+            deposit=Decimal('25.00'),
+            withdrawal=Decimal('0.00'),
+            status='unmatched',
+        )
+        other_org = Organization.objects.create(name='Other Banking Organization')
+        other_account = BankAccount.objects.create(
+            organization=other_org,
+            name='Other Organization Account',
+            bank_name='Other Bank',
+            account_number='OTHER-1234',
+            account_type='current',
+        )
+        other_transaction = BankTransaction.objects.create(
+            organization=other_org,
+            bank_account=other_account,
+            date=timezone.localdate(),
+            description='Other organization receipt',
+            deposit=Decimal('25.00'),
+            withdrawal=Decimal('0.00'),
+            status='unmatched',
+        )
+
+        response = self.client.post(
+            '/api/banking/match-suggestions/bulk/',
+            data=json.dumps({'transaction_ids': [own_transaction.pk]}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn(str(own_transaction.pk), response.json()['suggestions_by_transaction'])
+
+        foreign_response = self.client.post(
+            '/api/banking/match-suggestions/bulk/',
+            data=json.dumps({'transaction_ids': [other_transaction.pk]}),
+            content_type='application/json',
+        )
+        self.assertEqual(foreign_response.status_code, 404)
+
+    def test_bank_reconciliation_carries_forward_previously_cleared_transactions(self):
+        today = timezone.localdate()
+        first_date = today - timedelta(days=2)
+        second_date = today - timedelta(days=1)
+        first_txn = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=first_date,
+            description='First statement deposit',
+            deposit=Decimal('100.00'),
+            withdrawal=Decimal('0.00'),
+            status='unmatched',
+        )
+        services.complete_bank_reconciliation({
+            'bank_account_id': self.bank_hdfc.pk,
+            'statement_date': str(first_date),
+            'statement_ending_balance': '250100.00',
+            'cleared_transaction_ids': [first_txn.pk],
+        }, user=self.admin_user)
+
+        second_txn = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=second_date,
+            description='Second statement withdrawal',
+            deposit=Decimal('0.00'),
+            withdrawal=Decimal('50.00'),
+            status='unmatched',
+        )
+        result = services.complete_bank_reconciliation({
+            'bank_account_id': self.bank_hdfc.pk,
+            'statement_date': str(second_date),
+            'statement_ending_balance': '250050.00',
+            'cleared_transaction_ids': [second_txn.pk],
+        }, user=self.admin_user)
+
+        reconciliation = BankReconciliation.objects.get(pk=result['id'])
+        self.assertEqual(reconciliation.cleared_balance, Decimal('250050.00'))
+        self.assertEqual(reconciliation.book_balance, Decimal('250050.00'))
 
     def test_split_categorization_posts_balanced_journal(self):
         txn = BankTransaction.objects.create(

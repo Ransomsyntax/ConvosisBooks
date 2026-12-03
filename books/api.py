@@ -4537,6 +4537,7 @@ class PaymentReceivedResource(PaymentResource):
             payload.setdefault('income_tds', existing.income_tds)
             payload.setdefault('tax_name', existing.tax_name)
             payload.setdefault('place_of_supply', existing.place_of_supply)
+            payload.setdefault('description_of_supply', existing.description_of_supply)
             payload.setdefault('branch', existing.branch)
             payload.setdefault('business_location_id', existing.business_location_id)
             payload.setdefault('reference', existing.reference)
@@ -4579,6 +4580,7 @@ class PaymentReceivedResource(PaymentResource):
             c.text('place_of_supply', max_len=80, default='') or
             (customer.place_of_supply or customer.state if customer else ''),
         ).strip()
+        description_of_supply = c.text('description_of_supply', max_len=2000)
         branch = c.text('branch', max_len=120)
         business_location_id = c.integer('business_location_id', lo=1)
         business_location = BusinessLocation.objects.filter(
@@ -4645,6 +4647,7 @@ class PaymentReceivedResource(PaymentResource):
             'bank_charges': q2(bank_charges), 'mode': mode,
             'bank_account': bank_account, 'reference': reference, 'notes': notes,
             'place_of_supply': place_of_supply, 'branch': branch,
+            'description_of_supply': description_of_supply,
             'business_location': business_location, 'income_tds': income_tds,
             'tax_name': tax_name, 'tax_type': (tax or {}).get('type', ''),
             'tax_rate': q2((tax or {}).get('rate', 0)),
@@ -4875,6 +4878,7 @@ class PaymentReceivedResource(PaymentResource):
                 tds_amount=tds_amount, tax_name=parsed['tax_name'],
                 tax_type=parsed['tax_type'], tax_rate=parsed['tax_rate'],
                 tax_amount=tax_amount, place_of_supply=parsed['place_of_supply'],
+                description_of_supply=parsed['description_of_supply'],
                 branch=parsed['branch'], business_location=parsed['business_location'],
                 transaction_series=allocation.series.name if allocation else (
                     (data.get('transaction_series') or data.get('series') or '').strip()
@@ -4994,6 +4998,7 @@ class PaymentReceivedResource(PaymentResource):
             pay.tax_rate = parsed['tax_rate']
             pay.tax_amount = tax_amount
             pay.place_of_supply = parsed['place_of_supply']
+            pay.description_of_supply = parsed['description_of_supply']
             pay.branch = parsed['branch']
             pay.business_location = parsed['business_location']
             if selected_series:
@@ -5053,6 +5058,7 @@ class PaymentReceivedResource(PaymentResource):
             'tds_amount': tds_amount, 'tax_name': o.tax_name,
             'tax_type': o.tax_type, 'tax_rate': o.tax_rate, 'tax_amount': tax_amount,
             'place_of_supply': o.place_of_supply, 'branch': o.branch,
+            'description_of_supply': o.description_of_supply,
             'transaction_series': o.transaction_series,
             'business_location_id': o.business_location_id,
             'business_location_name': o.business_location.name if o.business_location else '',

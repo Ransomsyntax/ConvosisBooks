@@ -316,6 +316,7 @@ class InvoicePaymentIntegrationTests(TestCase):
             'status': 'draft',
             'tax_name': 'GST18',
             'place_of_supply': 'Kerala',
+            'description_of_supply': 'Advance for the annual service contract',
             'custom_fields_data': {'advance_reviewed': True},
             'attachments': [{
                 'filename': 'advance-proof.txt',
@@ -331,10 +332,15 @@ class InvoicePaymentIntegrationTests(TestCase):
         draft = PaymentReceived.objects.get(pk=draft_response.json()['id'])
         self.assertEqual(draft.status, 'draft')
         self.assertEqual(draft.tax_amount, Decimal('180.00'))
+        self.assertEqual(draft.description_of_supply, 'Advance for the annual service contract')
         self.assertIs(draft.custom_fields_data['advance_reviewed'], True)
         detail_response = self.client.get(f'/api/payments-received/{draft.id}/')
         self.assertEqual(detail_response.status_code, 200)
         self.assertEqual(detail_response.json()['attachments'][0]['filename'], 'advance-proof.txt')
+        self.assertEqual(
+            detail_response.json()['description_of_supply'],
+            'Advance for the annual service contract',
+        )
 
         hide_response = self.client.patch(
             f'/api/custom-fields/{custom_field.pk}/',
@@ -354,6 +360,7 @@ class InvoicePaymentIntegrationTests(TestCase):
         self.assertEqual(update_response.status_code, 200, update_response.content)
         draft.refresh_from_db()
         self.assertEqual(draft.notes, 'Reviewed advance')
+        self.assertEqual(draft.description_of_supply, 'Advance for the annual service contract')
         self.assertIs(draft.custom_fields_data['advance_reviewed'], True)
         show_response = self.client.patch(
             f'/api/custom-fields/{custom_field.pk}/',

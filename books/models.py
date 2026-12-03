@@ -469,6 +469,7 @@ class PaymentReceived(Payment):
     tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
     tax_amount = models.DecimalField(default=Decimal('0.00'), **MONEY)
     place_of_supply = models.CharField(max_length=80, blank=True, default='')
+    description_of_supply = models.TextField(blank=True, default='')
     branch = models.CharField(max_length=120, blank=True, default='')
     transaction_series = models.CharField(max_length=120, blank=True, default='')
     custom_fields_data = models.JSONField(default=dict, blank=True)

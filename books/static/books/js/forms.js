@@ -6414,7 +6414,7 @@ async function paymentReceivedForm(pre = {}) {
     numberPreview = await api(`lookup/next-payment-received-number/?${locationParams}`)
       .catch(() => numberPreview);
   }
-  const paySeries = (data && data.transaction_series) || (activeSeries.find(s => s.is_default)?.name || activeSeries[0].name);
+  const paySeries = (data && data.transaction_series) || activeSeries.find(s => s.is_default)?.name || activeSeries[0]?.name || '';
   let customers = Array.isArray(customersResponse) ? customersResponse : (customersResponse.results || []);
   const customFields = Array.isArray(customResponse) ? customResponse : (customResponse.results || []);
   const customerId = data.customer_id || data.customer || data.party_id || data.party || '';
@@ -6476,8 +6476,8 @@ async function paymentReceivedForm(pre = {}) {
     });
   }).join('');
 
-  formModal({
-    title: payId ? `Edit draft receipt ${data.number || ''}` : 'New Payment Received',
+  const paymentModal = formModal({
+    title: payId ? `Edit Payment Received ${data.number || ''}` : 'New Payment Received',
     wide: true,
     actions: [
       { label: 'Save as Draft', value: 'draft' },
@@ -6485,297 +6485,281 @@ async function paymentReceivedForm(pre = {}) {
     ],
     body: `
       <style>
-        .pay-three-cards-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 20px;
-          margin-bottom: 24px;
-        }
-        @media (max-width: 1024px) {
-          .pay-three-cards-grid {
-            grid-template-columns: 1fr;
-            gap: 16px;
-          }
-        }
-        .pay-card {
-          background: #ffffff;
-          border: 1px solid #e2e8f0;
-          border-radius: 12px;
-          padding: 20px;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.04);
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-          box-sizing: border-box;
-        }
-        [data-theme="dark"] .pay-card {
-          background: #1e293b;
-          border-color: #334155;
-        }
-        .pay-card-heading {
-          font-size: 14px;
-          font-weight: 700;
-          color: #0284c7;
-          margin: 0 0 4px 0;
-          padding-bottom: 8px;
-          border-bottom: 1px solid #f1f5f9;
-          letter-spacing: -0.01em;
-        }
-        [data-theme="dark"] .pay-card-heading {
-          color: #38bdf8;
-          border-bottom-color: #334155;
-        }
-        .pay-card-field {
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
-        }
-        .pay-card-label {
-          font-size: 12.5px;
-          font-weight: 600;
-          color: #334155;
-          margin: 0;
-          line-height: 1.2;
-        }
-        [data-theme="dark"] .pay-card-label {
-          color: #cbd5e1;
-        }
-        .pay-card-label.required::after {
-          content: ' *';
-          color: #ef4444;
-        }
-        .customer-select-outer {
-          margin-bottom: 24px;
-          width: 50%;
-          min-width: 320px;
-          max-width: 100%;
-          box-sizing: border-box;
-        }
-        @media (max-width: 768px) {
-          .customer-select-outer {
-            width: 100% !important;
-            max-width: 100% !important;
-          }
-        }
-        .customer-select-outer-label {
-          font-size: 13px;
-          font-weight: 600;
-          color: #ef4444;
-          display: block;
-          margin-bottom: 8px;
-          line-height: 1.2;
-        }
-        .customer-select-outer .in {
-          border-radius: 8px !important;
-          border: 1px solid #e2e8f0 !important;
-          height: 38px !important;
-          font-size: 13px !important;
-          color: #0f172a !important;
-          background: #ffffff !important;
-          box-shadow: none !important;
-        }
-        [data-theme="dark"] .customer-select-outer .in {
-          background: #0f172a !important;
-          border-color: #334155 !important;
-          color: #f8fafc !important;
-        }
-        [data-theme="dark"] .customer-select-outer-label {
-          color: #f87171 !important;
+        .payment-received-form-view .on-screen-form-header { display: none; }
+        .payment-received-form-view .on-screen-form-body-wrap { max-width: none; padding: 0 0 28px; }
+        .payment-received-form-view .on-screen-form-content { padding: 0; }
+        .payment-received-form-view .on-screen-sticky-footer { justify-content: flex-start; padding: 12px 24px; }
+        .pr-form-tabs { position: sticky; top: 0; z-index: 20; display: flex; align-items: stretch; min-height: 82px; padding: 0 24px; background: var(--surface-glass-solid,#fff); border-bottom: 1px solid var(--bd-glass,#e2e8f0); }
+        .pr-form-tab { position: relative; display: inline-flex; align-items: center; padding: 0 20px; border: 0; background: transparent; color: var(--tx2,#64748b); font-size: 17px; cursor: pointer; }
+        .pr-form-tab[aria-pressed="true"] { color: var(--tx,#0f172a); font-weight: 600; }
+        .pr-form-tab[aria-pressed="true"]::after { position: absolute; right: 20px; bottom: 0; left: 20px; height: 3px; background: var(--accent,#3b82f6); border-radius: 3px 3px 0 0; content: ""; }
+        .pr-form-close { margin-left: auto; align-self: center; border: 0; background: transparent; color: var(--tx-muted,#64748b); font-size: 27px; cursor: pointer; line-height: 1; }
+        .pr-form-customer { display: grid; grid-template-columns: 205px minmax(280px,525px) minmax(190px,1fr); gap: 20px; align-items: start; padding: 32px 28px 30px; background: var(--surface-glass-subtle,#f8fafc); border-bottom: 1px solid var(--bd-glass,#e2e8f0); }
+        .pr-advance-customer-info { grid-column: 1 / -1; display: none; }
+        .pr-advance-customer-row { display: grid; grid-template-columns: 205px minmax(280px,525px); gap: 20px; align-items: center; }
+        .pr-form-label { padding-top: 11px; color: var(--tx,#334155); font-size: 13px; font-weight: 500; }
+        .pr-form-label.required { color: #ef4444; }
+        .pr-form-control { min-width: 0; max-width: 525px; }
+        .pr-form-control > .in, .pr-form-control .in { width: 100%; height: 42px; box-sizing: border-box; }
+        .pr-customer-select { display: flex; gap: 8px; align-items: center; }
+        .pr-customer-select select { min-width: 0; flex: 1; }
+        .pr-pan-row { margin-top: 9px; font-size: 13px; }
+        .pr-link { padding: 0; border: 0; background: none; color: var(--accent,#2563eb); cursor: pointer; font: inherit; }
+        .pr-customer-details { justify-self: end; min-width: 250px; margin-top: 4px; padding: 13px 15px; text-align: left; }
+        .pr-fields { padding: 20px 28px 4px; }
+        .pr-field-row { display: grid; grid-template-columns: 205px minmax(280px,525px); gap: 20px; align-items: center; margin-bottom: 10px; min-height: 48px; }
+        .pr-field-row .pr-form-label { padding-top: 0; }
+        .pr-field-row .in { width: 100%; height: 42px; box-sizing: border-box; }
+        .pr-field-row textarea.in { height: auto; min-height: 68px; }
+        .pr-money-input { display: flex; align-items: stretch; }
+        .pr-money-input > span { display: grid; place-items: center; min-width: 50px; border: 1px solid var(--bd,#cbd5e1); border-right: 0; border-radius: 6px 0 0 6px; background: var(--surface-glass-subtle,#f8fafc); color: var(--tx2,#64748b); }
+        .pr-money-input input { border-radius: 0 6px 6px 0; }
+        .pr-full-amount { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; color: var(--tx,#0f172a); font-size: 13px; }
+        .pr-number-input { display: flex; gap: 8px; align-items: center; }
+        .pr-number-input input { min-width: 0; flex: 1; }
+        .pr-number-input select { width: 150px; flex: 0 1 150px; }
+        .pr-number-input .btn { flex: 0 0 42px; height: 42px; padding: 0; }
+        .pr-choice { display: flex; gap: 18px; align-items: center; min-height: 42px; }
+        .pr-choice button { display: inline-flex; gap: 8px; align-items: center; padding: 0; border: 0; background: transparent; color: var(--tx,#0f172a); cursor: pointer; }
+        .pr-choice-dot { width: 16px; height: 16px; border: 1px solid var(--bd,#94a3b8); border-radius: 50%; }
+        .pr-choice button[aria-pressed="true"] .pr-choice-dot { border: 5px solid var(--accent,#3b82f6); }
+        .pr-advance-fields { display: none; }
+        .pr-invoices { margin: 12px 28px 0; }
+        .pr-invoice-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0 0 20px; }
+        .pr-invoice-toolbar h2 { margin: 0; font-size: 18px; font-weight: 500; }
+        .pr-invoice-filters { display: flex; align-items: center; gap: 8px; }
+        .pr-date-filter { position: relative; }
+        .pr-date-filter summary { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid var(--bd-glass,#e2e8f0); border-radius: 6px; background: var(--surface-glass-subtle,#f8fafc); color: var(--tx2,#64748b); cursor: pointer; list-style: none; }
+        .pr-date-filter summary::-webkit-details-marker { display: none; }
+        .pr-date-filter-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; display: grid; grid-template-columns: auto minmax(140px,1fr); gap: 8px; align-items: center; width: 340px; padding: 14px; border: 1px solid var(--bd-glass,#e2e8f0); border-radius: 8px; background: var(--surface-glass-solid,#fff); box-shadow: 0 8px 24px rgba(15,23,42,.12); }
+        .pr-date-filter-panel label { color: var(--tx2,#64748b); font-size: 13px; }
+        .pr-date-filter-panel .in { width: 100%; min-width: 0; height: 36px; }
+        .pr-invoice-actions { display: flex; gap: 12px; align-items: center; }
+        #payment-invoices table { min-width: 930px; }
+        #payment-invoices td { vertical-align: top; }
+        .pr-invoice-payment { min-width: 145px; }
+        .pr-invoice-payment .in { height: 40px; text-align: right; }
+        .pr-pay-full { display: block; margin: 5px 0 0 auto; }
+        .pr-invoice-date { min-width: 160px; }
+        .pr-invoice-total td { border-top: 1px solid var(--bd,#e2e8f0); font-weight: 600; }
+        .pr-sent-note { padding: 10px 8px; color: var(--tx-muted,#64748b); font-size: 12px; }
+        .pr-summary { width: min(570px,100%); margin: 24px 0 18px auto; padding: 18px 22px; background: var(--surface-glass-subtle,#f8fafc); border-radius: 10px; }
+        .pr-summary-row { display: flex; justify-content: flex-end; gap: 24px; margin: 0 0 12px; }
+        .pr-summary-row:last-child { margin-bottom: 0; }
+        .pr-summary-row span { flex: 1; text-align: right; }
+        .pr-summary-row b { min-width: 115px; text-align: right; font-weight: 500; }
+        .pr-section { margin: 18px 28px; }
+        .pr-section > label { display: block; margin-bottom: 8px; font-size: 13px; }
+        .pr-section textarea.in { width: 100%; min-height: 68px; }
+        .pr-section-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+        .pr-additional-fields .zb-form-wrap { max-width: 760px; }
+        .pr-thank-you { margin: 22px 28px 10px; padding: 18px 0; border-top: 1px solid var(--bd,#e2e8f0); border-bottom: 1px solid var(--bd,#e2e8f0); }
+        .pr-thank-you-recipients { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+        .pr-customer-drawer-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(15,23,42,.04); }
+        .pr-customer-drawer { position: absolute; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(34vw,580px); min-width: 360px; background: var(--surface-glass-solid,#fff); border-left: 1px solid var(--bd-glass,#e2e8f0); box-shadow: -12px 0 32px rgba(15,23,42,.12); }
+        .pr-drawer-header { display: flex; align-items: center; gap: 14px; padding: 20px 24px; border-bottom: 1px solid var(--bd,#e2e8f0); }
+        .pr-drawer-avatar { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 14px; background: var(--surface-glass-subtle,#f1f5f9); color: var(--tx-muted,#94a3b8); font-size: 21px; }
+        .pr-drawer-title { min-width: 0; flex: 1; }
+        .pr-drawer-title h2 { margin: 3px 0 0; font-size: 20px; }
+        .pr-drawer-close { border: 0; background: transparent; color: #ef4444; font-size: 22px; cursor: pointer; }
+        .pr-drawer-contact { padding: 14px 24px; color: var(--tx2,#64748b); line-height: 1.8; }
+        .pr-drawer-content { overflow-y: auto; padding: 12px 24px 24px; }
+        .pr-drawer-metrics { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 22px; border: 1px solid var(--bd,#e2e8f0); border-radius: 12px; overflow: hidden; }
+        .pr-drawer-metric { padding: 22px 12px; text-align: center; }
+        .pr-drawer-metric + .pr-drawer-metric { border-left: 1px solid var(--bd,#e2e8f0); }
+        .pr-drawer-metric span { display: block; margin-bottom: 7px; color: var(--tx2,#64748b); font-size: 13px; }
+        .pr-drawer-metric b { font-size: 20px; }
+        .pr-drawer-card { margin-bottom: 14px; border: 1px solid var(--bd,#e2e8f0); border-radius: 12px; overflow: hidden; }
+        .pr-drawer-card h3 { margin: 0; padding: 15px 18px; border-bottom: 1px solid var(--bd,#e2e8f0); font-size: 15px; font-weight: 500; }
+        .pr-drawer-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding: 18px; }
+        .pr-drawer-card dt { color: var(--tx2,#64748b); }
+        .pr-drawer-card dd { margin: 0; overflow-wrap: anywhere; }
+        .pr-drawer-toggle { display: flex; justify-content: space-between; width: 100%; padding: 16px 18px; border: 0; background: transparent; color: var(--tx,#0f172a); text-align: left; cursor: pointer; }
+        .pr-drawer-extra { padding: 0 18px 18px; color: var(--tx2,#64748b); line-height: 1.8; }
+        @media (max-width: 760px) {
+          .payment-received-form-view .on-screen-form-body-wrap { padding-bottom: 20px; }
+          .pr-form-tabs { min-height: 64px; padding: 0 8px; }
+          .pr-form-tab { padding: 0 12px; font-size: 14px; }
+          .pr-form-tab[aria-pressed="true"]::after { right: 12px; left: 12px; }
+          .pr-form-customer, .pr-field-row, .pr-advance-customer-row { grid-template-columns: 1fr; gap: 7px; }
+          .pr-advance-customer-info { margin-top: 8px; }
+          .pr-form-customer { padding: 20px 16px; }
+          .pr-fields { padding: 14px 16px 0; }
+          .pr-form-label { padding-top: 0; }
+          .pr-form-control { max-width: none; }
+          .pr-customer-details { justify-self: stretch; width: 100%; }
+          .pr-invoices, .pr-section, .pr-thank-you { margin-right: 16px; margin-left: 16px; }
+          .pr-customer-drawer { width: 100%; min-width: 0; }
+          .pr-drawer-content { padding: 12px 16px 20px; }
+          .pr-number-input select { width: 112px; flex-basis: 112px; }
+          .pr-date-filter-panel { right: 0; left: auto; width: min(340px,calc(100vw - 48px)); }
         }
       </style>
-
-      <!-- Customer Name Field (Placed outside and above Three-Card Information Layout) -->
-      <div class="customer-select-outer">
-        <label class="customer-select-outer-label" for="pay-customer">Customer Name*</label>
-        <div style="display:flex;align-items:center;gap:10px;">
-          <select class="in" id="pay-customer" name="customer" required style="flex:1;min-width:0;padding:0 12px;height:38px !important;">
-            <option value="">Select Customer…</option>
-            <option value="__new_customer__" style="color:var(--accent,#0284c7);font-weight:600;">+ Add New Customer…</option>
-            ${customers.map(item => `<option value="${item.id}" ${String(customerId) === String(item.id) ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
-          </select>
-          <button type="button" class="btn p" id="btn-pay-cust-lookup" title="Search / Add Customer" style="width:38px;height:38px;padding:0;display:flex;align-items:center;justify-content:center;background:#0284c7;color:#ffffff;border:none;border-radius:8px;cursor:pointer;flex-shrink:0;">
-            <i class="fa-solid fa-magnifying-glass" style="font-size:14px;"></i>
-          </button>
-        </div>
-      </div>
-
-      <div class="pay-three-cards-grid">
-        <!-- Card 1: 1. Customer Details -->
-        <div class="pay-card">
-          <h3 class="pay-card-heading">1. Customer Details</h3>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label">Payment Type</label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              ${paymentTypes.map(([val, lbl]) => `<label class="btn" style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12px;padding:6px 12px;"><input type="radio" name="payment_type" value="${val}" ${String(data.payment_type || 'invoice_payment') === val ? 'checked' : ''}> ${lbl}</label>`).join('')}
+      <div class="pr-pay-form">
+        <nav class="pr-form-tabs" aria-label="Payment type">
+          ${paymentTypes.map(([val, lbl]) => `<label class="pr-form-tab" aria-pressed="${String(data.payment_type || 'invoice_payment') === val}"><input type="radio" name="payment_type" value="${val}" ${String(data.payment_type || 'invoice_payment') === val ? 'checked' : ''} style="position:absolute;opacity:0;pointer-events:none;">${lbl}</label>`).join('')}
+          <button class="pr-form-close" type="button" data-close aria-label="Close payment form">&times;</button>
+        </nav>
+        <div class="pr-form-customer">
+          <label class="pr-form-label required" for="pay-customer">Customer Name*</label>
+          <div class="pr-form-control">
+            <div class="pr-customer-select">
+              <select class="in" id="pay-customer" name="customer" required>
+                <option value="">Select Customer…</option>
+                <option value="__new_customer__">+ Add New Customer…</option>
+                ${customers.map(item => `<option value="${item.id}" ${String(customerId) === String(item.id) ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn" id="btn-pay-cust-lookup" title="Add customer" aria-label="Add customer"><i class="fa-solid fa-plus"></i></button>
             </div>
-          </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label">Customer Summary</label>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-height:38px;">
-              <span class="badge" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">
-                <span style="font-size:10px;text-transform:uppercase;color:#64748b;margin-right:4px;">Currency</span>
-                <input class="in" id="payment-currency" aria-label="Customer currency" readonly value="${esc(currency)}" style="border:none;background:transparent;width:48px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
-              </span>
-              <span class="badge" style="background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">
-                <input class="in" id="payment-customer-type" readonly value="${customer && customer.customer_type === 'individual' ? 'B2C' : customer ? 'B2B' : ''}" style="border:none;background:transparent;width:40px;padding:0;font-weight:600;color:inherit;height:auto !important;box-shadow:none;">
-              </span>
-              <div style="display:flex;align-items:center;gap:4px;font-size:12px;color:#64748b;">
-                <span>GSTIN:</span>
-                <input class="in" id="payment-customer-gstin" readonly value="${esc(customer && customer.gstin || '')}" style="border:none;background:transparent;padding:0;font-weight:600;color:var(--tx);width:130px;height:auto !important;box-shadow:none;">
+            <div class="pr-pan-row">PAN: <span id="payment-customer-pan">${esc(customer && customer.pan || '')}</span> <button type="button" class="pr-link" id="payment-edit-pan" ${customerId ? '' : 'disabled'}>${customer && customer.pan ? 'Edit PAN' : 'Add PAN'}</button></div>
+            <div id="payment-advance-customer-info" class="pr-advance-customer-info">
+              <div style="margin-bottom:10px;color:var(--tx2,#64748b);">GST Treatment: <span id="payment-customer-gst-treatment">${esc(customer && customer.gst_treatment || '—')}</span></div>
+              <div class="pr-advance-customer-row">
+                <label class="pr-form-label required" for="pay-pos">Place of Supply*</label>
+                <div class="pr-form-control"><select class="in" id="pay-pos" name="place_of_supply" required>
+                  ${opts([['', 'Select State…'], ...stateOptions], toState(data.place_of_supply || (customer && (customer.place_of_supply || customer.state))))}
+                </select><div class="er" data-err="place_of_supply" role="alert"></div></div>
               </div>
             </div>
           </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label" for="payment-customer-pan">Customer PAN</label>
-            <div style="display:flex;gap:8px;">
-              <input class="in" id="payment-customer-pan" readonly value="${esc(customer && customer.pan || '')}" style="flex:1;min-width:0;padding:0 12px;">
-              <button type="button" class="btn" id="payment-edit-pan" ${customerId ? '' : 'disabled'} style="white-space:nowrap;font-size:12px;">Add / Update PAN</button>
-            </div>
-          </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label" for="pay-notes">Notes</label>
-            <textarea class="in" id="pay-notes" name="notes" rows="2" placeholder="Payment notes">${esc(data.notes || '')}</textarea>
-          </div>
-
-          <div class="pay-card-field">
-            <label class="ck" style="font-size:12.5px;font-weight:500;"><input type="checkbox" name="thank_you_enabled" ${data.thank_you_enabled ? 'checked' : ''}> Send a thank-you email after saving as paid</label>
-            <div id="payment-email-fields" style="display:none;margin-top:6px;">
-              <div id="payment-email-recipients" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px;"></div>
-              <div class="er" data-err="thank_you_recipients" role="alert"></div>
-              <textarea class="in" name="thank_you_note" rows="2" maxlength="2000" placeholder="Optional thank-you note">${esc(data.thank_you_note || '')}</textarea>
-            </div>
-          </div>
+          <button type="button" class="btn pr-customer-details" data-customer-details ${customerId ? '' : 'disabled'}>Customer's Details <i class="fa-solid fa-chevron-right" style="float:right"></i></button>
         </div>
-
-        <!-- Card 2: 2. Account Details -->
-        <div class="pay-card">
-          <h3 class="pay-card-heading">2. Account Details</h3>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label required" for="pay-bank-account">Deposit To</label>
-            <select class="in" id="pay-bank-account" name="bank_account_id" required style="width:100%;box-sizing:border-box;padding:0 10px;">
-              ${opts(bankOpts, data.bank_account_id || (bankAccounts.length ? bankAccounts[0].id : ''))}
-            </select>
+        <div class="pr-fields">
+          <div class="pr-field-row pr-advance-fields" id="payment-advance-description-row">
+            <label class="pr-form-label" for="pay-description-of-supply">Description of Supply</label>
+            <div class="pr-form-control"><textarea class="in" id="pay-description-of-supply" name="description_of_supply" rows="2" placeholder="Description shown on the payment receipt">${esc(data.description_of_supply || '')}</textarea></div>
           </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label required" for="pay-mode">Payment Mode</label>
-            <select class="in" id="pay-mode" name="mode" required style="width:100%;box-sizing:border-box;padding:0 10px;">
+          <div class="pr-field-row">
+            <label class="pr-form-label required" id="pay-amount-label" for="pay-amount">Amount Received*</label>
+            <div class="pr-form-control">
+              <div class="pr-money-input"><span id="payment-currency">${esc(currency)}</span><input class="in" id="pay-amount" name="amount" type="number" required min="0.01" step="0.01" value="${data.amount || ''}" placeholder="0.00"></div>
+              <label class="pr-full-amount"><input type="checkbox" id="payment-received-full-amount" ${data.payment_type === 'customer_advance' ? 'disabled' : ''}><span>Received full amount (<span id="payment-eligible-invoice-total">${inr(0)}</span>)</span></label>
+            </div>
+          </div>
+          <div class="pr-field-row">
+            <label class="pr-form-label" for="pay-bank-charges">Bank Charges (if any)</label>
+            <div class="pr-form-control"><input class="in" id="pay-bank-charges" name="bank_charges" type="number" min="0" step="0.01" value="${data.bank_charges || ''}"></div>
+          </div>
+          <div class="pr-field-row pr-advance-fields" id="payment-advance-tax-row">
+            <label class="pr-form-label" for="pay-tax">Tax</label>
+            <div class="pr-form-control"><select class="in" id="pay-tax" name="tax_name">${opts(taxOpts, data.tax_name || '')}</select></div>
+          </div>
+          <div class="pr-field-row">
+            <label class="pr-form-label required" for="pay-date">Payment Date*</label>
+            <div class="pr-form-control"><input class="in" type="date" id="pay-date" name="date" required value="${data.date || APP.today}"></div>
+          </div>
+          <div class="pr-field-row">
+            <label class="pr-form-label required" for="pay-number">Payment #*</label>
+            <div class="pr-form-control pr-number-input">
+              <select class="in" id="pay-series" name="transaction_series" title="Transaction Number Series" ${activeSeries.length > 1 ? '' : 'style="display:none;"'}>
+                ${activeSeries.map(s => `<option value="${esc(s.name)}" data-id="${s.id}" data-branch="${esc(s.branch || '')}" data-location="${esc(s.location || '')}" ${(paySeries === s.name) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+              </select>
+              <input class="in" id="pay-number" name="number" value="${esc(number)}" readonly aria-readonly="true">
+              <button type="button" class="btn" id="btn-pay-num-pref" title="Configure Payment Preferences" aria-label="Configure payment number"><i class="fa-solid fa-gear"></i></button>
+            </div>
+          </div>
+          <div class="pr-field-row">
+            <label class="pr-form-label" for="pay-mode">Payment Mode</label>
+            <div class="pr-form-control"><select class="in" id="pay-mode" name="mode" required>
               <option value="bank_transfer" ${(data.mode || 'bank_transfer') === 'bank_transfer' ? 'selected' : ''}>Bank transfer</option>
               <option value="upi" ${data.mode === 'upi' ? 'selected' : ''}>UPI</option>
               <option value="cash" ${data.mode === 'cash' ? 'selected' : ''}>Cash</option>
               <option value="cheque" ${data.mode === 'cheque' ? 'selected' : ''}>Cheque</option>
               <option value="card" ${data.mode === 'card' ? 'selected' : ''}>Card</option>
               <option value="other" ${data.mode === 'other' ? 'selected' : ''}>Other</option>
-            </select>
+            </select></div>
           </div>
-
-          <div class="pay-card-field">
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div>
-                <label class="pay-card-label" for="pay-bank-charges">Bank Charges</label>
-                <input class="in" id="pay-bank-charges" name="bank_charges" type="number" min="0" step="0.01" value="${data.bank_charges || '0.00'}" style="width:100%;box-sizing:border-box;padding:0 10px;">
-              </div>
-              <div>
-                <label class="pay-card-label required" for="pay-pos">Place of Supply</label>
-                <select class="in" id="pay-pos" name="place_of_supply" required style="width:100%;box-sizing:border-box;padding:0 8px;">
-                  ${opts([['', 'Select State…'], ...stateOptions], toState(data.place_of_supply || (customer && (customer.place_of_supply || customer.state))))}
-                </select>
-              </div>
+          <div class="pr-field-row">
+            <label class="pr-form-label required" for="pay-bank-account">Deposit To*</label>
+            <div class="pr-form-control"><select class="in" id="pay-bank-account" name="bank_account_id" required>
+              ${opts(bankOpts, data.bank_account_id || (bankAccounts.length ? bankAccounts[0].id : ''))}
+            </select></div>
+          </div>
+          <div class="pr-field-row">
+            <label class="pr-form-label" for="pay-reference">Reference#</label>
+            <div class="pr-form-control"><input class="in" id="pay-reference" name="reference" value="${esc(data.reference || '')}"></div>
+          </div>
+          <div class="pr-field-row" id="payment-tds-row">
+            <span class="pr-form-label">TDS Deducted?</span>
+            <div class="pr-form-control pr-choice">
+              <button type="button" data-tds-choice="no" aria-pressed="${data.income_tds ? 'false' : 'true'}"><span class="pr-choice-dot"></span>No</button>
+              <button type="button" data-tds-choice="yes" aria-pressed="${data.income_tds ? 'true' : 'false'}"><span class="pr-choice-dot"></span>Yes, Income TDS</button>
+              <input type="checkbox" name="income_tds" ${data.income_tds ? 'checked' : ''} style="display:none;">
+              <div class="er" data-err="income_tds" role="alert"></div>
             </div>
           </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label" for="pay-business-location">Branch</label>
-            <select class="in" id="pay-business-location" name="branch_id" style="width:100%;box-sizing:border-box;padding:0 8px;">
+          <div class="pr-field-row">
+            <label class="pr-form-label" for="pay-business-location">Branch</label>
+            <div class="pr-form-control"><select class="in" id="pay-business-location" name="branch_id">
               <option value="">Select Branch…</option>
               ${locations.map(item => `<option value="${item.id}" ${String(data.business_location_id || '') === String(item.id) ? 'selected' : ''}>${esc(item.name)}${item.is_default ? ' (Default)' : ''}</option>`).join('')}
-            </select>
-          </div>
-
-          <div class="pay-card-field" id="payment-tds-row">
-            <label class="pay-card-label">Income TDS</label>
-            <label class="ck" style="font-size:12.5px;"><input type="checkbox" name="income_tds" ${data.income_tds ? 'checked' : ''}> Deduct TDS at originating quote rate</label>
-            <div class="er" data-err="income_tds" role="alert"></div>
-          </div>
-
-          <div id="payment-advance-fields" style="display:none;" class="pay-card-field">
-            <label class="pay-card-label" for="pay-tax">Tax</label>
-            <select class="in" id="pay-tax" name="tax_name" style="width:100%;box-sizing:border-box;padding:0 10px;">
-              ${opts(taxOpts, data.tax_name || '')}
-            </select>
+            </select></div>
           </div>
         </div>
 
-        <!-- Card 3: 3. Payment Details -->
-        <div class="pay-card">
-          <h3 class="pay-card-heading">3. Payment Details</h3>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label required" for="pay-number">Payment#*</label>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <select class="in" id="pay-series" name="transaction_series" style="flex:1;min-width:0;padding:0 8px;" title="Transaction Number Series">
-                ${activeSeries.map(s => `<option value="${esc(s.name)}" data-id="${s.id}" data-branch="${esc(s.branch || '')}" data-location="${esc(s.location || '')}" ${(paySeries === s.name) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-              </select>
-              <input class="in" id="pay-number" name="number" value="${esc(number)}" readonly aria-readonly="true" style="flex:1.2;min-width:0;padding:0 12px;background:#f8fafc;">
-              <button type="button" class="btn ic" id="btn-pay-num-pref" title="Configure Payment Preferences" style="width:38px;height:38px;border:1px solid #e2e8f0;border-radius:8px;padding:0;display:flex;align-items:center;justify-content:center;color:#0284c7;background:#fff;cursor:pointer;flex-shrink:0;box-sizing:border-box;">
-                <i class="fa-solid fa-gear" style="font-size:13px;"></i>
-              </button>
+        <section id="payment-invoice-section" class="pr-invoices">
+          <div class="pr-invoice-toolbar">
+            <h2>Unpaid Invoices</h2>
+            <div class="pr-invoice-filters">
+              <details class="pr-date-filter">
+                <summary><i class="fa-regular fa-calendar"></i> Filter by Date Range <i class="fa-solid fa-chevron-down"></i></summary>
+                <div class="pr-date-filter-panel">
+                  <label for="payment-date-from">From</label><input class="in" type="date" id="payment-date-from" aria-label="Invoice date from">
+                  <label for="payment-date-to">To</label><input class="in" type="date" id="payment-date-to" aria-label="Invoice date to">
+                </div>
+              </details>
+            </div>
+            <div class="pr-invoice-actions">
+              <button type="button" class="pr-link" data-payment-auto>Auto-apply (oldest first)</button>
+              <button type="button" class="pr-link" data-payment-clear>Clear Applied Amount</button>
             </div>
           </div>
+          <div id="payment-invoices"><div class="sub">Select a customer to load outstanding invoices.</div></div>
+          <div class="er" data-err="allocations" role="alert"></div>
+        </section>
 
-          <div class="pay-card-field">
-            <label class="pay-card-label required" for="pay-date">Payment Date*</label>
-            <input class="in" type="date" id="pay-date" name="date" required value="${data.date || APP.today}" style="width:100%;box-sizing:border-box;padding:0 12px;">
-          </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label" for="pay-reference">Reference Number</label>
-            <input class="in" id="pay-reference" name="reference" value="${esc(data.reference || '')}" placeholder="e.g. TXN-987123" style="width:100%;box-sizing:border-box;padding:0 12px;">
-          </div>
-
-          <div class="pay-card-field">
-            <label class="pay-card-label required" for="pay-amount">Amount Received*</label>
-            <input class="in" id="pay-amount" name="amount" type="number" required min="0.01" step="0.01" value="${data.amount || ''}" placeholder="0.00" style="width:100%;box-sizing:border-box;padding:0 12px;font-weight:700;font-size:15px;color:#0284c7;">
-          </div>
+        <div class="pr-summary" aria-live="polite">
+          <div class="pr-summary-row"><span>Amount Received:</span><b id="payment-summary-received">₹0.00</b></div>
+          <div class="pr-summary-row"><span>Amount used for Payments:</span><b id="payment-applied">₹0.00</b></div>
+          <div class="pr-summary-row"><span>Amount Refunded:</span><b id="payment-summary-refunded">₹0.00</b></div>
+          <div class="pr-summary-row"><span>Amount in Excess:</span><b id="payment-summary-excess">₹0.00</b></div>
+          <div class="pr-summary-row"><span>Unused Amount:</span><b id="payment-unapplied">₹0.00</b></div>
+          <div class="pr-summary-row"><span>Income TDS / Tax:</span><b id="payment-tax-amount">₹0.00</b></div>
+          <div class="pr-summary-row"><span>Net Deposit:</span><b id="payment-net-deposit">₹0.00</b></div>
+          <span id="payment-tds-amount" style="display:none;">₹0.00</span>
         </div>
-      </div>
 
-      <section id="payment-invoice-section" class="pay-card" style="margin-top:20px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-          <h3 class="pay-card-heading" style="border:none;margin:0;padding:0;">Apply to Invoices</h3>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-            <label class="sub" style="font-size:12px;display:flex;align-items:center;gap:6px;">Invoice date from <input class="in" type="date" id="payment-date-from" style="width:auto;height:32px;padding:0 8px;font-size:12px;"></label>
-            <label class="sub" style="font-size:12px;display:flex;align-items:center;gap:6px;">to <input class="in" type="date" id="payment-date-to" style="width:auto;height:32px;padding:0 8px;font-size:12px;"></label>
+        <section class="pr-section">
+          <label for="pay-notes">Notes (Internal use. Not visible to customer)</label>
+          <textarea class="in" id="pay-notes" name="notes" rows="2" placeholder="Notes">${esc(data.notes || '')}</textarea>
+        </section>
+        <section class="pr-section">
+          <h3 class="pr-section-title">Attachments</h3>
+          <input type="file" id="payment-files" multiple>
+          <div class="sub" style="margin-top:6px;">Up to 10 files, 10 MB each.</div>
+          <div class="er" data-err="attachments" role="alert"></div>
+          <div id="payment-file-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"></div>
+        </section>
+        ${customFieldHtml ? `<section class="pr-section pr-additional-fields"><h3 class="pr-section-title">Additional Fields</h3><div class="zb-form-wrap">${customFieldHtml}</div></section>` : ''}
+        <section class="pr-thank-you">
+          <label class="ck"><input type="checkbox" name="thank_you_enabled" ${data.thank_you_enabled ? 'checked' : ''}> Send a "Thank you" note for this payment</label>
+          <div id="payment-email-fields" style="display:none;margin-top:12px;">
+            <div id="payment-email-recipients" class="pr-thank-you-recipients"></div>
+            <div class="er" data-err="thank_you_recipients" role="alert"></div>
+            <textarea class="in" name="thank_you_note" rows="2" maxlength="2000" placeholder="Optional thank-you note" style="width:100%;margin-top:10px;">${esc(data.thank_you_note || '')}</textarea>
           </div>
+        </section>
+        <div class="pr-customer-drawer-wrap" id="payment-customer-drawer" hidden>
+          <aside class="pr-customer-drawer" aria-label="Customer details">
+            <header class="pr-drawer-header">
+              <div class="pr-drawer-avatar" id="pr-drawer-avatar">C</div>
+              <div class="pr-drawer-title"><span class="sub">Customer</span><h2 id="pr-drawer-name"></h2></div>
+              <button type="button" class="pr-drawer-close" data-close-customer-drawer aria-label="Close customer details">&times;</button>
+            </header>
+            <div class="pr-drawer-contact" id="pr-drawer-contact"></div>
+            <div class="pr-drawer-content" id="pr-drawer-content"></div>
+          </aside>
         </div>
-        <div id="payment-invoices"><div class="sub">Select a customer to load outstanding invoices.</div></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-          <button type="button" class="btn" data-payment-auto>Auto-apply (oldest first)</button>
-          <button type="button" class="btn" data-payment-clear>Clear applied amounts</button>
-        </div>
-        <div class="er" data-err="allocations" role="alert"></div>
-      </section>
-
-      ${customFieldHtml ? `<section class="pay-card" style="margin-top:20px;"><h3 class="pay-card-heading">Additional Fields</h3><div class="zb-form-wrap">${customFieldHtml}</div></section>` : ''}
-
-      <section class="pay-card" style="margin-top:20px;">
-        <h3 class="pay-card-heading">Attachments</h3>
-        <input type="file" id="payment-files" multiple>
-        <div class="er" data-err="attachments" role="alert"></div>
-        <div id="payment-file-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"></div>
-      </section>
-
-      <div class="cs" style="margin-top:20px;">
-        <div><span>Applied</span><b id="payment-applied">₹0.00</b></div>
-        <div><span>Income TDS</span><b id="payment-tds-amount">₹0.00</b></div>
-        <div><span>Tax</span><b id="payment-tax-amount">₹0.00</b></div>
-        <div><span>Unapplied / Advance Balance</span><b id="payment-unapplied">₹0.00</b></div>
-        <div><span>Net Deposit</span><b id="payment-net-deposit">₹0.00</b></div>
       </div>
     `,
     onReady: (form, modal) => {
@@ -6820,32 +6804,59 @@ async function paymentReceivedForm(pre = {}) {
       const selectedType = () => (form.querySelector('input[name="payment_type"]:checked') || {}).value || 'invoice_payment';
       let customerLoadId = 0;
       let invoiceLoadId = 0;
+      let customerDetailRequest = Promise.resolve();
+      let customerCreditsRequest = null;
+      const fullAmountInput = $('#payment-received-full-amount', form);
+      const allocationValues = new Map();
+      const invoiceById = new Map();
       const tdsFor = allocations => {
         if (!tdsInput.checked) return 0;
         let total = 0;
-        for (const input of allocations) {
-          const invoice = invoiceList.find(item => String(item.id) === input.dataset.id);
+        for (const allocation of allocations) {
+          const invoice = invoiceById.get(String(allocation.id));
           if (!invoice || num(invoice.income_tds_rate) <= 0 || num(invoice.total) <= 0) return null;
-          total += num(invoice.subtotal) * num(input.value) / num(invoice.total) * num(invoice.income_tds_rate) / 100;
+          total += num(invoice.subtotal) * num(allocation.amount) / num(invoice.total) * num(invoice.income_tds_rate) / 100;
         }
         return r2(total);
       };
       const allAllocationInputs = () => $$('.payment-allocation', form);
+      const selectedAllocations = () => [...allocationValues.entries()]
+        .filter(([, amount]) => num(amount) > 0)
+        .map(([id, amount]) => ({ id, amount }));
+      const fullAmountValue = () => {
+        const total = invoiceList.reduce((sum, invoice) => sum + num(invoice.balance), 0);
+        const fullAllocations = invoiceList.map(invoice => ({ id: String(invoice.id), amount: num(invoice.balance) }));
+        return r2(Math.max(0, total - (tdsFor(fullAllocations) || 0)));
+      };
+      const updateFullAmountControl = () => {
+        const total = invoiceList.reduce((sum, invoice) => sum + num(invoice.balance), 0);
+        $('#payment-eligible-invoice-total', form).textContent = inr(total);
+        fullAmountInput.disabled = selectedType() !== 'invoice_payment' || total <= 0;
+        if (fullAmountInput.checked && Math.abs(num(form.elements.amount.value) - fullAmountValue()) > 0.01) {
+          fullAmountInput.checked = false;
+        }
+      };
       const updateSummary = () => {
         const type = selectedType();
-        const allocations = type === 'invoice_payment' ? allAllocationInputs().filter(input => num(input.value) > 0) : [];
-        const applied = allocations.reduce((sum, input) => sum + num(input.value), 0);
+        const allocations = type === 'invoice_payment' ? selectedAllocations() : [];
+        const applied = allocations.reduce((sum, allocation) => sum + num(allocation.amount), 0);
         const tds = type === 'invoice_payment' ? tdsFor(allocations) : 0;
         const taxRow = taxes.find(item => item.name === (taxSelect && taxSelect.value));
         const tax = type === 'customer_advance' && taxRow ? r2(num(form.elements.amount.value) * num(taxRow.rate) / 100) : 0;
         const amount = num(form.elements.amount.value);
-        const settlement = amount + (type === 'customer_advance' ? tax : (tds || 0));
+        const gross = amount + tax + (type === 'invoice_payment' ? (tds || 0) : 0);
         const cashReceived = amount + (type === 'customer_advance' ? tax : 0);
+        const refunded = num(data.refunded_amount);
         $('#payment-applied', form).textContent = inr(applied);
         $('#payment-tds-amount', form).textContent = tds == null ? 'Rate unavailable' : inr(tds || 0);
-        $('#payment-tax-amount', form).textContent = inr(tax);
-        $('#payment-unapplied', form).textContent = inr(Math.max(0, settlement - applied));
+        $('#payment-tax-amount', form).textContent = inr(type === 'customer_advance' ? tax : (tds || 0));
+        $('#payment-summary-received', form).textContent = inr(cashReceived);
+        $('#payment-summary-refunded', form).textContent = inr(refunded);
+        $('#payment-summary-excess', form).textContent = inr(Math.max(0, gross - applied));
+        $('#payment-unapplied', form).textContent = inr(Math.max(0, gross - applied - refunded));
         $('#payment-net-deposit', form).textContent = inr(Math.max(0, cashReceived - num(form.elements.bank_charges.value)));
+        const invoiceTotal = $('#payment-invoice-total', form);
+        if (invoiceTotal) invoiceTotal.textContent = inr(applied);
         const err = form.querySelector('[data-err="allocations"]');
         if (err && tds == null) err.textContent = 'Income TDS requires an allocated invoice with an originating quote TDS rate.';
         else if (err && err.textContent.includes('Income TDS requires')) err.textContent = '';
@@ -6855,23 +6866,27 @@ async function paymentReceivedForm(pre = {}) {
         const picked = customers.find(item => String(item.id) === String(id));
         recipients = [];
         customerDetail = null;
+        customerCreditsRequest = null;
+        const drawerButton = form.querySelector('[data-customer-details]');
+        drawerButton.disabled = !picked;
         $('#payment-email-recipients', form).innerHTML = picked
           ? '<span class="sub">Loading customer contacts…</span>'
           : '';
         if (!picked) {
-          $('#payment-customer-type', form).value = '';
-          $('#payment-customer-gstin', form).value = '';
-          $('#payment-customer-pan', form).value = '';
-          $('#payment-currency', form).value = APP.org.base_currency || 'INR';
+          $('#payment-customer-gst-treatment', form).textContent = '—';
+          $('#payment-customer-pan', form).textContent = '';
+          $('#payment-edit-pan', form).textContent = 'Add PAN';
+          $('#payment-currency', form).textContent = APP.org.base_currency || 'INR';
           $('#payment-edit-pan', form).disabled = true;
           recipients = [];
           $('#payment-email-recipients', form).innerHTML = '';
+          $('#payment-advance-customer-info', form).style.display = 'none';
           return;
         }
-        $('#payment-customer-type', form).value = picked.customer_type === 'individual' ? 'B2C' : 'B2B';
-        $('#payment-customer-gstin', form).value = picked.gstin || '';
-        $('#payment-customer-pan', form).value = picked.pan || '';
-        $('#payment-currency', form).value = picked.currency || APP.org.base_currency || 'INR';
+        $('#payment-customer-gst-treatment', form).textContent = picked.gst_treatment || '—';
+        $('#payment-customer-pan', form).textContent = picked.pan || '';
+        $('#payment-edit-pan', form).textContent = picked.pan ? 'Edit PAN' : 'Add PAN';
+        $('#payment-currency', form).textContent = picked.currency || APP.org.base_currency || 'INR';
         $('#payment-edit-pan', form).disabled = false;
         if (!preservePlace) form.elements.place_of_supply.value = toState(picked.place_of_supply || picked.state);
         try {
@@ -6881,16 +6896,18 @@ async function paymentReceivedForm(pre = {}) {
           customerDetail = picked;
         }
         if (requestId !== customerLoadId || String(customerSelect.value) !== String(id)) return;
-        $('#payment-customer-type', form).value = customerDetail.customer_type === 'individual' ? 'B2C' : 'B2B';
-        $('#payment-customer-gstin', form).value = customerDetail.gstin || '';
-        $('#payment-customer-pan', form).value = customerDetail.pan || '';
-        $('#payment-currency', form).value = customerDetail.currency || APP.org.base_currency || 'INR';
+        $('#payment-advance-customer-info', form).style.display = selectedType() === 'customer_advance' ? '' : 'none';
+        $('#payment-customer-gst-treatment', form).textContent = customerDetail.gst_treatment || '—';
+        $('#payment-customer-pan', form).textContent = customerDetail.pan || '';
+        $('#payment-edit-pan', form).textContent = customerDetail.pan ? 'Edit PAN' : 'Add PAN';
+        $('#payment-currency', form).textContent = customerDetail.currency || APP.org.base_currency || 'INR';
         const emails = [];
         if (customerDetail.email) emails.push(customerDetail.email);
         for (const contact of customerDetail.contact_persons_data || []) {
           if (contact && contact.email) emails.push(contact.email);
         }
         recipients = [...new Set(emails.map(email => String(email).trim()).filter(Boolean))];
+        drawerButton.disabled = false;
         const selectedRecipients = String(id) === initialCustomerId
           ? (formData.thank_you_recipients || data.thank_you_recipients || [])
           : [];
@@ -6905,12 +6922,109 @@ async function paymentReceivedForm(pre = {}) {
           ...pendingFiles.map((file, index) => `<div class="btn" style="display:flex;gap:8px;align-items:center;">${esc(file.filename)}<button type="button" class="lk" data-remove-pending="${index}" aria-label="Remove ${esc(file.filename)}">×</button></div>`),
         ].join('');
       };
+      const renderCustomerDrawer = async tab => {
+        if (!customerSelect.value || customerSelect.value.startsWith('__')) return;
+        if (!customerDetail) await customerDetailRequest;
+        const customerRecord = customerDetail || customers.find(item => String(item.id) === String(customerSelect.value));
+        if (!customerRecord) return;
+        const drawer = $('#payment-customer-drawer', form);
+        const content = $('#pr-drawer-content', form);
+        const contactPersons = Array.isArray(customerRecord.contact_persons_data) ? customerRecord.contact_persons_data : [];
+        const addressRows = [
+          ['Billing Address', customerRecord.billing_address],
+          ['Billing City', customerRecord.billing_city],
+          ['Billing State', customerRecord.billing_state || customerRecord.state],
+          ['Billing Pincode', customerRecord.billing_pincode],
+          ['Shipping Address', customerRecord.shipping_address],
+          ['Shipping City', customerRecord.shipping_city],
+          ['Shipping State', customerRecord.shipping_state],
+          ['Shipping Pincode', customerRecord.shipping_pincode],
+        ].filter(([, value]) => value);
+        $('#pr-drawer-avatar', form).textContent = (customerRecord.name || 'C').slice(0, 1).toUpperCase();
+        $('#pr-drawer-name', form).innerHTML = `${esc(customerRecord.name || 'Customer')} <a href="#/sales/customers/${customerRecord.id}" aria-label="Open customer record"><i class="fa-solid fa-arrow-up-right-from-square" style="font-size:13px;"></i></a>`;
+        $('#pr-drawer-contact', form).innerHTML = `<div><i class="fa-regular fa-address-card"></i> ${esc(customerRecord.customer_type === 'individual' ? 'Individual' : 'Business')}</div>${customerRecord.email ? `<div><i class="fa-regular fa-envelope"></i> ${esc(customerRecord.email)}</div>` : ''}${customerRecord.phone ? `<div><i class="fa-solid fa-phone"></i> ${esc(customerRecord.phone)}</div>` : ''}`;
+        if (tab === 'activity') {
+          content.innerHTML = `<nav class="customer-detail-tabs" aria-label="Customer drawer tabs" style="margin-bottom:20px;"><button type="button" class="" data-drawer-tab="details">Details</button><button type="button" class="on" data-drawer-tab="activity">Activity Log</button></nav><div class="sub">Loading activity…</div>`;
+          const activityLoading = content.querySelector('.sub');
+          try {
+            const activity = await api(`customers/${customerRecord.id}/activity/`);
+            if (!activityLoading.isConnected) return;
+            const rows = activity.results || [];
+            content.querySelector('.sub').outerHTML = rows.length ? rows.map(item => `<article class="pr-drawer-card"><h3>${esc(item.title || item.action || 'Activity')}</h3><div class="pr-drawer-extra">${esc(item.username || 'System')} · ${esc(item.timestamp || '')}</div></article>`).join('') : '<div class="empty">No customer activity has been recorded.</div>';
+          } catch (error) {
+            if (activityLoading.isConnected) activityLoading.outerHTML = errBox(error.message, true);
+          }
+          return;
+        }
+        let unusedCredits = customerRecord.unused_credits;
+        if (unusedCredits == null) {
+          if (!customerCreditsRequest) {
+            customerCreditsRequest = (async () => {
+              const payments = [];
+              let page = 1;
+              while (true) {
+                const result = await api(`payments-received/?${qs({
+                  customer: customerRecord.id, status: 'paid', page, page_size: 100,
+                })}`);
+                payments.push(...(result.results || []));
+                if (!result.next || !result.results || !result.results.length) break;
+                page += 1;
+              }
+              return payments.reduce((total, payment) => total + num(payment.unapplied), 0);
+            })().catch(error => {
+              customerCreditsRequest = null;
+              throw error;
+            });
+          }
+          try {
+            unusedCredits = await customerCreditsRequest;
+            customerRecord.unused_credits = unusedCredits;
+          } catch (error) {
+            toast(`Could not load customer unused credits: ${error.message}`, 'err');
+          }
+        }
+        content.innerHTML = `
+          <nav class="customer-detail-tabs" aria-label="Customer drawer tabs" style="margin-bottom:20px;">
+            <button type="button" class="${tab === 'details' ? 'on' : ''}" data-drawer-tab="details">Details</button>
+            <button type="button" class="${tab === 'activity' ? 'on' : ''}" data-drawer-tab="activity">Activity Log</button>
+          </nav>
+          <div class="pr-drawer-metrics">
+            <div class="pr-drawer-metric"><span>Outstanding Receivables</span><b>${inr(customerRecord.outstanding || 0)}</b></div>
+            <div class="pr-drawer-metric"><span>Unused Credits</span><b>${unusedCredits == null ? '—' : inr(unusedCredits)}</b></div>
+          </div>
+          <section class="pr-drawer-card">
+            <h3>Contact Details</h3>
+            <dl>
+              <dt>Customer Type</dt><dd>${esc(customerRecord.customer_type === 'individual' ? 'Individual' : 'Business')}</dd>
+              <dt>Currency</dt><dd>${esc(customerRecord.currency || APP.org.base_currency || 'INR')}</dd>
+              <dt>Payment Terms</dt><dd>${esc(customerRecord.payment_terms == null ? 'Due on Receipt' : `${customerRecord.payment_terms} days`)}</dd>
+              <dt>GST Treatment</dt><dd>${esc(customerRecord.gst_treatment || '—')}</dd>
+              <dt>Place of Supply</dt><dd>${esc(customerRecord.place_of_supply || customerRecord.state || '—')}</dd>
+              <dt>Tax Preference</dt><dd>${esc(customerRecord.tax_preference || 'Taxable')}</dd>
+              ${customerRecord.gstin ? `<dt>GSTIN</dt><dd>${esc(customerRecord.gstin)}</dd>` : ''}
+              ${customerRecord.pan ? `<dt>PAN</dt><dd>${esc(customerRecord.pan)}</dd>` : ''}
+            </dl>
+          </section>
+          <details class="pr-drawer-card">
+            <summary class="pr-drawer-toggle">Contact Persons <span class="badge">${contactPersons.length}</span></summary>
+            <div class="pr-drawer-extra">${contactPersons.length ? contactPersons.map(person => `<p><b>${esc([person.salutation, person.first_name, person.last_name].filter(Boolean).join(' ') || 'Contact')}</b>${person.email ? `<br>${esc(person.email)}` : ''}${person.phone ? `<br>${esc(person.phone)}` : ''}</p>`).join('') : 'No contact persons found.'}</div>
+          </details>
+          <details class="pr-drawer-card">
+            <summary class="pr-drawer-toggle">Address <i class="fa-solid fa-chevron-down"></i></summary>
+            <div class="pr-drawer-extra">${addressRows.length ? addressRows.map(([label, value]) => `<p><b>${esc(label)}</b><br>${esc(value)}</p>`).join('') : 'No billing or shipping address.'}</div>
+          </details>`;
+        drawer.hidden = false;
+      };
       const loadInvoices = async () => {
         const requestId = ++invoiceLoadId;
         const id = customerSelect.value;
+        allAllocationInputs().forEach(input => {
+          if (input.value) allocationValues.set(String(input.dataset.id), input.value);
+        });
         if (!id || id.startsWith('__')) {
           invoiceBox.innerHTML = '<div class="sub">Select a customer to load outstanding invoices.</div>';
           invoiceList = [];
+          updateFullAmountControl();
           updateSummary();
           return;
         }
@@ -6922,79 +7036,137 @@ async function paymentReceivedForm(pre = {}) {
             date_to: $('#payment-date-to', form).value || undefined,
           }));
           if (requestId !== invoiceLoadId || customerSelect.value !== id) return;
-          invoiceList = result.results || [];
+          invoiceList = (result.results || []).filter(invoice => ['sent', 'partial'].includes(invoice.raw_status));
+          invoiceList.forEach(invoice => invoiceById.set(String(invoice.id), invoice));
           invoiceBox.innerHTML = invoiceList.length ? `
-            <div class="tw"><table><thead><tr><th>Invoice</th><th>Date</th><th class="r">Balance Due</th><th class="r">Apply (${esc($('#payment-currency', form).value || currency)})</th><th></th></tr></thead>
+            <div class="tw"><table><thead><tr><th>Date</th><th>Invoice Number</th><th class="r">Invoice Amount</th><th class="r">Amount Due</th><th>Payment Received On</th><th class="r">Payment</th></tr></thead>
             <tbody>${invoiceList.map(invoice => `<tr>
+              <td>${fd(invoice.date)}<div class="sub">Due Date: ${fd(invoice.due_date)}</div></td>
               <td>${esc(invoice.number)}${tdsInput.checked ? `<div class="sub">TDS rate ${num(invoice.income_tds_rate)}%</div>` : ''}</td>
-              <td>${fd(invoice.date)}</td><td class="r">${inr(invoice.balance)}</td>
-              <td><input class="in payment-allocation r" type="number" min="0" max="${esc(invoice.balance)}" step="0.01" data-id="${invoice.id}" aria-label="Apply to ${esc(invoice.number)}"></td>
-              <td><button type="button" class="btn" data-pay-full="${invoice.id}">Pay in Full</button></td>
-            </tr>`).join('')}</tbody></table></div>` : '<div class="sub">No outstanding invoices for this customer.</div>';
+              <td class="r">${inr(invoice.total)}</td><td class="r">${inr(invoice.balance)}</td>
+              <td class="pr-invoice-date"><input class="in payment-allocation-date" type="date" value="${esc(form.elements.date.value || APP.today)}" aria-label="Payment received on for ${esc(invoice.number)}"></td>
+              <td class="pr-invoice-payment"><input class="in payment-allocation r" type="number" min="0" max="${esc(invoice.balance)}" step="0.01" data-id="${invoice.id}" aria-label="Payment amount for ${esc(invoice.number)}"><button type="button" class="pr-link pr-pay-full" data-pay-full="${invoice.id}">Pay in Full</button></td>
+            </tr>`).join('')}
+            <tr class="pr-invoice-total"><td colspan="5"><span class="pr-sent-note">**Only sent or partially paid invoices are eligible.</span><span style="float:right;padding:10px 8px;">Total</span></td><td class="r" id="payment-invoice-total">₹0.00</td></tr>
+            </tbody></table></div>` : '<div class="sub">No outstanding invoices for this customer.</div>';
           const startingAllocations = existing && existing.allocations ? existing.allocations : (pre.doc ? [{ doc_id: pre.doc, amount: pre.amount || '' }] : []);
           for (const allocation of startingAllocations) {
             const input = $(`.payment-allocation[data-id="${allocation.doc_id}"]`, invoiceBox);
-            if (input) input.value = allocation.amount;
+            if (input) {
+              const prior = allocationValues.get(String(allocation.doc_id));
+              input.value = prior || allocation.amount;
+              allocationValues.set(String(allocation.doc_id), input.value);
+            }
           }
+          invoiceList.forEach(invoice => {
+            const input = $(`.payment-allocation[data-id="${invoice.id}"]`, invoiceBox);
+            if (input && allocationValues.has(String(invoice.id))) input.value = allocationValues.get(String(invoice.id));
+          });
         } catch (error) {
           if (requestId !== invoiceLoadId || customerSelect.value !== id) return;
           invoiceBox.innerHTML = errBox(error.message);
           invoiceList = [];
         }
+        updateFullAmountControl();
         updateSummary();
       };
       const toggleType = () => {
         const advance = selectedType() === 'customer_advance';
         if (advance) tdsInput.checked = false;
         else if (taxSelect) taxSelect.value = '';
-        const amountLabel = form.elements.amount.closest('.zb-form-row').querySelector('.zb-form-label');
-        if (amountLabel && amountLabel.firstChild) {
-          amountLabel.firstChild.textContent = advance ? 'Customer Advance (before tax)' : 'Amount Received';
-        }
-        $('#payment-advance-fields', form).style.display = advance ? '' : 'none';
+        $('#pay-amount-label', form).textContent = 'Amount Received*';
+        $('#payment-advance-customer-info', form).style.display = advance && customerSelect.value ? '' : 'none';
+        $('#payment-advance-description-row', form).style.display = advance ? '' : 'none';
+        $('#payment-advance-tax-row', form).style.display = advance ? '' : 'none';
         $('#payment-invoice-section', form).style.display = advance ? 'none' : '';
         $('#payment-tds-row', form).style.display = advance ? 'none' : '';
+        fullAmountInput.disabled = advance || !invoiceList.length;
+        typeInputs.forEach(input => input.closest('.pr-form-tab').setAttribute('aria-pressed', String(input.checked)));
+        form.elements.place_of_supply.required = advance;
+        if (advance) fullAmountInput.checked = false;
+        $$('[data-tds-choice]', form).forEach(button => button.setAttribute('aria-pressed', String(button.dataset.tdsChoice === (tdsInput.checked ? 'yes' : 'no'))));
         updateSummary();
       };
       const toggleEmail = () => {
         $('#payment-email-fields', form).style.display = emailInput.checked ? '' : 'none';
       };
       customerSelect.addEventListener('change', async () => {
-        await setCustomerInfo(customerSelect.value);
+        allocationValues.clear();
+        invoiceById.clear();
+        invoiceList = [];
+        invoiceBox.innerHTML = '<div class="sub">Loading outstanding invoices…</div>';
+        customerDetailRequest = setCustomerInfo(customerSelect.value);
+        await customerDetailRequest;
         await loadInvoices();
       });
       typeInputs.forEach(input => input.addEventListener('change', toggleType));
-      form.addEventListener('input', updateSummary);
       form.addEventListener('change', updateSummary);
       emailInput.addEventListener('change', toggleEmail);
       $('#payment-date-from', form).addEventListener('change', loadInvoices);
       $('#payment-date-to', form).addEventListener('change', loadInvoices);
+      form.addEventListener('change', event => {
+        if (!event.target.classList.contains('payment-allocation-date')) return;
+        form.elements.date.value = event.target.value;
+        $$('.payment-allocation-date', form).forEach(input => { input.value = event.target.value; });
+      });
+      form.elements.date.addEventListener('change', () => {
+        $$('.payment-allocation-date', form).forEach(input => { input.value = form.elements.date.value; });
+      });
+      fullAmountInput.addEventListener('change', () => {
+        if (fullAmountInput.checked) {
+          form.elements.amount.value = fullAmountValue();
+        }
+        updateSummary();
+      });
       $('#payment-edit-pan', form).addEventListener('click', () => {
         const id = customerSelect.value;
         if (id && !id.startsWith('__')) partyForm('customers', id, async updated => {
           if (String(customerSelect.value) === String(updated.id)) {
-            await setCustomerInfo(updated.id);
+            await setCustomerInfo(updated.id, true);
           }
         });
       });
       form.addEventListener('click', async event => {
+        const customerDrawerButton = event.target.closest('[data-customer-details]');
+        if (customerDrawerButton) {
+          $('#payment-customer-drawer', form).hidden = false;
+          await renderCustomerDrawer('details');
+          return;
+        }
+        if (event.target.closest('[data-close-customer-drawer]')) {
+          $('#payment-customer-drawer', form).hidden = true;
+          return;
+        }
+        const drawerTab = event.target.closest('[data-drawer-tab]');
+        if (drawerTab) {
+          await renderCustomerDrawer(drawerTab.dataset.drawerTab);
+          return;
+        }
+        const tdsChoice = event.target.closest('[data-tds-choice]');
+        if (tdsChoice) {
+          tdsInput.checked = tdsChoice.dataset.tdsChoice === 'yes';
+          toggleType();
+          return;
+        }
         const full = event.target.closest('[data-pay-full]');
         if (full) {
           const input = $(`.payment-allocation[data-id="${full.dataset.payFull}"]`, form);
           const invoice = invoiceList.find(item => String(item.id) === String(full.dataset.payFull));
           if (input && invoice) {
             input.value = invoice.balance;
-            if (tdsInput.checked && num(invoice.income_tds_rate) > 0 && num(invoice.total) > 0) {
-              const tds = r2(num(invoice.subtotal) * num(input.value) / num(invoice.total) * num(invoice.income_tds_rate) / 100);
-              form.elements.amount.value = r2(num(input.value) - tds);
-            } else {
-              form.elements.amount.value = invoice.balance;
-            }
+            allocationValues.set(String(invoice.id), input.value);
+            const selected = selectedAllocations();
+            const allApplied = selected.reduce((sum, allocation) => sum + num(allocation.amount), 0);
+            const tds = tdsFor(selected);
+            form.elements.amount.value = r2(Math.max(0, allApplied - (tds || 0)));
+            updateFullAmountControl();
             updateSummary();
           }
+          return;
         }
         if (event.target.closest('[data-payment-auto]')) {
           let cashLeft = num(form.elements.amount.value);
+          allocationValues.clear();
           for (const input of allAllocationInputs()) {
             const invoice = invoiceList.find(item => String(item.id) === input.dataset.id);
             let factor = 1;
@@ -7004,14 +7176,26 @@ async function paymentReceivedForm(pre = {}) {
             }
             const amount = Math.min(num(invoice.balance), factor > 0 ? cashLeft / factor : 0);
             input.value = amount > 0 ? r2(amount) : '';
+            if (input.value) allocationValues.set(String(input.dataset.id), input.value);
             const tds = tdsInput.checked ? r2(num(invoice.subtotal) * num(input.value) / num(invoice.total) * num(invoice.income_tds_rate) / 100) : 0;
             cashLeft = Math.max(0, r2(cashLeft - num(input.value) + tds));
           }
+          updateFullAmountControl();
           updateSummary();
+          return;
         }
         if (event.target.closest('[data-payment-clear]')) {
           allAllocationInputs().forEach(input => { input.value = ''; });
+          allocationValues.clear();
+          updateFullAmountControl();
           updateSummary();
+          return;
+        }
+        const allocationDate = event.target.closest('.payment-allocation-date');
+        if (allocationDate) {
+          form.elements.date.value = allocationDate.value;
+          $$('.payment-allocation-date', form).forEach(input => { input.value = allocationDate.value; });
+          return;
         }
         const removePending = event.target.closest('[data-remove-pending]');
         if (removePending) {
@@ -7029,6 +7213,17 @@ async function paymentReceivedForm(pre = {}) {
             toast(error.message, 'err');
           }
         }
+      });
+      form.addEventListener('input', event => {
+        if (event.target === form.elements.amount) updateFullAmountControl();
+        const input = event.target.closest('.payment-allocation');
+        if (input) {
+          if (input.max && num(input.value) > num(input.max)) input.value = input.max;
+          if (num(input.value) > 0) allocationValues.set(String(input.dataset.id), input.value);
+          else allocationValues.delete(String(input.dataset.id));
+          updateFullAmountControl();
+        }
+        updateSummary();
       });
       $('#payment-files', form).addEventListener('change', async event => {
         const files = Array.from(event.target.files || []);
@@ -7107,7 +7302,8 @@ async function paymentReceivedForm(pre = {}) {
       toggleEmail();
       toggleType();
       if (customerId) {
-        setCustomerInfo(customerId, true).then(loadInvoices);
+        customerDetailRequest = setCustomerInfo(customerId, true);
+        customerDetailRequest.then(loadInvoices);
       } else {
         updateSummary();
       }
@@ -7118,10 +7314,11 @@ async function paymentReceivedForm(pre = {}) {
       d.payment_type = paymentType;
       d.status = action;
       d.bank_account_id = d.bank_account_id && d.bank_account_id !== '__add_new__' ? Number(d.bank_account_id) : '';
-      d.business_location_id = d.business_location_id ? Number(d.business_location_id) : '';
+      d.business_location_id = d.branch_id ? Number(d.branch_id) : '';
+      delete d.branch_id;
       d.place_of_supply = d.place_of_supply || '';
       d.allocations = paymentType === 'invoice_payment'
-        ? $$('.payment-allocation', form).filter(input => num(input.value) > 0).map(input => ({ invoice: Number(input.dataset.id), amount: input.value }))
+        ? [...allocationValues.entries()].filter(([, amount]) => num(amount) > 0).map(([invoice, amount]) => ({ invoice: Number(invoice), amount }))
         : [];
       d.custom_fields_data = {};
       customFields.forEach(field => {
@@ -7134,6 +7331,9 @@ async function paymentReceivedForm(pre = {}) {
       if (!d.date) throw new ApiErr(400, { date: 'Payment date is required.' }, 'Select a payment date.');
       if (num(d.amount) <= 0) throw new ApiErr(400, { amount: 'Amount received must be greater than zero.' }, 'Enter an amount greater than zero.');
       if (!d.bank_account_id) throw new ApiErr(400, { bank_account_id: 'Deposit To is required.' }, 'Select a bank or cash account.');
+      if (paymentType === 'customer_advance' && !d.place_of_supply) {
+        throw new ApiErr(400, { place_of_supply: 'Place of supply is required.' }, 'Select a place of supply.');
+      }
       if (d.income_tds && !d.allocations.length) throw new ApiErr(400, { allocations: 'Income TDS requires an allocated invoice.' }, 'Select an invoice to calculate TDS.');
       const payment = await api(payId ? `payments-received/${payId}/` : 'payments-received/', {
         method: payId ? 'PUT' : 'POST',
@@ -7152,6 +7352,7 @@ async function paymentReceivedForm(pre = {}) {
       refresh();
     },
   });
+  paymentModal.el.classList.add('payment-received-form-view');
 }
 
 async function paymentForm(kind, pre = {}) {

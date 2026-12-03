@@ -1133,7 +1133,10 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
     if isinstance(custom_fields, dict):
         draw_text('custom_fields', '\n'.join(f'{key}: {value}' for key, value in custom_fields.items()))
     draw_text('custom_text', config['custom_text'])
-    draw_text('notes', getattr(doc, 'notes', ''))
+    notes = getattr(doc, 'notes', '')
+    if kind == 'payments-received' and getattr(doc, 'payment_type', '') == 'customer_advance':
+        notes = getattr(doc, 'description_of_supply', '')
+    draw_text('notes', notes)
     draw_text('terms', getattr(doc, 'terms', ''))
 
     signature = getattr(doc, 'signature_data', '') or getattr(organization, 'signature_data', '')

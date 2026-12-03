@@ -15,8 +15,9 @@ from reportlab.lib.units import mm
 
 from . import api, pdf_templates, services
 from .models import (
-    Customer, Organization, PDFTemplate, PDFTemplateTheme, Quote, QuoteLine,
-    RecurringInvoice, RetainerInvoice, UserProfile,
+    Customer, Invoice, Organization, PDFTemplate, PDFTemplateTheme,
+    PaymentReceived, Quote, QuoteLine, ReceivedAllocation, RecurringInvoice,
+    RetainerInvoice, UserProfile,
 )
 
 
@@ -29,7 +30,9 @@ class PDFTemplateTests(TestCase):
             user=self.user, organization=self.organization, role=UserProfile.ADMIN,
         )
         self.customer = Customer.objects.create(
-            organization=self.organization, name='Actual Customer', email='customer@example.test',
+            organization=self.organization, name='Actual Customer',
+            email='customer@example.test', billing_city='Kochi',
+            billing_pincode='682001',
         )
         self.quote = Quote.objects.create(
             organization=self.organization,
@@ -188,6 +191,110 @@ class PDFTemplateTests(TestCase):
             SimpleNamespace(configuration=configuration),
         )
         self.assertTrue(document.startswith(b'%PDF-'))
+
+    def test_received_payment_receipt_uses_real_invoice_allocations_and_summary(self):
+        invoice = Invoice.objects.create(
+            organization=self.organization,
+            customer=self.customer,
+            number='INV-PDF-100',
+            date=date(2026, 11, 20),
+            due_date=date(2026, 12, 20),
+            place_of_supply='Kerala',
+            status='sent',
+            total=Decimal('300.00'),
+        )
+        payment = PaymentReceived.objects.create(
+            organization=self.organization,
+            customer=self.customer,
+            number='PR-PDF-100',
+            date=date(2026, 11, 30),
+            amount=Decimal('400.00'),
+            reference='UTR-PDF-100',
+        )
+        ReceivedAllocation.objects.create(
+            payment=payment,
+            invoice=invoice,
+            amount=Decimal('300.00'),
+        )
+
+        allocations = pdf_templates._payment_receipt_allocations(payment)
+        self.assertEqual(allocations, [{
+            'invoice_number': 'INV-PDF-100',
+            'invoice_date': date(2026, 11, 20),
+            'invoice_amount': Decimal('300.00'),
+            'payment_amount': Decimal('300.00'),
+        }])
+        self.assertEqual(
+            pdf_templates._payment_receipt_summary(payment, allocations),
+            {
+                'received': Decimal('400.00'),
+                'applied': Decimal('300.00'),
+                'refunded': Decimal('0.00'),
+                'excess': Decimal('100.00'),
+                'unused': Decimal('100.00'),
+            },
+        )
+
+        for layout_mode in ('flow', 'canvas'):
+            configuration = pdf_templates.default_configuration()
+            configuration['layout_mode'] = layout_mode
+            rendered = pdf_templates.render_document_pdf(
+                payment,
+                'payments-received',
+                self.organization,
+                SimpleNamespace(configuration=configuration),
+            )
+            self.assertTrue(rendered.startswith(b'%PDF-'), layout_mode)
+
+    def test_received_payment_list_filters_dates_and_detail_contains_customer_contact(self):
+        payment = PaymentReceived.objects.create(
+            organization=self.organization,
+            customer=self.customer,
+            number='PR-FILTER-100',
+            date=date(2026, 11, 30),
+            amount=Decimal('200.00'),
+        )
+        response = self.client.get(
+            '/api/payments-received/?status=paid&date_from=2026-11-30&date_to=2026-11-30&ordering=customer'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 1)
+
+        detail = self.client.get(f'/api/payments-received/{payment.pk}/')
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()['customer_email'], 'customer@example.test')
+        self.assertEqual(detail.json()['party_details']['name'], 'Actual Customer')
+        self.assertEqual(detail.json()['party_details']['city'], 'Kochi')
+        self.assertEqual(detail.json()['party_details']['pincode'], '682001')
+
+        invalid = self.client.get('/api/payments-received/?date_from=not-a-date')
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_payment_receipt_render_uses_selected_payment_template(self):
+        payment = PaymentReceived.objects.create(
+            organization=self.organization,
+            customer=self.customer,
+            number='PR-TEMPLATE-100',
+            date=date(2026, 11, 30),
+            amount=Decimal('200.00'),
+        )
+        templates = self.client.get(
+            '/api/pdf-templates/?module=payments-received'
+        ).json()['templates']
+        selected = templates[0]
+        with patch(
+            'books.api.pdf_template_engine.render_document_pdf',
+            return_value=b'%PDF-selected-payment-template',
+        ) as render_pdf:
+            response = self.client.get(
+                f'/api/pdf-templates/payments-received/{payment.pk}/render/?template_id={selected["id"]}'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'%PDF-selected-payment-template')
+        self.assertEqual(response['X-Frame-Options'], 'SAMEORIGIN')
+        self.assertEqual(render_pdf.call_args.args[0].pk, payment.pk)
+        self.assertEqual(render_pdf.call_args.args[1], 'payments-received')
+        self.assertEqual(render_pdf.call_args.args[3].pk, selected['id'])
 
     def test_canvas_renderer_renders_every_supported_module_sample(self):
         configuration = pdf_templates.default_configuration()

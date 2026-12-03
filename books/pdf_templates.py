@@ -808,6 +808,86 @@ def _plain(value):
     return escape(str(value if value is not None else '')).replace('\r\n', '\n').replace('\n', '<br/>')
 
 
+def _payment_receipt_allocations(doc):
+    relation = getattr(doc, 'allocations', None)
+    if hasattr(relation, 'select_related'):
+        allocation_rows = relation.select_related('invoice').all()
+    elif hasattr(relation, 'all'):
+        allocation_rows = relation.all()
+    elif isinstance(relation, (list, tuple)):
+        allocation_rows = relation
+    else:
+        allocation_rows = []
+
+    rows = []
+    for allocation in allocation_rows:
+        if isinstance(allocation, dict):
+            invoice = allocation.get('invoice') or {}
+            rows.append({
+                'invoice_number': allocation.get('invoice_number') or allocation.get('number') or getattr(invoice, 'number', ''),
+                'invoice_date': allocation.get('invoice_date') or allocation.get('date') or getattr(invoice, 'date', ''),
+                'invoice_amount': allocation.get('invoice_amount', getattr(invoice, 'total', 0)),
+                'payment_amount': allocation.get('payment_amount', allocation.get('amount', 0)),
+            })
+            continue
+        invoice = getattr(allocation, 'invoice', None)
+        rows.append({
+            'invoice_number': getattr(invoice, 'number', ''),
+            'invoice_date': getattr(invoice, 'date', ''),
+            'invoice_amount': getattr(invoice, 'total', 0),
+            'payment_amount': getattr(allocation, 'amount', 0),
+        })
+
+    draft_allocations = getattr(doc, 'draft_allocations', None) or []
+    if not rows and draft_allocations:
+        from .models import Invoice
+
+        invoice_ids = {
+            item.get('invoice')
+            for item in draft_allocations
+            if isinstance(item, dict) and item.get('invoice')
+        }
+        invoices = Invoice.objects.filter(
+            pk__in=invoice_ids,
+            organization_id=getattr(doc, 'organization_id', None),
+            customer_id=getattr(doc, 'customer_id', None),
+        )
+        invoices_by_id = {invoice.pk: invoice for invoice in invoices}
+        for item in draft_allocations:
+            if not isinstance(item, dict):
+                continue
+            invoice = invoices_by_id.get(item.get('invoice'))
+            if invoice:
+                rows.append({
+                    'invoice_number': invoice.number,
+                    'invoice_date': invoice.date,
+                    'invoice_amount': invoice.total,
+                    'payment_amount': item.get('amount', 0),
+                })
+    return rows
+
+
+def _payment_receipt_summary(doc, allocations):
+    amount = Decimal(str(getattr(doc, 'amount', 0) or 0))
+    tax = Decimal(str(getattr(doc, 'tax_amount', 0) or 0))
+    tds = Decimal(str(getattr(doc, 'tds_amount', 0) or 0))
+    refunded = Decimal(str(getattr(doc, 'refunded_amount', 0) or 0))
+    customer_advance = getattr(doc, 'payment_type', '') == 'customer_advance'
+    cash_received = amount + (tax if customer_advance else Decimal('0.00'))
+    gross = amount + (tax if customer_advance else tds)
+    applied = sum(
+        (Decimal(str(row.get('payment_amount', 0) or 0)) for row in allocations),
+        Decimal('0.00'),
+    )
+    return {
+        'received': cash_received,
+        'applied': applied,
+        'refunded': refunded,
+        'excess': max(Decimal('0.00'), gross - applied),
+        'unused': max(Decimal('0.00'), gross - applied - refunded),
+    }
+
+
 def _render_canvas_document_pdf(doc, kind, organization, config):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -859,6 +939,8 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
     title = config['document_title'].replace(
         '{document}', _label(config['language'], MODULE_LABELS[kind]),
     ).replace('{number}', str(number))
+    if kind == 'payments-received' and not title:
+        title = 'PAYMENT RECEIPT'
     pdf.setTitle(title or f'{MODULE_LABELS[kind]} {number}')
     pdf.setAuthor(organization.name or organization.display_name or 'ConvosisBooks')
     background = colors.HexColor(config['page_background'])
@@ -984,6 +1066,11 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
         value = getattr(doc, attr, None)
         if value:
             date_details.append(f'{_label(config["language"], label)}: {value}')
+    if kind == 'payments-received':
+        for attr, label in (('mode', 'Payment Mode'), ('reference', 'Reference #')):
+            value = getattr(doc, attr, '')
+            if value:
+                date_details.append(f'{_label(config["language"], label)}: {value}')
     contact_details = [
         f'{label}: {getattr(party, attr, "")}'
         for attr, label in (('email', 'Email'), ('phone', 'Phone'), ('gstin', 'GSTIN'))
@@ -994,6 +1081,58 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
         element = elements['items_table']
         if not element['visible']:
             return False
+        if kind == 'payments-received':
+            allocations = _payment_receipt_allocations(doc)
+            currency = (getattr(organization, 'base_currency', '') or 'INR').upper()
+            rows = [[
+                Paragraph('Invoice Number', paragraph_style('items_table')),
+                Paragraph('Invoice Date', paragraph_style('items_table')),
+                Paragraph('Invoice Amount', paragraph_style('items_table')),
+                Paragraph('Payment Received', paragraph_style('items_table')),
+            ]]
+            for allocation in allocations:
+                invoice_date = allocation.get('invoice_date')
+                if hasattr(invoice_date, 'strftime'):
+                    invoice_date = invoice_date.strftime('%d/%m/%Y')
+                rows.append([
+                    Paragraph(_plain(allocation.get('invoice_number') or '—'), paragraph_style('items_table')),
+                    Paragraph(_plain(invoice_date or '—'), paragraph_style('items_table')),
+                    Paragraph(_plain(_money(allocation.get('invoice_amount'), currency)), paragraph_style('items_table')),
+                    Paragraph(_plain(_money(allocation.get('payment_amount'), currency)), paragraph_style('items_table')),
+                ])
+            if not allocations:
+                rows.append([Paragraph('No invoice allocations', paragraph_style('items_table')), '', '', ''])
+            width = element['width'] * page_width
+            x = element['x'] * page_width
+            table = Table(rows, colWidths=[width * 0.30, width * 0.20, width * 0.25, width * 0.25], repeatRows=1)
+            table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(config['table_header_background'])),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor(config['table_header_text_color'])),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor(config['alternate_row_background'])]),
+                ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor(config['table_border_color'])),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), config['table_padding']),
+                ('RIGHTPADDING', (0, 0), (-1, -1), config['table_padding']),
+                ('TOPPADDING', (0, 0), (-1, -1), config['table_padding']),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ]))
+            top = element['y'] * page_height
+            available = max(30 * mm, page_height - top - config['margins']['bottom'] * mm)
+            parts = table.split(width, available)
+            if len(parts) <= 1:
+                table.wrapOn(pdf, width, available)
+                table.drawOn(pdf, x, page_height - top - table._height)
+                return False
+            for index, part in enumerate(parts):
+                part.wrapOn(pdf, width, available)
+                part.drawOn(pdf, x, page_height - top - part._height)
+                if index < len(parts) - 1:
+                    pdf.showPage()
+                    page_chrome()
+                    draw_header_and_footer()
+                    top = config['margins']['top'] * mm
+                    available = page_height - top - config['margins']['bottom'] * mm
+            return True
         line_data = getattr(doc, 'lines_data', None)
         if not isinstance(line_data, list):
             relation = getattr(doc, 'lines', None)
@@ -1108,25 +1247,48 @@ def _render_canvas_document_pdf(doc, kind, organization, config):
         'total': ('total', 'Total'),
         'balance_due': ('balance_due', 'Balance Due'),
     }
-    for key, (attribute, label) in total_values.items():
-        element = elements[key]
-        value = getattr(doc, attribute, None)
-        if key == 'total' and value is None:
-            value = getattr(doc, 'amount', None)
-        if key == 'balance_due' and value is None:
-            value = getattr(doc, 'total', 0)
-        if (
-            value is None
-            or (key == 'balance_due' and kind not in ('invoices', 'bills'))
-            or (key not in ('subtotal', 'total', 'balance_due') and Decimal(str(value or 0)) == 0)
-            or not config['totals_visibility'].get(key, True)
-        ):
-            continue
-        draw_text(key, f"{config['totals_labels'].get(key, _label(config['language'], label))}: {_money(value, currency)}")
+    if kind == 'payments-received':
+        summary = _payment_receipt_summary(doc, _payment_receipt_allocations(doc))
+        canvas_rows = [
+            ('total', 'Amount Received', summary['received']),
+            ('subtotal', 'Amount used for Payments', summary['applied']),
+            ('tax_amount', 'Amount Refunded', summary['refunded']),
+            ('adjustment', 'Amount in Excess', summary['excess']),
+            ('balance_due', 'Unused Amount', summary['unused']),
+        ]
+        for key, label, value in canvas_rows:
+            if config['totals_visibility'].get(key, True):
+                draw_text(
+                    key,
+                    f"{config['totals_labels'].get(key, _label(config['language'], label))}: {_money(value, currency)}",
+                )
+    else:
+        for key, (attribute, label) in total_values.items():
+            value = getattr(doc, attribute, None)
+            if key == 'total' and value is None:
+                value = getattr(doc, 'amount', None)
+            if key == 'balance_due' and value is None:
+                value = getattr(doc, 'total', 0)
+            if (
+                value is None
+                or (key == 'balance_due' and kind not in ('invoices', 'bills'))
+                or (key not in ('subtotal', 'total', 'balance_due') and Decimal(str(value or 0)) == 0)
+                or not config['totals_visibility'].get(key, True)
+            ):
+                continue
+            draw_text(key, f"{config['totals_labels'].get(key, _label(config['language'], label))}: {_money(value, currency)}")
 
     payment_details = ''
     organization_settings = getattr(organization, 'general_settings', {}) or {}
-    if isinstance(organization_settings, dict):
+    if kind == 'payments-received':
+        mode = doc.get_mode_display() if hasattr(doc, 'get_mode_display') else getattr(doc, 'mode', '')
+        payment_details = '\n'.join(filter(None, [
+            f"Payment Mode: {mode}",
+            f"Reference #: {getattr(doc, 'reference', '')}",
+            f"Bank Charges: {_money(getattr(doc, 'bank_charges', 0), currency)}",
+            f"TDS Deducted: {_money(getattr(doc, 'tds_amount', 0), currency)}",
+        ]))
+    elif isinstance(organization_settings, dict):
         payment_details = organization_settings.get('bank_details', '')
     draw_text('payment_details', payment_details)
     custom_fields = getattr(doc, 'custom_fields_data', {}) or {}
@@ -1211,7 +1373,7 @@ def render_document_pdf(doc, kind, organization, template):
     document_title = config['document_title'].replace('{document}', label).replace('{number}', str(number))
     if convosis_layout:
         document_title = 'TAX INVOICE' if kind == 'invoices' else label.upper()
-    display_title = document_title or label
+    display_title = document_title or ('PAYMENT RECEIPT' if kind == 'payments-received' else label)
     title = document_title or f'{label} {number}'
     margins = config['margins']
     output = io.BytesIO()
@@ -1556,6 +1718,11 @@ def render_document_pdf(doc, kind, organization, template):
             value = getattr(doc, attr, '')
             if value:
                 document_rows.append([paragraph(_label(language, row_label), small_style), paragraph(value, body_style)])
+        if kind == 'payments-received':
+            for attr, row_label in (('mode', 'Payment Mode'), ('reference', 'Reference #')):
+                value = getattr(doc, attr, '')
+                if value:
+                    document_rows.append([paragraph(_label(language, row_label), small_style), paragraph(value, body_style)])
         details = Table(document_rows, colWidths=[35 * mm, document.width - 35 * mm])
         details.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -1638,7 +1805,46 @@ def render_document_pdf(doc, kind, organization, template):
         relation = getattr(doc, 'lines', None)
         line_data = list(relation.all()) if relation is not None and hasattr(relation, 'all') else []
 
-    if config['visibility']['items']:
+    if config['visibility']['items'] and kind == 'payments-received':
+        allocations = _payment_receipt_allocations(doc)
+        allocation_rows = [[
+            paragraph('Invoice Number', table_heading_style),
+            paragraph('Invoice Date', table_heading_style),
+            paragraph('Invoice Amount', table_heading_style),
+            paragraph('Payment Received', table_heading_style),
+        ]]
+        for allocation in allocations:
+            allocation_date = allocation.get('invoice_date')
+            allocation_rows.append([
+                paragraph(allocation.get('invoice_number') or '—'),
+                paragraph(format_date(allocation_date) or '—', right_style),
+                paragraph(_money(allocation.get('invoice_amount'), currency), right_style),
+                paragraph(_money(allocation.get('payment_amount'), currency), right_style),
+            ])
+        if not allocations:
+            allocation_rows.append([paragraph('No invoice allocations'), '', '', ''])
+        item_table = Table(
+            allocation_rows,
+            colWidths=[
+                document.width * 0.30, document.width * 0.20,
+                document.width * 0.25, document.width * 0.25,
+            ],
+            repeatRows=1,
+            hAlign='LEFT',
+        )
+        item_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), table_header_background),
+            ('TEXTCOLOR', (0, 0), (-1, 0), table_header_text_color),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, alternate_row_background]),
+            ('GRID', (0, 0), (-1, -1), 0.35, table_border_color),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ('RIGHTPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ('TOPPADDING', (0, 0), (-1, -1), config['table_padding']),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), config['table_padding']),
+        ]))
+        sections['items'].extend([section_heading('Payment Allocation'), item_table, Spacer(1, section_spacing)])
+    elif config['visibility']['items']:
         selected_columns = config['columns']
         column_width_total = sum(config['column_widths'][key] for key in selected_columns)
         alignment_values = {'left': TA_LEFT, 'center': TA_CENTER, 'right': TA_RIGHT}
@@ -1704,7 +1910,27 @@ def render_document_pdf(doc, kind, organization, template):
         ]))
         sections['items'].extend([section_heading('Items'), item_table, Spacer(1, section_spacing)])
 
-    if config['visibility']['totals']:
+    if config['visibility']['totals'] and kind == 'payments-received':
+        summary = _payment_receipt_summary(doc, _payment_receipt_allocations(doc))
+        total_rows = [
+            [paragraph(_label(language, 'Amount Received')), paragraph(_money(summary['received'], currency), right_style)],
+            [paragraph(_label(language, 'Amount used for Payments')), paragraph(_money(summary['applied'], currency), right_style)],
+            [paragraph(_label(language, 'Amount Refunded')), paragraph(_money(summary['refunded'], currency), right_style)],
+            [paragraph(_label(language, 'Amount in Excess')), paragraph(_money(summary['excess'], currency), right_style)],
+            [paragraph(_label(language, 'Unused Amount')), paragraph(_money(summary['unused'], currency), right_style)],
+        ]
+        totals = Table(total_rows, colWidths=[document.width * 0.55, document.width * 0.45], hAlign='RIGHT')
+        totals.setStyle(TableStyle([
+            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+            ('LINEABOVE', (0, -1), (-1, -1), 0.6, accent),
+            ('FONTNAME', (0, -1), (-1, -1), bold_font),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        sections['totals'].extend([totals, Spacer(1, section_spacing)])
+    elif config['visibility']['totals']:
         total_rows = []
         for attr, row_label in (
             ('subtotal', 'Subtotal'), ('cgst', 'CGST'), ('sgst', 'SGST'),
@@ -1777,7 +2003,32 @@ def render_document_pdf(doc, kind, organization, template):
     if config['visibility']['payment']:
         organization_settings = getattr(organization, 'general_settings', {}) or {}
         bank_details = organization_settings.get('bank_details', '') if isinstance(organization_settings, dict) else ''
-        if bank_details:
+        if kind == 'payments-received':
+            mode = doc.get_mode_display() if hasattr(doc, 'get_mode_display') else getattr(doc, 'mode', '')
+            payment_rows = [
+                ('Payment Date', format_date(getattr(doc, 'date', ''))),
+                ('Payment Mode', mode),
+                ('Reference #', getattr(doc, 'reference', '')),
+                ('Bank Charges', _money(getattr(doc, 'bank_charges', 0), currency)),
+                ('TDS Deducted', _money(getattr(doc, 'tds_amount', 0), currency)),
+            ]
+            payment_table = Table(
+                [[paragraph(_label(language, key), small_style), paragraph(value, body_style)]
+                 for key, value in payment_rows if value],
+                colWidths=[35 * mm, document.width - 35 * mm],
+            )
+            payment_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), alternate_row_background),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('BOX', (0, 0), (-1, -1), 0.35, table_border_color),
+                ('INNERGRID', (0, 0), (-1, -1), 0.25, table_border_color),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ]))
+            sections['payment'].extend([section_heading('Payment Information'), payment_table, Spacer(1, 6)])
+        elif bank_details:
             sections['payment'].extend([section_heading('Payment Information'), paragraph(bank_details), Spacer(1, 6)])
 
     if config['visibility']['custom_text'] and config['custom_text']:
@@ -1785,6 +2036,8 @@ def render_document_pdf(doc, kind, organization, template):
 
     for key, attr, heading in (('notes', 'notes', 'Notes'), ('terms', 'terms', 'Terms & Conditions')):
         value = getattr(doc, attr, '')
+        if kind == 'payments-received' and attr == 'notes' and getattr(doc, 'payment_type', '') == 'customer_advance':
+            value = getattr(doc, 'description_of_supply', '') or value
         if config['visibility'][key] and value:
             sections[key].extend([section_heading(heading), paragraph(value), Spacer(1, 6)])
 

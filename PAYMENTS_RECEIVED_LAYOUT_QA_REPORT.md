@@ -1,67 +1,83 @@
 # Payments Received Layout QA Report
 
-## Scope
+## Scope and implementation
 
-Updated the Payments Received New/Edit form to use the reference's horizontal
-label-and-control layout instead of the prior three-card arrangement. Existing
-payment APIs and accounting services remain responsible for payment validation,
-allocations, and journal posting.
+The original form correction remains in place: New/Edit use the reference's
+horizontal label-and-control rows, invoice/advance tabs, invoice allocation
+table, payment summary, sticky actions, and customer-details drawer rather than
+the former three-card layout.
 
-## Implementation
+The expanded work adds:
 
-- Added Invoice Payment and Customer Advance tabs, the customer/PAN section,
-  advance-specific fields, and a customer details drawer.
-- Reworked invoice allocation, date filtering, payment summary, and sticky form
-  actions within the Payments Received form.
-- Kept customer advance description-of-supply data through create, edit, detail,
-  and receipt PDF rendering.
-- Preserved per-customer form state when updating PAN and mapped branch selection
-  to the existing business-location API field.
-- Only SENT and partially paid invoices are shown for allocation; drafts are
-  excluded.
+- A Payments Received listing table with date, payment number, reference,
+  customer, invoice, mode, amount, and unused amount columns; search, filters,
+  sorting, selection, pagination, and loading/error/empty states.
+- A split payment-receipt view with payment navigation and actions for Edit,
+  Send, PDF/Print, Refund, journal, Void/Delete, attachments, and history.
+- Payment list API date/status filters, sorting, and customer contact details.
+- Payment allocation and received/applied/refunded/excess/unused totals in both
+  existing PDF template render layouts.
+- A same-origin frame policy for the Payments Received PDF response so the
+  receipt can be embedded without changing other modules' frame policy.
+
+Existing APIs, accounting services, payment validation, and PDF templates remain
+the source of business data and accounting behavior. Invoice allocation remains
+limited to eligible SENT/partially-paid invoices.
 
 ## Verification
 
 Passed:
 
-- `node --check books\static\books\js\forms.js`
-- `python manage.py makemigrations --check --dry-run`
+- `python manage.py test books.test_pdf_templates` — 20 tests passed, including
+  receipt allocation/summary rendering, list filters/customer details, selected
+  template rendering, and the Payments Received same-origin response header.
+- After correcting customer billing city/pincode mapping, the two affected
+  detail/template tests passed again.
+- `python manage.py test books.test_invoice_payment_integration` — 7 tests
+  passed in the form implementation pass, including customer advances,
+  allocations, TDS, and journal behavior.
 - `python manage.py check`
-- `python manage.py test books.test_invoice_payment_integration` — 7 tests passed,
-  including draft/paid customer advances, advance edits, invoice allocations,
-  TDS, and journal behavior.
+- `python manage.py makemigrations --check --dry-run`
+- `node --check books\static\books\js\pages.js`
+- `node --check books\static\books\js\forms.js`
 - `git diff --check`
 
-The integration test also verifies that description-of-supply data persists
-through payment detail retrieval and a partial update.
+For isolated browser QA, a separate SQLite database and test account were used;
+the regular project database was not changed. The seeded payment appeared in
+the real list API, its detail opened in the split view, and the PDF endpoint
+returned `application/pdf` with `X-Frame-Options: SAMEORIGIN`. The generated
+one-page PDF text was extracted and verified to include the actual payment,
+customer, invoice allocation, and all five payment summary totals.
 
-## Visual QA
+## Visual QA and limitations
 
-Reviewed the reference images `171136`, `171157`, `171225`, `171356`, and `171426`
-from `s1.zip` for tab placement, horizontal field alignment, invoice allocation,
-advance-field order, sticky actions, and the customer drawer. The Payments
-Received form markup was changed directly; the form fields use two-column
-label/control rows rather than the previous three-card layout.
+The reference images in `s1.zip` were inspected, including the specified
+Payments Received list, split receipt preview, PDF, and allocation table
+screens. The authenticated app screenshot confirms the list and split-view
+structure render with the seeded payment.
 
-An authenticated screenshot of the modified application could not be captured:
-the local app opened to its sign-in page and no test credentials were available.
-Therefore side-by-side visual acceptance, live scrolling/overflow checks, and
-browser-console checks remain unverified. The reference review is not a
-substitute for that required live visual test.
-
-## Regression status
-
-The focused invoice/payment integration tests and Django checks pass. No broader
-regression suite or authenticated browser workflow was run in this pass.
-The earlier document-numbering test run recorded two HTTP 400 failures; that
-suite was not rerun as part of this layout correction.
+The automated browser screenshot showed a blank PDF plugin area inside the
+receipt iframe, even though the same-origin response and the PDF's extracted
+content were valid. Therefore the in-frame PDF visual rendering, side-by-side
+receipt-template comparison, and print appearance are **not visually accepted**
+in this browser environment. The full interactive matrix (all toolbar actions,
+filters, pagination, responsive overflow, and other-module regression) was
+also not completed. No claim is made that these visual and interaction checks
+passed.
 
 ## Changed files
 
-- `PAYMENTS_RECEIVED_LAYOUT_QA_REPORT.md`
-- `books/static/books/js/forms.js`
-- `books/models.py`
+Expanded listing/preview/PDF work:
+
+- `books/static/books/js/pages.js`
 - `books/api.py`
 - `books/pdf_templates.py`
+- `books/test_pdf_templates.py`
+
+The previously pushed form correction also changed:
+
+- `books/static/books/js/forms.js`
+- `books/models.py`
 - `books/migrations/0084_paymentreceived_description_of_supply.py`
 - `books/test_invoice_payment_integration.py`
+- `PAYMENTS_RECEIVED_LAYOUT_QA_REPORT.md`

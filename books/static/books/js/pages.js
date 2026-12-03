@@ -1138,54 +1138,680 @@ function exportTableToCsv(containerEl, filename = 'report.csv') {
   toast('Exported to CSV!', 'ok');
 }
 
+const paymentReceivedListState = {
+  q: '', status: '', dateFrom: '', dateTo: '', page: 1, size: 10, ordering: '-date',
+  selected: new Set(), filtersOpen: false
+};
+
+function ensurePaymentReceivedStyles() {
+  if ($('#payment-received-page-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'payment-received-page-styles';
+  style.textContent = `
+    .pr-page{min-width:0;color:var(--tx,#1e293b)}
+    .pr-list-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 0 14px}
+    .pr-list-title{font-size:23px;font-weight:650;margin:0;color:var(--tx,#172033)}
+    .pr-list-actions,.pr-toolbar,.pr-detail-actions,.pr-document-heading{display:flex;align-items:center;gap:8px}
+    .pr-menu-wrap{position:relative}
+    .pr-popup{display:none;position:absolute;right:0;top:calc(100% + 5px);z-index:80;min-width:180px;padding:6px;background:var(--surface-glass-solid,#fff);border:1px solid var(--bd-glass,#cbd5e1);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.16)}
+    .pr-popup.on{display:block}
+    .pr-popup button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:5px;color:var(--tx,#334155);font-size:12px}
+    .pr-popup button:hover{background:var(--surface-glass-subtle,#f1f5f9)}
+    .pr-toolbar{justify-content:space-between;min-height:42px;padding:7px 10px;border:1px solid var(--bd-glass,#e2e8f0);border-bottom:0;background:var(--surface-glass-subtle,#f8fafc);border-radius:7px 7px 0 0}
+    .pr-filter-panel{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:10px;border:1px solid var(--bd-glass,#e2e8f0);border-bottom:0;background:var(--surface-glass-subtle,#f8fafc)}
+    .pr-filter-panel[hidden]{display:none}
+    .pr-filter-field{display:grid;gap:4px;font-size:11px;color:var(--tx-muted,#64748b)}
+    .pr-filter-field .in{height:31px;min-width:150px}
+    .pr-table-scroll{width:100%;overflow:auto;border:1px solid var(--bd-glass,#e2e8f0);border-radius:0 0 7px 7px;background:var(--surface-glass-solid,#fff)}
+    .pr-table{width:100%;min-width:1120px;border-collapse:collapse;font-size:12px}
+    .pr-table th{height:40px;padding:0 12px;text-align:left;white-space:nowrap;color:var(--tx-muted,#64748b);font-weight:600;background:var(--surface-glass-subtle,#f8fafc);border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-table td{height:49px;padding:7px 12px;border-bottom:1px solid var(--bd-glass,#edf0f4);white-space:nowrap}
+    .pr-table tr:last-child td{border-bottom:0}
+    .pr-table tbody tr{cursor:pointer}
+    .pr-table tbody tr:hover{background:var(--surface-glass-subtle,#f8fafc)}
+    .pr-table .r{text-align:right}
+    .pr-sort{border:0;background:transparent;padding:0;color:inherit;font:inherit;cursor:pointer}
+    .pr-list-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 2px;color:var(--tx-muted,#64748b);font-size:12px}
+    .pr-pagination{display:flex;align-items:center;gap:8px}
+    .pr-empty{padding:42px 18px;text-align:center;color:var(--tx-muted,#64748b)}
+    .pr-payment-layout{height:min(820px,calc(100vh - 128px));min-height:560px;display:grid;grid-template-columns:minmax(285px,350px) minmax(0,1fr);border:1px solid var(--bd-glass,#e2e8f0);background:var(--surface-glass-solid,#fff);overflow:hidden}
+    .pr-master-col{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--bd-glass,#e2e8f0);background:var(--surface-glass-subtle,#f8fafc)}
+    .pr-master-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:12px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-master-head h2{font-size:14px;margin:0;font-weight:650}
+    .pr-master-search{padding:9px 10px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-master-search .in{height:32px;width:100%;font-size:12px}
+    .pr-master-list{overflow:auto;min-height:0;flex:1}
+    .pr-master-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px;border-bottom:1px solid var(--bd-glass,#e8ebf0);cursor:pointer}
+    .pr-master-row:hover{background:#eef2f8}
+    .pr-master-row.active{background:#e8f0fe;border-left:3px solid #2563eb;padding-left:9px}
+    .pr-master-row-main{min-width:0}
+    .pr-master-row-num{font-size:12px;font-weight:650;color:var(--tx,#1e293b)}
+    .pr-master-row-party{font-size:12px;margin-top:4px;overflow:hidden;text-overflow:ellipsis}
+    .pr-master-row-meta{font-size:11px;color:var(--tx-muted,#64748b);margin-top:5px}
+    .pr-master-row-amount{font-size:12px;font-weight:650;white-space:nowrap}
+    .pr-detail-col{min-width:0;min-height:0;display:flex;flex-direction:column}
+    .pr-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-detail-heading h1{font-size:18px;margin:0;font-weight:650}
+    .pr-detail-heading .sub{font-size:11px}
+    .pr-detail-actions{gap:6px;flex-wrap:wrap;justify-content:flex-end}
+    .pr-detail-actions .btn{font-size:11px;padding:5px 9px}
+    .pr-document-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--bd-glass,#e2e8f0);font-size:11px;color:var(--tx-muted,#64748b)}
+    .pr-document-frame-wrap{flex:1;min-height:0;overflow:auto;background:#e8ebef;padding:14px}
+    .pr-document-frame{display:block;width:100%;height:100%;min-height:540px;border:0;background:#fff;box-shadow:0 2px 10px rgba(15,23,42,.16)}
+    .pr-drawer-backdrop{position:fixed;inset:0;z-index:1500;background:rgba(15,23,42,.22)}
+    .pr-drawer-panel{position:absolute;inset:0 0 0 auto;width:min(440px,100vw);height:100%;display:flex;flex-direction:column;background:var(--surface-glass-solid,#fff);box-shadow:-10px 0 32px rgba(15,23,42,.18)}
+    .pr-drawer-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--bd-glass,#e2e8f0)}
+    .pr-drawer-head h2{font-size:16px;margin:0}
+    .pr-drawer-body{padding:14px 18px;overflow:auto;flex:1}
+    .pr-history-row{padding:12px 0;border-bottom:1px solid var(--bd-glass,#e8ebf0)}
+    .pr-history-meta{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--tx-muted,#64748b);margin-bottom:5px}
+    @media(max-width:850px){.pr-payment-layout{height:calc(100vh - 110px);grid-template-columns:minmax(230px,32%) minmax(0,1fr)}.pr-detail-actions .btn{padding:5px 7px}}
+    @media(max-width:620px){.pr-list-header{align-items:flex-start}.pr-list-title{font-size:19px}.pr-payment-layout{height:calc(100vh - 100px);min-height:480px;grid-template-columns:1fr;grid-template-rows:minmax(135px,28%) minmax(0,1fr)}.pr-master-col{border-right:0;border-bottom:1px solid var(--bd-glass,#e2e8f0)}.pr-master-head{padding:7px 9px}.pr-master-search{padding:6px 9px}.pr-master-row{padding:7px 9px}.pr-master-row.active{padding-left:6px}.pr-detail-heading{align-items:flex-start}.pr-detail-actions{gap:4px}.pr-document-frame-wrap{padding:5px}.pr-document-frame{min-height:420px}}
+  `;
+  document.head.appendChild(style);
+}
+
+function paymentReceivedParams() {
+  const state = paymentReceivedListState;
+  const params = { page: state.page, page_size: state.size, ordering: state.ordering };
+  if (state.q.trim()) params.q = state.q.trim();
+  if (state.status) params.status = state.status;
+  if (state.dateFrom) params.date_from = state.dateFrom;
+  if (state.dateTo) params.date_to = state.dateTo;
+  return params;
+}
+
 async function paymentsReceivedPage(root) {
-  root.innerHTML = `<div class="bc">Home / Sales</div><div class="hd"><h1>All Received Payments</h1><div class="act"><button class="btn" type="button" data-pr-import><i class="fa-solid fa-file-import"></i> Import Payments</button><button class="btn p" type="button" data-pr-new>+ New</button></div></div><div class="card" style="margin-top:14px"><div class="cb">${spinner}</div></div>`;
-  root.querySelector('[data-pr-new]').addEventListener('click', () => paymentForm('payments-received'));
-  root.querySelector('[data-pr-import]').addEventListener('click', () => openUniversalImportModal('payments-received', 'Payments Received'));
-  try {
-    const result = await api('payments-received/?page=1&page_size=1');
-    if (!root.isConnected) return;
-    if (result.count > 0) {
-      listPage(root, LISTS['payments-received']);
+  ensurePaymentReceivedStyles();
+  root.innerHTML = `
+    <div class="pr-page">
+      <div class="pr-list-header">
+        <h1 class="pr-list-title">All Received Payments</h1>
+        <div class="pr-list-actions">
+          <button class="btn p" type="button" data-pr-new><i class="fa-solid fa-plus"></i> New</button>
+          <div class="pr-menu-wrap">
+            <button class="btn" type="button" data-pr-menu-toggle="list-menu" aria-label="More payment actions"><i class="fa-solid fa-ellipsis"></i></button>
+            <div class="pr-popup" data-pr-menu="list-menu">
+              <button type="button" data-pr-action="import"><i class="fa-solid fa-file-import"></i> Import Payments</button>
+              <button type="button" data-pr-action="export"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
+              <button type="button" data-pr-action="refresh"><i class="fa-solid fa-rotate"></i> Refresh</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-pr-list-content>${spinner}</div>
+    </div>`;
+  const page = root.querySelector('.pr-page');
+  const content = root.querySelector('[data-pr-list-content]');
+  let rows = [];
+  let count = 0;
+  let debounceTimer;
+
+  const render = () => {
+    const state = paymentReceivedListState;
+    const pageCount = Math.max(1, Math.ceil(count / state.size));
+    const selectedOnPage = rows.filter(row => state.selected.has(String(row.id))).length;
+    const statusOptions = [
+      ['', 'All payments'], ['draft', 'Draft'], ['paid', 'Paid'],
+      ['partially_refunded', 'Partially Refunded'], ['refunded', 'Refunded'], ['void', 'Void'],
+    ];
+    content.innerHTML = `
+      <div class="pr-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button class="btn" type="button" data-pr-filter-toggle aria-expanded="${state.filtersOpen}"><i class="fa-solid fa-filter"></i> Filter</button>
+          <span class="sub" style="font-size:12px;">${count} payment${count === 1 ? '' : 's'}${selectedOnPage ? ` · ${state.selected.size} selected` : ''}</span>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx-muted,#64748b);">Rows
+          <select class="in" data-pr-size style="height:28px;width:66px;padding:2px 5px;">
+            ${[10, 25, 50, 100].map(size => `<option value="${size}" ${state.size === size ? 'selected' : ''}>${size}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div class="pr-filter-panel" ${state.filtersOpen ? '' : 'hidden'}>
+        <label class="pr-filter-field">Search<input class="in" type="search" data-pr-search value="${esc(state.q)}" placeholder="Payment, reference or customer"></label>
+        <label class="pr-filter-field">Status<select class="in" data-pr-status>${statusOptions.map(([value, label]) => `<option value="${value}" ${state.status === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label class="pr-filter-field">Date from<input class="in" type="date" data-pr-date-from value="${esc(state.dateFrom)}"></label>
+        <label class="pr-filter-field">Date to<input class="in" type="date" data-pr-date-to value="${esc(state.dateTo)}"></label>
+        <button class="btn" type="button" data-pr-clear-filters>Clear filters</button>
+      </div>
+      ${rows.length ? `
+        <div class="pr-table-scroll">
+          <table class="pr-table">
+            <thead><tr>
+              <th style="width:38px"><input type="checkbox" data-pr-select-all aria-label="Select all payments" ${rows.length && selectedOnPage === rows.length ? 'checked' : ''}></th>
+              <th><button class="pr-sort" type="button" data-pr-sort="date">Date ${state.ordering.includes('date') ? (state.ordering[0] === '-' ? '↓' : '↑') : ''}</button></th>
+              <th><button class="pr-sort" type="button" data-pr-sort="number">Payment # ${state.ordering.includes('number') ? (state.ordering[0] === '-' ? '↓' : '↑') : ''}</button></th>
+              <th><button class="pr-sort" type="button" data-pr-sort="reference">Reference Number</button></th>
+              <th><button class="pr-sort" type="button" data-pr-sort="customer">Customer Name</button></th>
+              <th>Invoice #</th><th><button class="pr-sort" type="button" data-pr-sort="mode">Mode</button></th>
+              <th class="r"><button class="pr-sort" type="button" data-pr-sort="amount">Amount</button></th>
+              <th class="r">Unused Amount</th>
+            </tr></thead>
+            <tbody>${rows.map(row => `
+              <tr data-pr-row="${row.id}">
+                <td><input type="checkbox" data-pr-select="${row.id}" aria-label="Select payment ${esc(row.number)}" ${paymentReceivedListState.selected.has(String(row.id)) ? 'checked' : ''}></td>
+                <td>${fd(row.date)}</td>
+                <td><button class="lk" type="button" data-pr-open="${row.id}">${esc(row.number)}</button></td>
+                <td>${esc(row.reference || '—')}</td>
+                <td>${esc(row.party || row.customer_name || '—')}</td>
+                <td>${esc(row.invoice_number || '—')}</td>
+                <td>${esc(row.mode_label || row.mode || '—')}</td>
+                <td class="r">${inr(row.amount)}</td>
+                <td class="r">${inr(row.unapplied)}</td>
+              </tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="pr-list-footer">
+          <span>${count ? `Showing ${(paymentReceivedListState.page - 1) * paymentReceivedListState.size + 1}–${Math.min(paymentReceivedListState.page * paymentReceivedListState.size, count)} of ${count}` : 'No records'}</span>
+          <div class="pr-pagination">
+            <button class="btn" type="button" data-pr-prev ${paymentReceivedListState.page <= 1 ? 'disabled' : ''} aria-label="Previous page"><i class="fa-solid fa-chevron-left"></i></button>
+            <span>Page ${paymentReceivedListState.page} of ${pageCount}</span>
+            <button class="btn" type="button" data-pr-next ${paymentReceivedListState.page >= pageCount ? 'disabled' : ''} aria-label="Next page"><i class="fa-solid fa-chevron-right"></i></button>
+          </div>
+        </div>
+      ` : `<div class="pr-table-scroll"><div class="pr-empty"><i class="fa-solid fa-wallet" style="font-size:28px;display:block;margin-bottom:12px;color:#94a3b8;"></i><b>${count ? 'No payments match these filters.' : 'No payments received, yet.'}</b><div style="margin-top:7px;">${count ? 'Change or clear the search filters.' : 'Payments will appear here when recorded.'}</div>${!count ? '<button class="btn p" type="button" data-pr-new-empty style="margin-top:15px;">+ New Payment</button>' : ''}</div></div>`}
+    `;
+  };
+
+  const load = async () => {
+    content.innerHTML = `<div class="card"><div class="cb">${spinner}</div></div>`;
+    try {
+      const result = await api('payments-received/?' + qs(paymentReceivedParams()));
+      if (!page.isConnected) return;
+      rows = result.results || [];
+      count = Number(result.count || 0);
+      render();
+    } catch (error) {
+      if (page.isConnected) content.innerHTML = `${errBox(error.message, true)}<div style="text-align:center;margin-top:10px;"><button class="btn" type="button" data-pr-action="refresh">Retry</button></div>`;
+    }
+  };
+
+  page.addEventListener('input', event => {
+    if (!event.target.matches('[data-pr-search]')) return;
+    paymentReceivedListState.q = event.target.value;
+    paymentReceivedListState.page = 1;
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(load, 250);
+  });
+  page.addEventListener('change', event => {
+    const target = event.target;
+    if (target.matches('[data-pr-status]')) paymentReceivedListState.status = target.value;
+    else if (target.matches('[data-pr-date-from]')) paymentReceivedListState.dateFrom = target.value;
+    else if (target.matches('[data-pr-date-to]')) paymentReceivedListState.dateTo = target.value;
+    else if (target.matches('[data-pr-size]')) paymentReceivedListState.size = Number(target.value);
+    else if (target.matches('[data-pr-select]')) {
+      if (target.checked) paymentReceivedListState.selected.add(String(target.dataset.prSelect));
+      else paymentReceivedListState.selected.delete(String(target.dataset.prSelect));
+      render();
+      return;
+    } else if (target.matches('[data-pr-select-all]')) {
+      rows.forEach(row => target.checked
+        ? paymentReceivedListState.selected.add(String(row.id))
+        : paymentReceivedListState.selected.delete(String(row.id)));
+      render();
+      return;
+    } else return;
+    paymentReceivedListState.page = 1;
+    load();
+  });
+  page.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (event.target.closest('.pr-menu-wrap') === null) page.querySelectorAll('.pr-popup').forEach(menu => menu.classList.remove('on'));
+    if (event.target.closest('input')) return;
+    if (!button) {
+      const row = event.target.closest('[data-pr-row]');
+      if (row) paymentDetail('payments-received', row.dataset.prRow);
       return;
     }
-    root.innerHTML = `<div class="bc">Home / Sales</div><div class="hd"><h1>All Received Payments</h1><div class="act"><button class="btn" type="button" data-pr-import><i class="fa-solid fa-file-import"></i> Import Payments</button><button class="btn p" type="button" data-pr-new>+ New</button></div></div>
-      <div class="card" style="margin-top:14px;padding:24px 20px;">
-        <div style="text-align:center;padding:18px 0 26px;">
-          <div style="font-size:30px;color:#94a3b8;margin-bottom:10px;"><i class="fa-solid fa-wallet"></i></div>
-          <h2 style="margin:0 0 8px;font-size:18px;">No payments received, yet.</h2>
-          <p class="sub" style="margin:0 0 16px;">Payments will be added once your customers pay for their invoices.</p>
-          <button class="btn p" type="button" data-pr-unpaid>Go to Unpaid Invoices</button>
-          <button class="btn" type="button" data-pr-import style="margin-left:8px;"><i class="fa-solid fa-file-import"></i> Import Payments</button>
-        </div>
-        <div style="border-top:1px solid var(--bd);padding-top:20px;">
-          <h3 style="font-size:14px;margin:0 0 16px;">Payment lifecycle</h3>
-          <div style="display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;">
-            ${[['Initial Request','Initial request'],['Reminder 1','Reminder 1'],['Reminder 2','Reminder 2'],['Reminder N','Reminder N']].map((item, index) => `${index ? '<span class="sub">&rarr;</span>' : ''}<span class="btn" style="cursor:default;">${esc(item[0])}</span>`).join('')}
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:24px;">
-            <div>
-              <h4 style="font-size:13px;margin:0 0 8px;">Payment methods</h4>
-              <p class="sub" style="margin:0;">PayPal · Credit Card · Bank · Manual / Offline</p>
+    if (button.dataset.prMenuToggle) {
+      const menu = page.querySelector(`[data-pr-menu="${button.dataset.prMenuToggle}"]`);
+      if (menu) menu.classList.toggle('on');
+    } else if (button.matches('[data-pr-new], [data-pr-new-empty]')) {
+      paymentForm('payments-received');
+    } else if (button.dataset.prOpen) {
+      paymentDetail('payments-received', button.dataset.prOpen);
+    } else if (button.dataset.prSort) {
+      const key = button.dataset.prSort;
+      paymentReceivedListState.ordering = paymentReceivedListState.ordering === key ? `-${key}` : key;
+      paymentReceivedListState.page = 1;
+      load();
+    } else if (button.hasAttribute('data-pr-filter-toggle')) {
+      paymentReceivedListState.filtersOpen = !paymentReceivedListState.filtersOpen;
+      render();
+    } else if (button.hasAttribute('data-pr-clear-filters')) {
+      paymentReceivedListState.q = '';
+      paymentReceivedListState.status = '';
+      paymentReceivedListState.dateFrom = '';
+      paymentReceivedListState.dateTo = '';
+      paymentReceivedListState.page = 1;
+      load();
+    } else if (button.hasAttribute('data-pr-prev')) {
+      paymentReceivedListState.page = Math.max(1, paymentReceivedListState.page - 1);
+      load();
+    } else if (button.hasAttribute('data-pr-next')) {
+      paymentReceivedListState.page += 1;
+      load();
+    } else if (button.dataset.prAction === 'refresh') {
+      paymentReceivedListState.page = 1;
+      load();
+    } else if (button.dataset.prAction === 'import') {
+      openUniversalImportModal('payments-received', 'Payments Received');
+    } else if (button.dataset.prAction === 'export') {
+      location.href = '/api/payments-received/?' + qs({ ...paymentReceivedParams(), export: 'csv' });
+    }
+  });
+  await load();
+}
+
+async function paymentReceiptMasterDetail(root, selectedId) {
+  ensurePaymentReceivedStyles();
+  const readOnly = Boolean(APP.user && APP.user.permissions && APP.user.permissions.is_read_only);
+  root.innerHTML = `
+    <div class="pr-page">
+      <div class="pr-payment-layout">
+        <aside class="pr-master-col">
+          <div class="pr-master-head">
+            <h2>All Received Payments <i class="fa-solid fa-chevron-down" style="font-size:10px;color:var(--tx-muted,#64748b);"></i></h2>
+            <div style="display:flex;gap:5px;align-items:center;">
+              ${readOnly ? '' : '<button class="btn p" type="button" data-pr-new title="New payment"><i class="fa-solid fa-plus"></i></button>'}
+              <div class="pr-menu-wrap">
+                <button class="btn" type="button" data-pr-menu-toggle="detail-menu" aria-label="More payment actions"><i class="fa-solid fa-ellipsis"></i></button>
+                <div class="pr-popup" data-pr-menu="detail-menu">
+                  <button type="button" data-pr-action="back"><i class="fa-solid fa-list"></i> All Received Payments</button>
+                  <button type="button" data-pr-action="import"><i class="fa-solid fa-file-import"></i> Import Payments</button>
+                </div>
+              </div>
             </div>
-            <div>
-              <h4 style="font-size:13px;margin:0 0 8px;">Paid Through Client Portal</h4>
-              <p class="sub" style="margin:0;">Automatic recurring invoice charges and online payment gateway receipts.</p>
+          </div>
+          <div class="pr-master-search"><input class="in" type="search" data-pr-master-search placeholder="Search payments" aria-label="Search payments"></div>
+          <div class="pr-master-list" data-pr-master-list>${spinner}</div>
+        </aside>
+        <main class="pr-detail-col" data-pr-detail-col><div class="pr-empty">${spinner}</div></main>
+      </div>
+    </div>`;
+  const page = root.querySelector('.pr-page');
+  const masterList = page.querySelector('[data-pr-master-list]');
+  const detailCol = page.querySelector('[data-pr-detail-col]');
+  let masterRows = [];
+  let currentPayment = null;
+  let templates = [];
+  let selectedTemplateId = null;
+  let detailRequest = 0;
+  let filterTimer;
+
+  const templateName = () => {
+    const selected = templates.find(item => String(item.id) === String(selectedTemplateId));
+    return selected ? selected.name : 'Default template';
+  };
+  const paymentPdfUrl = (id, download = false) => {
+    const params = {};
+    if (selectedTemplateId) params.template_id = selectedTemplateId;
+    if (download) params.download = '1';
+    const query = Object.keys(params).length ? `?${qs(params)}` : '';
+    return `/api/pdf-templates/payments-received/${id}/render/${query}`;
+  };
+  const renderMasterRows = () => {
+    const search = (page.querySelector('[data-pr-master-search]')?.value || '').trim().toLowerCase();
+    const visibleRows = masterRows.filter(row => !search
+      || `${row.number || ''} ${row.party || ''} ${row.reference || ''}`.toLowerCase().includes(search));
+    masterList.innerHTML = visibleRows.length ? visibleRows.map(row => `
+      <div class="pr-master-row ${String(row.id) === String(selectedId) ? 'active' : ''}" data-pr-select-payment="${row.id}" role="button" tabindex="0">
+        <div class="pr-master-row-main">
+          <div class="pr-master-row-num">${esc(row.number || 'Payment')}</div>
+          <div class="pr-master-row-party">${esc(row.party || row.customer_name || '—')}</div>
+          <div class="pr-master-row-meta">${fd(row.date)} · ${esc(row.status_label || row.status || '')}</div>
+        </div>
+        <div class="pr-master-row-amount">${inr(row.amount)}</div>
+      </div>`).join('') : '<div class="pr-empty">No payments found.</div>';
+  };
+  const renderDetail = () => {
+    const d = currentPayment;
+    if (!d) return;
+    const status = (d.status_label || d.status || '').toLowerCase();
+    const refundable = num(d.refundable_amount);
+    const pdfUrl = `${paymentPdfUrl(d.id)}#toolbar=0&navpanes=0`;
+    const attachmentCount = Number(d.attachment_count || (d.attachments || []).length || 0);
+    detailCol.innerHTML = `
+      <div class="pr-detail-heading">
+        <div><h1>${esc(d.number || 'Payment Receipt')}</h1><span class="sub">${esc(d.payment_type_label || 'Payment Received')} · ${badge(d.status_label || d.status)}</span></div>
+        <div class="pr-detail-actions">
+          ${readOnly ? '' : `<button class="btn" type="button" data-pr-act="edit"><i class="fa-solid fa-pen"></i> Edit</button>
+          <div class="pr-menu-wrap">
+            <button class="btn" type="button" data-pr-menu-toggle="send-menu"><i class="fa-regular fa-envelope"></i> Send <i class="fa-solid fa-chevron-down"></i></button>
+            <div class="pr-popup" data-pr-menu="send-menu">
+              <button type="button" data-pr-act="send-email"><i class="fa-solid fa-envelope"></i> Send Email</button>
+              <button type="button" data-pr-act="send-sms"><i class="fa-solid fa-comment-sms"></i> Send SMS</button>
+            </div>
+          </div>`}
+          <div class="pr-menu-wrap">
+            <button class="btn" type="button" data-pr-menu-toggle="pdf-menu"><i class="fa-solid fa-print"></i> PDF / Print <i class="fa-solid fa-chevron-down"></i></button>
+            <div class="pr-popup" data-pr-menu="pdf-menu">
+              <button type="button" data-pr-act="download-pdf"><i class="fa-solid fa-file-pdf"></i> Download PDF</button>
+              <button type="button" data-pr-act="print"><i class="fa-solid fa-print"></i> Print</button>
             </div>
           </div>
-          <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--bd);">
-            <p class="sub" style="margin:0 0 6px;">Automatic recurring invoice charges are processed through your configured payment gateway.</p>
-            <p class="sub" style="margin:0 0 6px;">Configure payment gateways to accept online payments from customers.</p>
-            <p class="sub" style="margin:0 0 6px;">Record offline bank, cash, cheque or card payments manually.</p>
-            <p class="sub" style="margin:0;">Send payment receipts to customers by email or SMS after recording a payment.</p>
+          ${!readOnly && refundable > 0 && !['draft', 'void', 'refunded'].includes(d.status) ? '<button class="btn" type="button" data-pr-act="refund"><i class="fa-solid fa-arrow-rotate-left"></i> Refund</button>' : ''}
+          <div class="pr-menu-wrap">
+            <button class="btn" type="button" data-pr-menu-toggle="more-menu" aria-label="More actions"><i class="fa-solid fa-ellipsis"></i></button>
+            <div class="pr-popup" data-pr-menu="more-menu">
+              <button type="button" data-pr-act="journal"><i class="fa-solid fa-book-journal-whills"></i> View Journal</button>
+              ${!readOnly && status !== 'void' ? '<button type="button" data-pr-act="void"><i class="fa-solid fa-ban"></i> Void</button>' : ''}
+              ${!readOnly ? '<button type="button" data-pr-act="delete" style="color:#dc2626;"><i class="fa-solid fa-trash-can"></i> Delete</button>' : ''}
+            </div>
           </div>
+          <button class="btn" type="button" data-pr-act="attachments" title="Attachments"><i class="fa-solid fa-paperclip"></i> ${attachmentCount}</button>
+          <button class="btn" type="button" data-pr-act="history" title="Payment History"><i class="fa-regular fa-clock"></i></button>
+          <button class="btn" type="button" data-pr-act="back" title="Close payment" aria-label="Close payment"><i class="fa-solid fa-xmark"></i></button>
         </div>
+      </div>
+      <div class="pr-document-tools">
+        <span>PDF Template: <b>${esc(templateName())}</b></span>
+        <button class="btn" type="button" data-pr-act="change-template">Change</button>
+      </div>
+      <div class="pr-document-frame-wrap">
+        <iframe class="pr-document-frame" title="Payment receipt ${esc(d.number)}" src="${esc(pdfUrl)}"></iframe>
       </div>`;
-    root.querySelector('[data-pr-new]').addEventListener('click', () => paymentForm('payments-received'));
-    root.querySelectorAll('[data-pr-import]').forEach(button => button.addEventListener('click', () => openUniversalImportModal('payments-received', 'Payments Received')));
-    root.querySelector('[data-pr-unpaid]').addEventListener('click', () => { location.hash = '#/sales/invoices?status=unpaid'; });
+  };
+  const loadPayment = async id => {
+    const requestId = ++detailRequest;
+    selectedId = id;
+    currentPayment = null;
+    detailCol.innerHTML = `<div class="pr-empty">${spinner}</div>`;
+    try {
+      const payment = await api(`payments-received/${id}/`);
+      if (!page.isConnected || requestId !== detailRequest) return;
+      currentPayment = payment;
+      renderMasterRows();
+      renderDetail();
+    } catch (error) {
+      if (requestId === detailRequest) detailCol.innerHTML = errBox(error.message, true);
+    }
+  };
+  const loadMaster = async () => {
+    try {
+      const params = { page: 1, page_size: 100, ordering: paymentReceivedListState.ordering };
+      if (paymentReceivedListState.q.trim()) params.q = paymentReceivedListState.q.trim();
+      if (paymentReceivedListState.status) params.status = paymentReceivedListState.status;
+      if (paymentReceivedListState.dateFrom) params.date_from = paymentReceivedListState.dateFrom;
+      if (paymentReceivedListState.dateTo) params.date_to = paymentReceivedListState.dateTo;
+      const result = await api('payments-received/?' + qs(params));
+      if (!page.isConnected) return;
+      masterRows = result.results || [];
+      renderMasterRows();
+    } catch (error) {
+      masterList.innerHTML = errBox(error.message, true);
+    }
+  };
+
+  page.addEventListener('input', event => {
+    if (!event.target.matches('[data-pr-master-search]')) return;
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(renderMasterRows, 150);
+  });
+  page.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (event.target.closest('.pr-menu-wrap') === null) page.querySelectorAll('.pr-popup').forEach(menu => menu.classList.remove('on'));
+    if (button && button.dataset.prMenuToggle) {
+      const menu = page.querySelector(`[data-pr-menu="${button.dataset.prMenuToggle}"]`);
+      if (menu) menu.classList.toggle('on');
+      return;
+    }
+    const row = event.target.closest('[data-pr-select-payment]');
+    if (row && !button) {
+      await loadPayment(row.dataset.prSelectPayment);
+      return;
+    }
+    if (!button) return;
+    const action = button.dataset.prAct || button.dataset.prAction;
+    if (button.hasAttribute('data-pr-new')) {
+      paymentForm('payments-received');
+      return;
+    }
+    if (action === 'back') {
+      paymentsReceivedPage(root);
+    } else if (action === 'import') {
+      openUniversalImportModal('payments-received', 'Payments Received');
+    } else if (action === 'edit' && currentPayment) {
+      paymentForm('payments-received', currentPayment);
+    } else if (action === 'send-email' && currentPayment) {
+      openSendEmailModal(currentPayment, 'payments-received');
+    } else if (action === 'send-sms' && currentPayment) {
+      openSendSmsModal(currentPayment, 'payments-received');
+    } else if (action === 'download-pdf' && currentPayment) {
+      const popup = window.open(paymentPdfUrl(currentPayment.id, true), '_blank');
+      if (!popup) toast('Allow pop-ups to download the payment receipt.', 'err');
+      else popup.opener = null;
+    } else if (action === 'print' && currentPayment) {
+      const popup = window.open(paymentPdfUrl(currentPayment.id), '_blank');
+      if (!popup) toast('Allow pop-ups to print the payment receipt.', 'err');
+      else popup.opener = null;
+    } else if (action === 'change-template') {
+      openPaymentReceiptTemplateModal(templates, selectedTemplateId, templateId => {
+        selectedTemplateId = templateId;
+        renderDetail();
+      });
+    } else if (action === 'refund' && currentPayment) {
+      openPaymentReceivedRefundModal(currentPayment, async () => {
+        await loadPayment(selectedId);
+        await loadMaster();
+      });
+    } else if (action === 'journal' && currentPayment) {
+      openViewJournalModal(currentPayment, 'payments-received');
+    } else if (action === 'void' && currentPayment) {
+      if (!(await confirmBox({
+        title: `Void Payment ${currentPayment.number}?`,
+        message: 'This reverses the payment journal and restores invoice balances.',
+        okText: 'Void Payment',
+        danger: true,
+      }))) return;
+      try {
+        await api(`payments-received/${currentPayment.id}/void/`, { method: 'POST', body: {} });
+        toast(`Payment ${currentPayment.number} voided.`, 'ok');
+        await loadPayment(selectedId);
+        await loadMaster();
+      } catch (error) {
+        toast(error.message, 'err');
+      }
+    } else if (action === 'delete' && currentPayment) {
+      if (!(await confirmBox({
+        title: `Delete Payment ${currentPayment.number}?`,
+        message: 'This reverses the payment and removes its journal entry. Transaction-lock and accounting restrictions are enforced by the server.',
+        okText: 'Delete Payment',
+        danger: true,
+      }))) return;
+      try {
+        await api(`payments-received/${currentPayment.id}/`, { method: 'DELETE' });
+        toast(`Payment ${currentPayment.number} deleted.`, 'ok');
+        paymentsReceivedPage(root);
+      } catch (error) {
+        toast(error.message, 'err');
+      }
+    } else if (action === 'attachments' && currentPayment) {
+      openPaymentAttachmentsDrawer(currentPayment, count => {
+        currentPayment.attachment_count = count;
+        renderDetail();
+      }, readOnly);
+    } else if (action === 'history' && currentPayment) {
+      openPaymentHistoryDrawer(currentPayment);
+    }
+  });
+
+  let templateResult;
+  try {
+    templateResult = await api('pdf-templates/?module=payments-received');
   } catch (error) {
-    if (root.isConnected) root.innerHTML = errBox(error.message, true);
+    detailCol.innerHTML = errBox(error.message, true);
+    return;
+  }
+  templates = templateResult.templates || [];
+  const defaultTemplate = templates.find(template => template.is_default) || templates[0];
+  selectedTemplateId = defaultTemplate ? defaultTemplate.id : null;
+  await Promise.all([loadMaster(), loadPayment(selectedId)]);
+}
+
+function openPaymentReceiptTemplateModal(templates, selectedTemplateId, onSelect) {
+  if (!templates.length) {
+    toast('No Payments Received PDF templates are available.', 'err');
+    return;
+  }
+  const modal = Modal.open({
+    title: 'Choose PDF Template',
+    body: `<label class="pr-filter-field" style="width:100%;">Template
+      <select class="in" data-pr-template-choice>${templates.map(template => `<option value="${template.id}" ${String(template.id) === String(selectedTemplateId) ? 'selected' : ''}>${esc(template.name)}${template.is_default ? ' (Default)' : ''}</option>`).join('')}</select>
+    </label>`,
+    footer: '<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" data-pr-template-apply>Use Template</button>',
+  });
+  modal.el.addEventListener('click', event => {
+    if (!event.target.closest('[data-pr-template-apply]')) return;
+    const choice = modal.el.querySelector('[data-pr-template-choice]');
+    onSelect(choice.value);
+    modal.close();
+  });
+}
+
+function openPaymentReceivedRefundModal(payment, onDone) {
+  const refundable = num(payment.refundable_amount);
+  if (refundable <= 0) {
+    toast('This payment has no refundable balance.', 'err');
+    return;
+  }
+  const modal = Modal.open({
+    title: `Refund Payment ${esc(payment.number)}`,
+    body: `<div class="pr-filter-field">Refund Amount
+      <input class="in" data-pr-refund-amount type="number" min="0.01" max="${refundable}" step="0.01" value="${refundable.toFixed(2)}">
+      <span class="sub">Maximum refundable: ${inr(refundable)}</span>
+    </div><div data-pr-refund-error class="hp" style="margin-top:8px;"></div>`,
+    footer: '<button class="btn" type="button" data-close>Cancel</button><button class="btn p" type="button" data-pr-refund-submit>Process Refund</button>',
+  });
+  modal.el.addEventListener('click', async event => {
+    const button = event.target.closest('[data-pr-refund-submit]');
+    if (!button || button.disabled) return;
+    const amount = num(modal.el.querySelector('[data-pr-refund-amount]').value);
+    const errorEl = modal.el.querySelector('[data-pr-refund-error]');
+    if (amount <= 0 || amount > refundable + 0.009) {
+      errorEl.textContent = `Enter an amount between 0.01 and ${inr(refundable)}.`;
+      return;
+    }
+    button.disabled = true;
+    try {
+      await api(`payments-received/${payment.id}/refund/`, { method: 'POST', body: { amount } });
+      toast(`Refund of ${inr(amount)} processed.`, 'ok');
+      modal.close();
+      if (onDone) await onDone();
+    } catch (error) {
+      errorEl.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+function openPaymentDrawer(title, content = '<div class="pr-empty">Loading…</div>') {
+  const overlay = document.createElement('div');
+  overlay.className = 'pr-drawer-backdrop';
+  overlay.innerHTML = `<aside class="pr-drawer-panel" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="pr-drawer-head"><h2>${esc(title)}</h2><button class="btn" type="button" data-pr-drawer-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="pr-drawer-body" data-pr-drawer-body>${content}</div>
+  </aside>`;
+  document.body.appendChild(overlay);
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    overlay.remove();
+  };
+  const onKeyDown = event => {
+    if (event.key === 'Escape') close();
+  };
+  overlay.addEventListener('click', event => {
+    if (event.target === overlay || event.target.closest('[data-pr-drawer-close]')) close();
+  });
+  document.addEventListener('keydown', onKeyDown);
+  return { overlay, body: overlay.querySelector('[data-pr-drawer-body]'), close };
+}
+
+async function openPaymentAttachmentsDrawer(payment, onCountChange, readOnly) {
+  const drawer = openPaymentDrawer(`Attachments · ${payment.number}`);
+  let attachments = [];
+  const render = () => {
+    drawer.body.innerHTML = `
+      ${readOnly ? '' : `<label class="btn" style="display:inline-flex;align-items:center;gap:7px;margin-bottom:14px;cursor:pointer;"><i class="fa-solid fa-upload"></i> Upload files<input type="file" data-pr-att-input multiple hidden></label>`}
+      <div style="font-size:12px;font-weight:650;margin-bottom:8px;">Attached Files (${attachments.length})</div>
+      ${attachments.length ? attachments.map(file => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd-glass,#e2e8f0);">
+          <div style="min-width:0;"><div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;">${esc(file.filename)}</div><div class="sub" style="font-size:11px;margin-top:4px;">${fmtBytes(file.file_size)} · ${fd(file.created_at ? String(file.created_at).split('T')[0] : '')}</div></div>
+          <div style="display:flex;gap:5px;flex-shrink:0;"><a class="btn" href="${esc(file.url || file.file_data)}" target="_blank" rel="noopener" download="${esc(file.filename)}">View</a>${readOnly ? '' : `<button class="btn d" type="button" data-pr-att-delete="${file.id}">Delete</button>`}</div>
+        </div>`).join('') : '<div class="pr-empty">No files attached to this payment.</div>'}`;
+  };
+  const load = async () => {
+    try {
+      attachments = await api(`attachments/?entity_type=payment_received&entity_id=${payment.id}`);
+      render();
+    } catch (error) {
+      drawer.body.innerHTML = errBox(error.message, true);
+    }
+  };
+  drawer.body.addEventListener('change', async event => {
+    const input = event.target.closest('[data-pr-att-input]');
+    if (!input || !input.files) return;
+    for (const file of Array.from(input.files)) {
+      if (file.size > 10 * 1024 * 1024) {
+        toast(`${file.name} exceeds the 10 MB attachment limit.`, 'err');
+        continue;
+      }
+      try {
+        const fileData = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+          reader.readAsDataURL(file);
+        });
+        const uploaded = await api('attachments/', {
+          method: 'POST',
+          body: {
+            entity_type: 'payment_received', entity_id: payment.id,
+            filename: file.name, file_size: file.size, mime_type: file.type,
+            file_data: fileData,
+          },
+        });
+        attachments.unshift(uploaded);
+      } catch (error) {
+        toast(`Upload failed: ${error.message}`, 'err');
+      }
+    }
+    render();
+    if (onCountChange) onCountChange(attachments.length);
+  });
+  drawer.body.addEventListener('click', async event => {
+    const button = event.target.closest('[data-pr-att-delete]');
+    if (!button) return;
+    try {
+      await api(`attachments/${button.dataset.prAttDelete}/`, { method: 'DELETE' });
+      attachments = attachments.filter(file => String(file.id) !== String(button.dataset.prAttDelete));
+      render();
+      if (onCountChange) onCountChange(attachments.length);
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+  });
+  await load();
+}
+
+async function openPaymentHistoryDrawer(payment) {
+  const drawer = openPaymentDrawer(`Payment History · ${payment.number}`);
+  try {
+    const response = await api('audit-logs/?' + qs({ q: payment.number, page_size: 100 }));
+    const logs = (response.results || []).filter(log =>
+      String(log.entity_type || '').toLowerCase() === 'paymentreceived'
+      && (String(log.entity_id) === String(payment.id)
+        || String(log.entity_id) === String(payment.number)
+        || String(log.summary || '').includes(String(payment.number)))
+    );
+    drawer.body.innerHTML = logs.length ? logs.map(log => `
+      <div class="pr-history-row">
+        <div class="pr-history-meta"><span>${esc(log.username || 'System')} · ${esc(log.action || '')}</span><span>${esc(new Date(log.timestamp).toLocaleString())}</span></div>
+        <div style="font-size:12px;">${esc(log.summary || '')}</div>
+      </div>`).join('') : '<div class="pr-empty">No payment history is available.</div>';
+  } catch (error) {
+    drawer.body.innerHTML = errBox(error.message, true);
   }
 }
 
@@ -3733,7 +4359,9 @@ function openSendSmsModal(doc, kind, onDone) {
   }
   const partyName = doc.party || party.name || 'Customer';
   const orgName = (APP.org && APP.org.name) || 'Convosis';
-  const defaultMsg = `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
+  const defaultMsg = kind === 'payments-received'
+    ? `Dear ${partyName}, we received your payment of ${inr(doc.amount)} on ${fd(doc.date)}. Receipt ${doc.number}. - ${orgName}`
+    : `Dear ${partyName}, invoice ${doc.number} for ${inr(doc.total)} has been generated. Due date: ${fd(doc.due_date)}. - ${orgName}`;
   const m = Modal.open({
     title: `Send SMS · ${esc(doc.number || '')}`,
     wide: false,
@@ -6284,7 +6912,9 @@ async function expenseDetail(id) {
 }
 
 async function paymentDetail(kind, id) {
-  const rec = kind === 'payments-received', d = await api(`${kind}/${id}/`);
+  const rec = kind === 'payments-received';
+  if (rec) return paymentReceiptMasterDetail($('#pg'), id);
+  const d = await api(`${kind}/${id}/`);
   const isVoid = d.status === 'void';
   const m = Modal.open({
     dialog: true,

@@ -4444,8 +4444,36 @@ class PaymentReceivedResource(PaymentResource):
     Model, Doc, Alloc, Party = PaymentReceived, Invoice, ReceivedAllocation, Customer
     party_attr, doc_attr, prefix, posted = 'customer', 'invoice', 'PR', 'sent'
     search_fields = ('number', 'customer__name', 'reference', 'mode', 'allocations__invoice__number')
+    orderings = {
+        'date': 'date', 'number': 'number', 'reference': 'reference',
+        'customer': 'customer__name', 'mode': 'mode', 'amount': 'amount',
+    }
     csv_cols = [('Receipt#', 'number'), ('Customer', 'party'), ('Date', 'date'), ('Mode', 'mode_label'),
                 ('Reference', 'reference'), ('Amount', 'amount'), ('Applied', 'applied'), ('Unapplied', 'unapplied')]
+
+    def filter_qs(self, qs, request):
+        status = request.GET.get('status', '').strip()
+        if status:
+            qs = qs.filter(status=status)
+        date_from = request.GET.get('date_from', '').strip()
+        date_to = request.GET.get('date_to', '').strip()
+        if date_from:
+            try:
+                date_from = datetime.date.fromisoformat(date_from)
+            except ValueError:
+                raise ApiError(400, 'Enter a valid start date.', {'date_from': 'Use YYYY-MM-DD.'})
+            qs = qs.filter(date__gte=date_from)
+        if date_to:
+            try:
+                date_to = datetime.date.fromisoformat(date_to)
+            except ValueError:
+                raise ApiError(400, 'Enter a valid end date.', {'date_to': 'Use YYYY-MM-DD.'})
+            qs = qs.filter(date__lte=date_to)
+        if date_from and date_to and date_from > date_to:
+            raise ApiError(400, 'Start date cannot be after end date.', {
+                'date_to': 'Choose an end date on or after the start date.'
+            })
+        return qs
 
     def queryset(self, request):
         qs = super().queryset(request)
@@ -5076,6 +5104,21 @@ class PaymentReceivedResource(PaymentResource):
 
     def detail(self, o):
         result = self.row(o)
+        customer = o.customer
+        result['customer_email'] = customer.email or ''
+        result['customer_phone'] = customer.phone or ''
+        result['party_details'] = {
+            'name': customer.name,
+            'email': customer.email or '',
+            'phone': customer.phone or '',
+            'gstin': customer.gstin or '',
+            'pan': customer.pan or '',
+            'billing_address': getattr(customer, 'billing_address', '') or '',
+            'city': customer.billing_city or '',
+            'state': getattr(customer, 'state', '') or '',
+            'pincode': customer.billing_pincode or '',
+            'country': getattr(customer, 'billing_country', '') or 'India',
+        }
         if o.status == 'draft':
             allocations = []
             for item in o.draft_allocations or []:
@@ -14721,6 +14764,8 @@ def pdf_template_render_view(request, module, document_id):
     disposition = 'attachment' if request.method == 'GET' and request.GET.get('download') == '1' else 'inline'
     response['Content-Disposition'] = f'{disposition}; filename="{filename}.pdf"'
     response['Cache-Control'] = 'private, no-store'
+    if module == 'payments-received':
+        response['X-Frame-Options'] = 'SAMEORIGIN'
     return response
 
 @api_view

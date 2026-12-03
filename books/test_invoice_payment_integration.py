@@ -298,6 +298,52 @@ class InvoicePaymentIntegrationTests(TestCase):
         dup_resp = self.client.post(f'/api/sales-orders/{so.id}/convert-to-invoice/', data=json.dumps({}), content_type='application/json')
         self.assertEqual(dup_resp.status_code, 400)
 
+    def test_payment_requires_explicit_active_deposit_account(self):
+        payload = {
+            'customer': self.customer.id,
+            'date': str(timezone.localdate()),
+            'amount': '250.00',
+            'status': 'draft',
+        }
+        for invalid_account in (None, 99999999):
+            invalid_payload = dict(payload)
+            if invalid_account is not None:
+                invalid_payload['bank_account_id'] = invalid_account
+            response = self.client.post(
+                '/api/payments-received/',
+                data=json.dumps(invalid_payload),
+                content_type='application/json',
+            )
+            self.assertEqual(response.status_code, 400, response.content)
+
+        self.assertFalse(PaymentReceived.objects.filter(customer=self.customer).exists())
+        self.bank_account.refresh_from_db()
+        self.assertEqual(self.bank_account.current_balance, Decimal('50000.00'))
+        self.assertFalse(BankTransaction.objects.filter(
+            matched_entity_type='payment_received'
+        ).exists())
+
+        payload['bank_account_id'] = self.bank_account.id
+        create_response = self.client.post(
+            '/api/payments-received/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(create_response.status_code, 201, create_response.content)
+        payment = PaymentReceived.objects.get(pk=create_response.json()['id'])
+
+        update_response = self.client.put(
+            f'/api/payments-received/{payment.id}/',
+            data=json.dumps({'bank_account_id': ''}),
+            content_type='application/json',
+        )
+        self.assertEqual(update_response.status_code, 400, update_response.content)
+        payment.refresh_from_db()
+        self.assertEqual(payment.bank_account_id, self.bank_account.id)
+        self.assertEqual(payment.status, 'draft')
+        self.bank_account.refresh_from_db()
+        self.assertEqual(self.bank_account.current_balance, Decimal('50000.00'))
+
     def test_customer_advance_draft_payment_and_partial_application(self):
         custom_field = CustomField.objects.create(
             organization=self.org,

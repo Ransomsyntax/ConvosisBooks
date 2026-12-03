@@ -6419,14 +6419,6 @@ async function paymentReceivedForm(pre = {}) {
   const customFields = Array.isArray(customResponse) ? customResponse : (customResponse.results || []);
   const customerId = data.customer_id || data.customer || data.party_id || data.party || '';
   const customer = customers.find(item => String(item.id) === String(customerId));
-  const bankOpts = [
-    ['', 'Select Bank or Cash Account…'],
-    ...bankAccounts.map(item => [
-      item.id,
-      `${item.display_name || item.name}${item.account_type === 'cash' ? ' (Cash)' : ''}`,
-    ]),
-    ['__add_new__', '+ Add New Bank Account…'],
-  ];
   const stateOptions = GST_STATE_OPTIONS.map(([value, label]) => {
     const clean = String(value).replace(/^\[\d+\]\s*/, '');
     return [clean, clean || label.replace(/^\[\d+\]\s*/, '')];
@@ -6449,6 +6441,21 @@ async function paymentReceivedForm(pre = {}) {
   ];
   const currency = customer && customer.currency ? customer.currency : (APP.org.base_currency || 'INR');
   const number = data.number || (numberPreview && (numberPreview.next_number || numberPreview.number)) || '';
+  const allocationValues = new Map();
+  const bankAccountLabel = account => {
+    const name = String(account.name || '').trim();
+    const bank = String(account.bank_name || '').trim();
+    const rawNumber = account.masked_account_number || account.account_number || '';
+    const lastFour = String(rawNumber).replace(/\D/g, '').slice(-4);
+    const details = [bank && bank.toLowerCase() !== name.toLowerCase() ? bank : '', lastFour ? `••••${lastFour}` : '']
+      .filter(Boolean).join(' ');
+    return `${name}${details ? ` - ${details}` : ''}${account.account_type === 'cash' ? ' (Cash)' : ''}`;
+  };
+  const renderBankOptions = selected => opts([
+    ['', 'Select Bank or Cash Account…'],
+    ...bankAccounts.map(account => [account.id, bankAccountLabel(account)]),
+    ['__add_new__', 'Add New Bank Account…'],
+  ], selected);
   let invoiceList = [];
   let customerDetail = null;
   const initialCustomerId = String(customerId || '');
@@ -6520,9 +6527,8 @@ async function paymentReceivedForm(pre = {}) {
         .pr-number-input select { width: 150px; flex: 0 1 150px; }
         .pr-number-input .btn { flex: 0 0 42px; height: 42px; padding: 0; }
         .pr-choice { display: flex; gap: 18px; align-items: center; min-height: 42px; }
-        .pr-choice button { display: inline-flex; gap: 8px; align-items: center; padding: 0; border: 0; background: transparent; color: var(--tx,#0f172a); cursor: pointer; }
-        .pr-choice-dot { width: 16px; height: 16px; border: 1px solid var(--bd,#94a3b8); border-radius: 50%; }
-        .pr-choice button[aria-pressed="true"] .pr-choice-dot { border: 5px solid var(--accent,#3b82f6); }
+        .pr-choice label { display: inline-flex; gap: 8px; align-items: center; color: var(--tx,#0f172a); cursor: pointer; }
+        .pr-choice input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent,#3b82f6); }
         .pr-advance-fields { display: none; }
         .pr-invoices { margin: 12px 28px 0; }
         .pr-invoice-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0 0 20px; }
@@ -6555,8 +6561,9 @@ async function paymentReceivedForm(pre = {}) {
         .pr-additional-fields .zb-form-wrap { max-width: 760px; }
         .pr-thank-you { margin: 22px 28px 10px; padding: 18px 0; border-top: 1px solid var(--bd,#e2e8f0); border-bottom: 1px solid var(--bd,#e2e8f0); }
         .pr-thank-you-recipients { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
-        .pr-customer-drawer-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(15,23,42,.04); }
-        .pr-customer-drawer { position: absolute; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(34vw,580px); min-width: 360px; background: var(--surface-glass-solid,#fff); border-left: 1px solid var(--bd-glass,#e2e8f0); box-shadow: -12px 0 32px rgba(15,23,42,.12); }
+        .pr-customer-drawer-wrap { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.32); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+        .pr-customer-drawer { position: absolute; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(34vw,580px); min-width: 360px; overflow: hidden; background: #fff; border-left: 1px solid var(--bd-glass,#e2e8f0); box-shadow: -12px 0 32px rgba(15,23,42,.2); }
+        [data-theme="dark"] .payment-received-form-view .pr-customer-drawer { background: #0f172a; }
         .pr-drawer-header { display: flex; align-items: center; gap: 14px; padding: 20px 24px; border-bottom: 1px solid var(--bd,#e2e8f0); }
         .pr-drawer-avatar { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 14px; background: var(--surface-glass-subtle,#f1f5f9); color: var(--tx-muted,#94a3b8); font-size: 21px; }
         .pr-drawer-title { min-width: 0; flex: 1; }
@@ -6672,7 +6679,7 @@ async function paymentReceivedForm(pre = {}) {
           <div class="pr-field-row">
             <label class="pr-form-label required" for="pay-bank-account">Deposit To*</label>
             <div class="pr-form-control"><select class="in" id="pay-bank-account" name="bank_account_id" required>
-              ${opts(bankOpts, data.bank_account_id || (bankAccounts.length ? bankAccounts[0].id : ''))}
+              ${renderBankOptions(data.bank_account_id || '')}
             </select></div>
           </div>
           <div class="pr-field-row">
@@ -6680,10 +6687,10 @@ async function paymentReceivedForm(pre = {}) {
             <div class="pr-form-control"><input class="in" id="pay-reference" name="reference" value="${esc(data.reference || '')}"></div>
           </div>
           <div class="pr-field-row" id="payment-tds-row">
-            <span class="pr-form-label">TDS Deducted?</span>
-            <div class="pr-form-control pr-choice">
-              <button type="button" data-tds-choice="no" aria-pressed="${data.income_tds ? 'false' : 'true'}"><span class="pr-choice-dot"></span>No</button>
-              <button type="button" data-tds-choice="yes" aria-pressed="${data.income_tds ? 'true' : 'false'}"><span class="pr-choice-dot"></span>Yes, Income TDS</button>
+            <span class="pr-form-label" id="payment-tds-label">TDS Deducted?</span>
+            <div class="pr-form-control pr-choice" role="radiogroup" aria-labelledby="payment-tds-label">
+              <label><input type="radio" name="income_tds_choice" value="no" ${data.income_tds ? '' : 'checked'}>No</label>
+              <label><input type="radio" name="income_tds_choice" value="yes" ${data.income_tds ? 'checked' : ''}>Yes, Income TDS</label>
               <input type="checkbox" name="income_tds" ${data.income_tds ? 'checked' : ''} style="display:none;">
               <div class="er" data-err="income_tds" role="alert"></div>
             </div>
@@ -6791,14 +6798,17 @@ async function paymentReceivedForm(pre = {}) {
       });
       if (bankSelect) setupSearchableSelect(bankSelect, {
         placeholder: 'Search bank or cash accounts…',
-        onNew: () => bankAccountForm(null, async created => {
-          const fresh = await api('lookup/bank-accounts/');
-          bankSelect.innerHTML = '<option value="">Select Bank or Cash Account…</option>' +
-            fresh.map(item => `<option value="${item.id}">${esc(item.display_name || item.name)}</option>`).join('') +
-            '<option value="__add_new__">+ Add New Bank Account…</option>';
-          if (created && created.id) bankSelect.value = created.id;
+        onNew: () => bankAccountForm(null, created => {
+          if (!created || !created.id) {
+            toast('Bank account was saved, but could not be added to this payment. Reload the form to refresh Deposit To options.', 'err');
+            return;
+          }
+          const previousValue = bankSelect.value;
+          bankAccounts.push(created);
+          bankSelect.innerHTML = renderBankOptions(previousValue);
+          bankSelect.value = previousValue;
           if (bankSelect._searchableSync) bankSelect._searchableSync();
-        }),
+        }, null, { preserveParent: true }),
       });
 
       const selectedType = () => (form.querySelector('input[name="payment_type"]:checked') || {}).value || 'invoice_payment';
@@ -6807,7 +6817,6 @@ async function paymentReceivedForm(pre = {}) {
       let customerDetailRequest = Promise.resolve();
       let customerCreditsRequest = null;
       const fullAmountInput = $('#payment-received-full-amount', form);
-      const allocationValues = new Map();
       const invoiceById = new Map();
       const tdsFor = allocations => {
         if (!tdsInput.checked) return 0;
@@ -7084,7 +7093,9 @@ async function paymentReceivedForm(pre = {}) {
         typeInputs.forEach(input => input.closest('.pr-form-tab').setAttribute('aria-pressed', String(input.checked)));
         form.elements.place_of_supply.required = advance;
         if (advance) fullAmountInput.checked = false;
-        $$('[data-tds-choice]', form).forEach(button => button.setAttribute('aria-pressed', String(button.dataset.tdsChoice === (tdsInput.checked ? 'yes' : 'no'))));
+        $$('input[name="income_tds_choice"]', form).forEach(input => {
+          input.checked = input.value === (tdsInput.checked ? 'yes' : 'no');
+        });
         updateSummary();
       };
       const toggleEmail = () => {
@@ -7100,6 +7111,10 @@ async function paymentReceivedForm(pre = {}) {
         await loadInvoices();
       });
       typeInputs.forEach(input => input.addEventListener('change', toggleType));
+      $$('input[name="income_tds_choice"]', form).forEach(input => input.addEventListener('change', () => {
+        tdsInput.checked = input.value === 'yes';
+        toggleType();
+      }));
       form.addEventListener('change', updateSummary);
       emailInput.addEventListener('change', toggleEmail);
       $('#payment-date-from', form).addEventListener('change', loadInvoices);
@@ -7140,12 +7155,6 @@ async function paymentReceivedForm(pre = {}) {
         const drawerTab = event.target.closest('[data-drawer-tab]');
         if (drawerTab) {
           await renderCustomerDrawer(drawerTab.dataset.drawerTab);
-          return;
-        }
-        const tdsChoice = event.target.closest('[data-tds-choice]');
-        if (tdsChoice) {
-          tdsInput.checked = tdsChoice.dataset.tdsChoice === 'yes';
-          toggleType();
           return;
         }
         const full = event.target.closest('[data-pay-full]');
@@ -7312,6 +7321,7 @@ async function paymentReceivedForm(pre = {}) {
       d.transaction_series = $('#pay-series', form)?.value || '';
       const paymentType = form.querySelector('input[name="payment_type"]:checked').value;
       d.payment_type = paymentType;
+      delete d.income_tds_choice;
       d.status = action;
       d.bank_account_id = d.bank_account_id && d.bank_account_id !== '__add_new__' ? Number(d.bank_account_id) : '';
       d.business_location_id = d.branch_id ? Number(d.branch_id) : '';
@@ -10230,7 +10240,7 @@ async function expenseForm(id) {
   });
 }
 
-async function bankAccountForm(id, onDone, onCancel) {
+async function bankAccountForm(id, onDone, onCancel, options = {}) {
   const [o, accounts] = await Promise.all([
     id ? api(`bank-accounts/${id}/`) : Promise.resolve({
       name: '', bank_name: '', account_number: '', ifsc: '', account_type: '',
@@ -10376,8 +10386,12 @@ async function bankAccountForm(id, onDone, onCancel) {
       else res = await api('bank-accounts/', { method: 'POST', body: d });
       isSaved = true;
       toast('Bank account saved successfully');
-      refresh();
-      if (typeof onDone === 'function') onDone(res);
+      if (options.preserveParent) {
+        if (typeof onDone === 'function') await onDone(res);
+      } else {
+        refresh();
+        if (typeof onDone === 'function') onDone(res);
+      }
     }
   });
 }

@@ -1262,7 +1262,7 @@ async function paymentsReceivedPage(root) {
           <span class="sub" style="font-size:12px;">${count} payment${count === 1 ? '' : 's'}${selectedOnPage ? ` · ${state.selected.size} selected` : ''}</span>
         </div>
         <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx-muted,#64748b);">Rows
-          <select class="in" data-pr-size style="height:28px;width:66px;padding:2px 5px;">
+          <select class="in" data-pr-size style="height:28px;width:92px;min-width:92px;padding:2px 24px 2px 8px;box-sizing:border-box;">
             ${[10, 25, 50, 100].map(size => `<option value="${size}" ${state.size === size ? 'selected' : ''}>${size}</option>`).join('')}
           </select>
         </label>

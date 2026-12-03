@@ -4599,8 +4599,6 @@ class PaymentReceivedResource(PaymentResource):
             pk=bank_account_id, organization=org, active=True
         ).first() if bank_account_id else None
         if not bank_account:
-            bank_account = BankAccount.objects.filter(organization=org, active=True).first()
-        if not bank_account:
             c.err('bank_account_id', 'Select an active bank or cash account in your organization.')
 
         place_of_supply = re.sub(

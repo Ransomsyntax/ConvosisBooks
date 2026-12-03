@@ -6700,11 +6700,24 @@ def rollback_statement_batch(batch_id, user=None):
     re-computes bank balance, and marks batch as rolled_back without corrupting
     already reconciled transactions.
     """
-    batch = BankStatementBatch.objects.filter(pk=batch_id).first()
+    batch_qs = BankStatementBatch.objects.filter(pk=batch_id)
+    org = get_user_org(user) if user else None
+    if org:
+        batch_qs = batch_qs.filter(bank_account__organization=org)
+    elif user and getattr(user, 'is_authenticated', False) and not user.is_superuser:
+        batch_qs = batch_qs.none()
+    batch = batch_qs.select_for_update().first()
     if not batch:
         raise ApiError(404, 'Statement batch not found.')
+    if batch.status != 'completed':
+        raise ApiError(400, 'Only a completed statement batch can be rolled back.')
 
-    txns = BankTransaction.objects.filter(batch=batch, status__in=['unreconciled', 'matched'])
+    txns = BankTransaction.objects.select_for_update().filter(
+        batch=batch,
+        status__in=['unmatched', 'unreconciled'],
+        is_cleared=False,
+        reconciled_at__isnull=True,
+    )
     count_deleted = 0
     balance_delta = Decimal('0.00')
 
@@ -6714,7 +6727,7 @@ def rollback_statement_batch(batch_id, user=None):
             t.delete()
             count_deleted += 1
 
-        acc = batch.bank_account
+        acc = BankAccount.objects.select_for_update().get(pk=batch.bank_account_id)
         acc.current_balance += balance_delta
         acc.save(update_fields=['current_balance'])
 
@@ -6968,9 +6981,17 @@ def get_bank_dashboard_summary(bank_account_id=None, org=None):
 @transaction.atomic
 def record_bank_deposit(data, user=None):
     acc_id = data.get('bank_account') or data.get('bank_account_id')
-    acc = BankAccount.objects.filter(pk=acc_id).first()
+    account_qs = BankAccount.objects.filter(pk=acc_id)
+    org = get_user_org(user) if user else None
+    if org:
+        account_qs = account_qs.filter(organization=org)
+    elif user and getattr(user, 'is_authenticated', False) and not user.is_superuser:
+        account_qs = account_qs.none()
+    acc = account_qs.first()
     if not acc:
         raise ApiError(404, 'Target bank account not found.')
+    if not acc.active or acc.is_archived:
+        raise ApiError(400, 'New deposits cannot be recorded against an inactive bank account.')
 
     amount = Decimal(str(data.get('amount', 0)))
     if amount <= Decimal('0.00'):
@@ -7005,6 +7026,7 @@ def record_bank_deposit(data, user=None):
     acc.save(update_fields=['current_balance'])
 
     BankTransaction.objects.create(
+        organization=acc.organization,
         bank_account=acc,
         date=dt,
         description=f"Deposit: {party_name or dep_type.replace('_', ' ').title()}{' - ' + desc if desc else ''}",
@@ -7069,6 +7091,8 @@ def record_bank_transfer(data, user=None, org=None):
     to_acc = accounts_by_id.get(to_id)
     if not from_acc or not to_acc:
         raise ApiError(404, 'Bank account not found in your organization.')
+    if any(not account.active or account.is_archived for account in (from_acc, to_acc)):
+        raise ApiError(400, 'Transfers require active, unarchived bank accounts.')
 
     raw_amount = data.get('amount')
     if raw_amount is None or str(raw_amount).strip() == '':

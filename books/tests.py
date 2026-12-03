@@ -21,7 +21,7 @@ from django.utils import timezone
 from books import services
 from books.services import advance_recurring_date
 from books.models import (
-    Account, AuditLog, BankAccount, BankReconciliation, BankTransaction, BankTransfer,
+    Account, AuditLog, BankAccount, BankReconciliation, BankStatementBatch, BankTransaction, BankTransfer,
     Bill, BusinessLocation, Customer, CustomerComment, DocumentNumberAllocation, DocumentNumberSeries, Expense, Invoice, InvoiceLine, Item, ItemCategory, Journal, JournalItem,
     LockDate, Organization, PaymentMade, PaymentReceived, Quote, QuoteLine, ReceivedAllocation, StockMovement,
     UserProfile, Vendor, Warehouse, RetainerInvoice, RecurringInvoice, Project, ProjectMilestone,
@@ -195,6 +195,196 @@ class TestAuthAndRBAC(BaseAccountingTestCase):
 
 class TestAccountingAndTransactionIntegrity(BaseAccountingTestCase):
     """Test transaction integrity, bank transfers, reconciliation, payments, and period locks."""
+
+    def test_bank_account_edit_preserves_ledger_balance_and_linked_metadata(self):
+        self.bank_hdfc.account_holder_name = 'Test Account Holder'
+        self.bank_hdfc.gateway = 'test-gateway'
+        self.bank_hdfc.credit_limit = Decimal('5000.00')
+        self.bank_hdfc.save(update_fields=['account_holder_name', 'gateway', 'credit_limit'])
+        original_balance = self.bank_hdfc.current_balance
+        self.client.force_login(self.admin_user)
+
+        response = self.client.put(
+            f'/api/bank-accounts/{self.bank_hdfc.pk}/',
+            data=json.dumps({
+                'name': 'HDFC Updated Account',
+                'bank_name': self.bank_hdfc.bank_name,
+                'account_number': self.bank_hdfc.account_number,
+                'ifsc': self.bank_hdfc.ifsc,
+                'account_type': self.bank_hdfc.account_type,
+                'currency': self.bank_hdfc.currency,
+                'opening_balance': str(self.bank_hdfc.opening_balance),
+                'opening_balance_date': None,
+                'bank_balance': str(self.bank_hdfc.bank_balance),
+                'branch_name': self.bank_hdfc.branch_name,
+                'gl_account': self.gl_cash.pk,
+                'description': self.bank_hdfc.description,
+                'active': True,
+                'is_archived': False,
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.bank_hdfc.refresh_from_db()
+        self.assertEqual(self.bank_hdfc.name, 'HDFC Updated Account')
+        self.assertEqual(self.bank_hdfc.current_balance, original_balance)
+        self.assertEqual(self.bank_hdfc.account_holder_name, 'Test Account Holder')
+        self.assertEqual(self.bank_hdfc.gateway, 'test-gateway')
+        self.assertEqual(self.bank_hdfc.credit_limit, Decimal('5000.00'))
+
+    def test_bank_account_opening_balance_cannot_change_after_transactions_exist(self):
+        BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            date=timezone.localdate(),
+            description='Existing account activity',
+            deposit=Decimal('10.00'),
+            status='unreconciled',
+        )
+        self.client.force_login(self.admin_user)
+        response = self.client.put(
+            f'/api/bank-accounts/{self.bank_hdfc.pk}/',
+            data=json.dumps({
+                'name': self.bank_hdfc.name,
+                'bank_name': self.bank_hdfc.bank_name,
+                'account_number': self.bank_hdfc.account_number,
+                'account_type': self.bank_hdfc.account_type,
+                'opening_balance': '260000.00',
+                'opening_balance_date': None,
+                'bank_balance': str(self.bank_hdfc.bank_balance),
+                'active': True,
+                'is_archived': False,
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.bank_hdfc.refresh_from_db()
+        self.assertEqual(self.bank_hdfc.opening_balance, Decimal('250000.00'))
+
+    def test_bank_account_create_rejects_duplicate_account_number_in_organization(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            '/api/bank-accounts/',
+            data=json.dumps({
+                'name': 'Duplicate HDFC Account',
+                'bank_name': 'HDFC Bank',
+                'account_number': self.bank_hdfc.account_number,
+                'account_type': 'current',
+                'opening_balance': '0.00',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(
+            BankAccount.objects.filter(organization=self.org, account_number=self.bank_hdfc.account_number).count(),
+            1,
+        )
+
+    def test_inactive_bank_account_rejects_new_transactions_and_statement_imports(self):
+        self.bank_hdfc.active = False
+        self.bank_hdfc.save(update_fields=['active'])
+        original_balance = self.bank_hdfc.current_balance
+        self.client.force_login(self.admin_user)
+
+        transaction_response = self.client.post(
+            '/api/bank-transactions/',
+            data=json.dumps({
+                'bank_account': self.bank_hdfc.pk,
+                'date': timezone.localdate().isoformat(),
+                'description': 'Must not post to inactive account',
+                'deposit': '100.00',
+                'withdrawal': '0.00',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(transaction_response.status_code, 400, transaction_response.content)
+
+        import_response = self.client.post(
+            '/api/banking/statement-import/',
+            data=json.dumps({
+                'bank_account': self.bank_hdfc.pk,
+                'transactions': [{
+                    'date': timezone.localdate().isoformat(),
+                    'description': 'Must not import to inactive account',
+                    'deposit': '100.00',
+                    'withdrawal': '0.00',
+                }],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(import_response.status_code, 400, import_response.content)
+
+        deposit_response = self.client.post(
+            '/api/bank-deposits/',
+            data=json.dumps({
+                'bank_account': self.bank_hdfc.pk,
+                'date': timezone.localdate().isoformat(),
+                'amount': '25.00',
+                'deposit_type': 'other',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(deposit_response.status_code, 400, deposit_response.content)
+
+        transfer_response = self.client.post(
+            '/api/bank-transfers/',
+            data=json.dumps({
+                'from_account': self.bank_hdfc.pk,
+                'to_account': self.bank_icici.pk,
+                'amount': '25.00',
+                'date': timezone.localdate().isoformat(),
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(transfer_response.status_code, 400, transfer_response.content)
+
+        self.bank_hdfc.refresh_from_db()
+        self.assertEqual(self.bank_hdfc.current_balance, original_balance)
+        self.assertFalse(self.bank_hdfc.transactions.exists())
+
+    def test_bank_account_delete_is_blocked_when_financial_history_exists(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.delete(f'/api/bank-accounts/{self.bank_hdfc.pk}/')
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertTrue(BankAccount.objects.filter(pk=self.bank_hdfc.pk).exists())
+
+    def test_undo_statement_import_preserves_matched_transactions(self):
+        batch = BankStatementBatch.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            batch_number='TEST-STMT-ROLLBACK',
+            filename='statement.csv',
+            total_rows=2,
+            imported_count=2,
+        )
+        matched = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            batch=batch,
+            date=timezone.localdate(),
+            description='Matched imported statement row',
+            deposit=Decimal('50.00'),
+            status='matched',
+        )
+        unmatched = BankTransaction.objects.create(
+            organization=self.org,
+            bank_account=self.bank_hdfc,
+            batch=batch,
+            date=timezone.localdate(),
+            description='Unmatched imported statement row',
+            deposit=Decimal('100.00'),
+            status='unmatched',
+        )
+        self.bank_hdfc.current_balance += Decimal('150.00')
+        self.bank_hdfc.save(update_fields=['current_balance'])
+
+        result = services.rollback_statement_batch(batch.pk, user=self.admin_user)
+
+        self.assertEqual(result['transactions_removed'], 1)
+        self.assertTrue(BankTransaction.objects.filter(pk=matched.pk).exists())
+        self.assertFalse(BankTransaction.objects.filter(pk=unmatched.pk).exists())
+        self.bank_hdfc.refresh_from_db()
+        self.assertEqual(self.bank_hdfc.current_balance, Decimal('250050.00'))
 
     def test_account_code_optional_and_parent_type_validation(self):
         self.client.force_login(self.admin_user)

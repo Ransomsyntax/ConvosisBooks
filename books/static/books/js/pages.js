@@ -8092,10 +8092,12 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   let currentTab = initialTabId || 'dashboard';
   PAGE.reload = () => renderBankingModule(root, currentTab);
 
+  if (typeof root._bankingAccountMenuClose === 'function') root._bankingAccountMenuClose();
   const renderGeneration = (root._bankingRenderGeneration || 0) + 1;
   root._bankingRenderGeneration = renderGeneration;
   if (root._bankingClickHandler) root.removeEventListener('click', root._bankingClickHandler);
   if (root._bankingChangeHandler) root.removeEventListener('change', root._bankingChangeHandler);
+  if (root._bankingKeyHandler) root.removeEventListener('keydown', root._bankingKeyHandler);
   if (!root.querySelector('.banking-module-container')) {
     root.innerHTML = `<div class="banking-module-container"><div class="glass-card" style="padding:48px;text-align:center;color:var(--tx-muted);">${spinner} Loading Banking Workspace...</div></div>`;
   }
@@ -8188,7 +8190,9 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       bank_balance: a.bank_balance == null ? parseFloat(a.current_balance || 0) : parseFloat(a.bank_balance || 0),
       unreconciled_count: Number(a.unreconciled_count || a.uncategorized_count || 0),
       uncategorized_count: Number(a.uncategorized_count || a.unreconciled_count || 0),
-      status: a.active !== false ? 'Active Feed' : 'Inactive'
+      active: a.active !== false,
+      is_archived: Boolean(a.is_archived),
+      status: a.active !== false && !a.is_archived ? 'Active Feed' : 'Inactive'
     })) : [];
 
     allTransactions = (txRes && txRes.results) ? txRes.results : [];
@@ -8254,6 +8258,39 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   const autoMatchReadyCount = uncategorizedFeeds.filter(f => f.candidate).length;
   const spotlightCandidate = uncategorizedFeeds.find(f => f.candidate);
   const selectedTransactionAccount = root.dataset.bankingTransactionAccount || 'ALL';
+  const selectedBankAccount = bankAccounts.find(account => String(account.id) === String(selectedTransactionAccount)) || null;
+  const selectedImportAccount = root.dataset.bankingImportAccount || '';
+
+  function selectedAccountHeaderMarkup(account) {
+    return `
+      <section id="bnkSelectedAccountContext" class="banking-selected-account-header glass-card">
+        <div>
+          <h2>${esc(account.name)}</h2>
+          <div class="banking-selected-account-meta">Account Number: ${esc(account.number)}</div>
+          <div class="banking-selected-account-balance">Amount in Convo Books <strong>₹${Number(account.balance || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong></div>
+        </div>
+        <div class="banking-selected-account-actions">
+          <button type="button" class="btn" id="bnkAccountQuickCategorize">Quick Categorize</button>
+          <button type="button" class="btn" id="bnkAccountAddTransaction" aria-haspopup="menu" aria-expanded="false">Add Transaction <i class="fa-solid fa-caret-down"></i></button>
+          <button type="button" class="btn" id="bnkAccountImportStatement">Import Statement</button>
+          <button type="button" class="btn" id="bnkAccountRecordDeposit">Record Deposit</button>
+          <button type="button" class="btn" id="bnkAccountSettings" aria-haspopup="menu" aria-expanded="false" aria-label="Bank account settings"><i class="fa-solid fa-gear"></i></button>
+          <button type="button" class="btn" id="bnkAccountClose" aria-label="Close account transactions">×</button>
+        </div>
+        <div class="banking-selected-account-filter">
+          <label for="bnkAccountTransactionStatus">Transaction status</label>
+          <select id="bnkAccountTransactionStatus" class="in" aria-label="Filter transactions by status">
+            <option value="all" ${(root.dataset.bankingTransactionStatus || 'all') === 'all' ? 'selected' : ''}>All</option>
+            <option value="matched" ${root.dataset.bankingTransactionStatus === 'matched' ? 'selected' : ''}>Matched</option>
+            <option value="manually_added" ${root.dataset.bankingTransactionStatus === 'manually_added' ? 'selected' : ''}>Manually Added</option>
+            <option value="categorized" ${root.dataset.bankingTransactionStatus === 'categorized' ? 'selected' : ''}>Categorized</option>
+            <option value="reconciled" ${root.dataset.bankingTransactionStatus === 'reconciled' ? 'selected' : ''}>Reconciled</option>
+            <option value="unreconciled" ${root.dataset.bankingTransactionStatus === 'unreconciled' ? 'selected' : ''}>Unreconciled</option>
+          </select>
+        </div>
+      </section>
+    `;
+  }
 
   root.innerHTML = `
     <div class="banking-module-container ${currentTab === 'dashboard' ? 'banking-overview-active' : ''}">
@@ -8351,7 +8388,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         </div>
         <div class="glass-card" style="overflow-x:auto;">
           <table class="tbl" style="width:100%;margin:0;">
-            <thead>
+            <thead id="bnkAllTxThead">
               <tr>
                 <th>Statement Ref</th>
                 <th>Bank Account</th>
@@ -8368,6 +8405,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       </div>
 
       <div id="bnk-panel-all-transactions" class="bnk-panel" style="display:${currentTab === 'all-transactions' ? 'block' : 'none'};">
+        ${selectedBankAccount ? selectedAccountHeaderMarkup(selectedBankAccount) : ''}
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
           <div>
             <h2 style="font-size:18px;font-weight:700;color:var(--tx);margin:0;">All Bank Transactions</h2>
@@ -8609,8 +8647,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         <div class="glass-card" style="padding:12px 16px;margin-bottom:12px;display:flex;align-items:center;gap:10px;">
           <label style="font-size:12px;font-weight:600;">Bank Account</label>
           <select id="bnkImportAccountSelect" class="in" style="max-width:320px;font-size:12px;">
-            <option value="" selected>Select bank account</option>
-            ${bankAccounts.map(account => `<option value="${account.id}">${esc(account.name)} (${esc(account.number)})</option>`).join('')}
+            <option value="" ${selectedImportAccount ? '' : 'selected'}>Select bank account</option>
+            ${bankAccounts.filter(account => account.status !== 'Inactive').map(account => `<option value="${account.id}" ${String(account.id) === String(selectedImportAccount) ? 'selected' : ''}>${esc(account.name)} (${esc(account.number)})</option>`).join('')}
           </select>
         </div>
         <div id="bnkImportValidation" role="alert" aria-live="polite" style="display:none;color:#b91c1c;font-size:12px;margin:-6px 0 12px;"></div>
@@ -8911,7 +8949,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         <td>${Number(acc.uncategorized_count || acc.unreconciled_count || 0)}</td>
         <td class="r" style="font-variant-numeric:tabular-nums;font-family:monospace;">₹${Number(acc.bank_balance || acc.balance || 0).toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
         <td class="r" style="font-variant-numeric:tabular-nums;font-family:monospace;">₹${Number(acc.balance || 0).toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
-        <td style="text-align:right;"><button type="button" class="btn" data-banking-account-menu="${acc.id}" title="Account actions" style="padding:3px 8px;">⋮</button></td>
+        <td style="text-align:right;"><button type="button" class="btn" data-banking-account-menu="${acc.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(acc.name)}" title="Account actions" style="padding:3px 8px;">⋮</button></td>
       </tr>
     `).join('');
   }
@@ -8961,18 +8999,29 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   function renderSplitMatchView() {
     const container = root.querySelector('#bnkSplitMatchContainer');
     if (!container) return;
-    if (uncategorizedFeeds.length === 0) {
+    const accountFilter = root.dataset.bankingUncategorizedAccount || '';
+    const visibleFeeds = accountFilter
+      ? uncategorizedFeeds.filter(feed => String(feed.bank_account_id || feed.bank_account) === String(accountFilter)
+        || (feed.bank_account && String(feed.bank_account.id) === String(accountFilter)))
+      : uncategorizedFeeds;
+    if (visibleFeeds.length === 0) {
       container.innerHTML = `
         <div class="glass-card" style="padding:48px 24px;text-align:center;color:var(--tx-muted);">
           <i class="fa-solid fa-circle-check" style="font-size:36px;color:#10b981;margin-bottom:12px;"></i>
-          <h3 style="font-size:16px;font-weight:700;color:var(--tx);margin:0 0 6px;">All Feeds Reconciled!</h3>
-          <p style="font-size:12px;margin:0;">No pending uncategorized bank feeds require review.</p>
+          <h3 style="font-size:16px;font-weight:700;color:var(--tx);margin:0 0 6px;">${accountFilter ? 'No Uncategorized Transactions' : 'All Feeds Reconciled!'}</h3>
+          <p style="font-size:12px;margin:0;">${accountFilter ? 'This account has no pending transactions to categorize.' : 'No pending uncategorized bank feeds require review.'}</p>
+          ${accountFilter ? '<button type="button" class="btn" data-act="clear-account-feed-filter" style="margin-top:12px;">View All Accounts</button>' : ''}
         </div>
       `;
       return;
     }
 
-    container.innerHTML = uncategorizedFeeds.map(feed => {
+    container.innerHTML = `${accountFilter ? `
+      <div class="glass-card banking-account-feed-filter">
+        <span>Showing uncategorized transactions for ${esc(bankAccounts.find(account => String(account.id) === String(accountFilter))?.name || 'selected account')}</span>
+        <button type="button" class="btn" data-act="clear-account-feed-filter">View All Accounts</button>
+      </div>
+    ` : ''}${visibleFeeds.map(feed => {
       const hasMatch = feed.candidate != null;
       const dr = parseFloat(feed.withdrawal || 0);
       const cr = parseFloat(feed.deposit || 0);
@@ -9061,7 +9110,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
           </div>
         </div>
       `;
-    }).join('');
+    }).join('')}`;
   }
 
   function renderStatements() {
@@ -9088,6 +9137,8 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
 
   function renderAllTransactions() {
     const filter = root.querySelector('#bnkTxFilterAccount') ? root.querySelector('#bnkTxFilterAccount').value : 'ALL';
+    const statusFilter = root.dataset.bankingTransactionStatus || 'all';
+    const accountView = filter !== 'ALL';
     const tbody = root.querySelector('#bnkAllTxTbody');
     if (!tbody) return;
 
@@ -9102,19 +9153,50 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         transaction.payee,
         transaction.bank_account_name
       ].some(value => String(value || '').toLowerCase().includes(query));
-      return accountMatches && searchMatches;
+      const transactionStatus = String(transaction.status || '').toLowerCase();
+      const statusMatches = statusFilter === 'all'
+        || transactionStatus === statusFilter
+        || (statusFilter === 'unreconciled' && ['unmatched', 'unreconciled'].includes(transactionStatus));
+      return accountMatches && searchMatches && statusMatches;
     });
+    const tableHead = root.querySelector('#bnkAllTxThead');
+    if (tableHead) {
+      tableHead.innerHTML = accountView
+        ? '<tr><th>Date</th><th>Reference #</th><th>Type</th><th>Status</th><th style="text-align:right;">Deposits</th><th style="text-align:right;">Withdrawals</th><th style="text-align:right;">Running Balance</th></tr>'
+        : '<tr><th>Date</th><th>Account</th><th>Description / Payee</th><th>Reference</th><th style="text-align:right;">Debit (Out)</th><th style="text-align:right;">Credit (In)</th><th>Status</th></tr>';
+    }
     const pageCount = Math.max(1, Math.ceil(filtered.length / transactionPageSize));
     transactionPage = Math.min(transactionPage, pageCount);
 
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:36px;color:var(--tx-muted);">${query ? 'No transactions match your search.' : 'No transactions recorded.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:36px;color:var(--tx-muted);">${query || statusFilter !== 'all' ? 'No transactions match the selected filters.' : 'No transactions recorded.'}</td></tr>`;
     } else {
       const start = (transactionPage - 1) * transactionPageSize;
       const pageTransactions = filtered.slice(start, start + transactionPageSize);
       tbody.innerHTML = pageTransactions.map(t => {
         const dr = parseFloat(t.withdrawal || 0);
         const cr = parseFloat(t.deposit || 0);
+        const statusLabels = {
+          manually_added: 'Manually Added',
+          unreconciled: 'Unreconciled',
+          unmatched: 'Unreconciled',
+          matched: 'Matched',
+          categorized: 'Categorized',
+          reconciled: 'Reconciled'
+        };
+        if (accountView) {
+          return `
+            <tr>
+              <td style="font-family:monospace;">${fmtBankDate(t.date)}</td>
+              <td style="font-family:monospace;color:var(--tx-muted);">${esc(t.reference || '—')}</td>
+              <td>${esc(t.transaction_type || 'Bank Transaction')}</td>
+              <td><span class="banking-badge-pill ${t.status === 'matched' ? 'banking-badge-indigo' : t.status === 'categorized' ? 'banking-badge-emerald' : 'banking-badge-amber'}">${esc(statusLabels[t.status] || t.status || 'Pending')}</span></td>
+              <td style="text-align:right;font-family:monospace;">${cr > 0 ? '₹' + cr.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'}</td>
+              <td style="text-align:right;font-family:monospace;">${dr > 0 ? '₹' + dr.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'}</td>
+              <td style="text-align:right;font-family:monospace;font-weight:700;">₹${Number(t.balance || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+            </tr>
+          `;
+        }
         return `
           <tr>
             <td style="font-family:monospace;">${fmtBankDate(t.date)}</td>
@@ -9126,7 +9208,7 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
             <td style="font-family:monospace;color:var(--tx-muted);">${esc(t.reference || '—')}</td>
             <td style="text-align:right;font-family:monospace;color:${dr > 0 ? '#ef4444' : 'var(--tx-muted)'};">${dr > 0 ? '₹' + dr.toLocaleString('en-IN') : '—'}</td>
             <td style="text-align:right;font-family:monospace;font-weight:700;color:${cr > 0 ? '#059669' : 'var(--tx-muted)'};">${cr > 0 ? '₹' + cr.toLocaleString('en-IN') : '—'}</td>
-            <td><span class="banking-badge-pill ${t.status === 'matched' ? 'banking-badge-indigo' : t.status === 'categorized' ? 'banking-badge-emerald' : 'banking-badge-amber'}">${esc(t.status || 'Pending')}</span></td>
+            <td><span class="banking-badge-pill ${t.status === 'matched' ? 'banking-badge-indigo' : t.status === 'categorized' ? 'banking-badge-emerald' : 'banking-badge-amber'}">${esc(statusLabels[t.status] || t.status || 'Pending')}</span></td>
           </tr>
         `;
       }).join('');
@@ -9858,7 +9940,319 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     }
   }
 
+  function closeBankAccountMenu(restoreFocus = false) {
+    const state = root._bankingAccountMenuState;
+    if (!state) return;
+    document.removeEventListener('pointerdown', state.onOutsidePointerDown, true);
+    document.removeEventListener('keydown', state.onDocumentKeyDown, true);
+    document.removeEventListener('scroll', state.onScroll, true);
+    window.removeEventListener('resize', state.onScroll);
+    state.trigger.removeEventListener('keydown', state.onTriggerKeyDown);
+    state.menu.remove();
+    root._bankingAccountMenuState = null;
+    root._bankingAccountMenuClose = null;
+    state.trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && state.trigger.isConnected) state.trigger.focus();
+  }
+
+  async function runBankAccountMenuAction(action, accountId) {
+    const account = bankAccounts.find(item => String(item.id) === String(accountId));
+    if (!account) {
+      toast('The selected bank account is no longer available. Refresh Banking and try again.', 'err');
+      return;
+    }
+
+    if (action.startsWith('add:')) {
+      if (typeof window.addBankTransactionModal !== 'function') {
+        toast('The bank transaction form is unavailable.', 'err');
+        return;
+      }
+      await window.addBankTransactionModal(action.slice(4), account.id);
+      return;
+    }
+    if (action === 'edit') {
+      if (typeof bankAccountForm !== 'function') {
+        toast('The bank account editor is unavailable.', 'err');
+        return;
+      }
+      await bankAccountForm(account.id);
+      return;
+    }
+    if (action === 'auto-import') {
+      toast('Automatic bank imports are not configured for this organization. Configure an authorized bank integration before enabling this option.', 'err');
+      return;
+    }
+    if (action === 'reconcile') {
+      switchTab('bank-reconciliation');
+      const select = root.querySelector('#bnkReconAccSelect');
+      if (select) {
+        select.value = String(account.id);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    if (action === 'undo-import') {
+      const batchesResponse = await api(`statement-batches/?bank_account=${encodeURIComponent(account.id)}&page_size=1`);
+      const batch = batchesResponse && Array.isArray(batchesResponse.results) ? batchesResponse.results[0] : null;
+      if (!batch || batch.status !== 'completed') {
+        toast('There is no completed statement import to undo for this account.', 'err');
+        return;
+      }
+      const confirmed = await confirmBox({
+        title: 'Undo Last Statement Import',
+        message: `Undo import ${batch.batch_number || `#${batch.id}`} for ${account.name}? Matched, categorized, cleared, and reconciled transactions will be preserved.`,
+        okText: 'Undo Import',
+        danger: true
+      });
+      if (!confirmed) return;
+      const result = await api(`banking/rollback/${batch.id}/`, { method: 'POST' });
+      toast(`Import ${result.batch_number} rolled back. ${result.transactions_removed} eligible statement transaction(s) removed.`, 'ok');
+      await renderBankingModule(root, currentTab);
+      return;
+    }
+    if (action === 'delete') {
+      const confirmed = await confirmBox({
+        title: 'Delete Bank Account',
+        message: `Delete ${account.name}? Accounts with balances, transactions, payments, transfers, or reconciliation history cannot be deleted; mark those accounts inactive instead.`,
+        okText: 'Delete',
+        danger: true
+      });
+      if (!confirmed) return;
+      await api(`bank-accounts/${account.id}/`, { method: 'DELETE' });
+      toast('Bank account deleted.', 'ok');
+      delete root.dataset.bankingTransactionAccount;
+      await renderBankingModule(root, currentTab);
+      return;
+    }
+    if (action === 'transactions') {
+      root.dataset.bankingTransactionAccount = String(account.id);
+      root.dataset.bankingTransactionStatus = 'all';
+      switchTab('all-transactions');
+      const panel = root.querySelector('#bnk-panel-all-transactions');
+      const currentContext = panel?.querySelector('#bnkSelectedAccountContext');
+      if (currentContext) currentContext.remove();
+      if (panel) panel.insertAdjacentHTML('afterbegin', selectedAccountHeaderMarkup(account));
+      const filter = root.querySelector('#bnkTxFilterAccount');
+      if (filter) filter.value = String(account.id);
+      transactionPage = 1;
+      renderAllTransactions();
+      return;
+    }
+    if (action === 'import') {
+      if (account.status === 'Inactive') {
+        toast('Reactivate this account before importing a statement.', 'err');
+        return;
+      }
+      root.dataset.bankingImportAccount = String(account.id);
+      switchTab('import-bank-statements');
+      const select = root.querySelector('#bnkImportAccountSelect');
+      if (select) {
+        select.value = String(account.id);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    if (action === 'active') {
+      const current = await api(`bank-accounts/${account.id}/`);
+      const nextActive = current.active === false || current.is_archived === true;
+      const confirmed = await confirmBox({
+        title: nextActive ? 'Reactivate Bank Account' : 'Mark Bank Account as Inactive',
+        message: nextActive
+          ? `Reactivate ${current.name}? It will be available for new banking transactions.`
+          : `Mark ${current.name} as inactive? Historical transactions and reconciliation records will be preserved.`,
+        okText: nextActive ? 'Reactivate' : 'Mark Inactive',
+        danger: !nextActive
+      });
+      if (!confirmed) return;
+
+      await api(`bank-accounts/${account.id}/`, {
+        method: 'PUT',
+        body: {
+          name: current.name,
+          bank_name: current.bank_name,
+          account_number: current.account_number,
+          ifsc: current.ifsc || '',
+          account_type: current.account_type,
+          currency: current.currency || 'INR',
+          opening_balance: current.opening_balance,
+          opening_balance_date: current.opening_balance_date,
+          current_balance: current.current_balance,
+          bank_balance: current.bank_balance,
+          branch_name: current.branch_name || '',
+          last_feed_date: current.last_feed_date,
+          description: current.description || '',
+          gl_account: current.gl_account_id || null,
+          account_holder_name: current.account_holder_name || '',
+          gateway: current.gateway || '',
+          credit_limit: current.credit_limit || 0,
+          is_primary: Boolean(current.is_primary),
+          active: nextActive,
+          is_archived: nextActive ? false : Boolean(current.is_archived)
+        }
+      });
+      toast(nextActive ? 'Bank account reactivated.' : 'Bank account marked inactive. History and balances were preserved.', 'ok');
+      await renderBankingModule(root, currentTab);
+    }
+  }
+
+  function openBankAccountMenu(trigger, accountId, menuType = 'account') {
+    const existing = root._bankingAccountMenuState;
+    if (existing && String(existing.accountId) === String(accountId) && existing.menuType === menuType) {
+      closeBankAccountMenu();
+      return;
+    }
+    closeBankAccountMenu();
+
+    const account = bankAccounts.find(item => String(item.id) === String(accountId));
+    const menu = document.createElement('div');
+    menu.className = 'banking-account-action-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', `${account ? account.name : 'Bank account'} ${menuType === 'settings' ? 'settings' : 'actions'}`);
+    const activeLabel = account && account.status === 'Inactive' ? 'Mark as Active' : 'Mark as Inactive';
+    const menuActions = {
+      account: [
+        ['edit', 'Edit Account'],
+        ['transactions', 'View Transactions'],
+        ['import', 'Import Statement'],
+        ['active', activeLabel]
+      ],
+      settings: [
+        ['edit', 'Edit'],
+        ['auto-import', 'Automatic Import'],
+        ['import', 'Import Statement'],
+        ['reconcile', 'Reconcile Account'],
+        ['undo-import', 'Undo Last Import'],
+        ['active', activeLabel],
+        ['delete', 'Delete']
+      ],
+      add: [
+        ['add:bank_charge', 'Bank Charge / Fee'],
+        ['add:interest_income', 'Interest Income'],
+        ['add:refund', 'Bank Refund'],
+        ['add:adjustment', 'Banking Adjustment']
+      ]
+    };
+    const actions = menuActions[menuType] || menuActions.account;
+    menu.innerHTML = actions.map(([action, label]) => `
+      <button type="button" role="menuitem" tabindex="-1" data-account-menu-action="${action}">${label}</button>
+    `).join('');
+    document.body.appendChild(menu);
+
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = menu.offsetWidth;
+    const menuHeight = menu.offsetHeight;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const below = window.innerHeight - rect.bottom;
+    const top = below >= menuHeight + 8 || rect.top < menuHeight + 8
+      ? Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 8)
+      : rect.top - menuHeight - 4;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+    trigger.setAttribute('aria-expanded', 'true');
+
+    const menuItems = () => Array.from(menu.querySelectorAll('[role="menuitem"]'));
+    const onOutsidePointerDown = event => {
+      if (!menu.contains(event.target) && !trigger.contains(event.target)) closeBankAccountMenu();
+    };
+    const onDocumentKeyDown = event => {
+      const items = menuItems();
+      const focusedIndex = items.indexOf(document.activeElement);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeBankAccountMenu(true);
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex = focusedIndex < 0
+          ? (step > 0 ? 0 : items.length - 1)
+          : (focusedIndex + step + items.length) % items.length;
+        items[nextIndex]?.focus();
+      } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        items[event.key === 'Home' ? 0 : items.length - 1]?.focus();
+      } else if (event.key === 'Tab') {
+        closeBankAccountMenu(true);
+      }
+    };
+    const onTriggerKeyDown = event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        menuItems()[event.key === 'ArrowDown' ? 0 : menuItems().length - 1]?.focus();
+      }
+    };
+    const onScroll = () => closeBankAccountMenu();
+
+    menu.addEventListener('click', async event => {
+      const item = event.target.closest('[data-account-menu-action]');
+      if (!item) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const action = item.dataset.accountMenuAction;
+      closeBankAccountMenu();
+      try {
+        await runBankAccountMenuAction(action, accountId);
+      } catch (error) {
+        toast(error.message || 'Could not complete the bank account action.', 'err');
+      }
+    });
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    document.addEventListener('keydown', onDocumentKeyDown, true);
+    document.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
+    trigger.addEventListener('keydown', onTriggerKeyDown);
+    root._bankingAccountMenuState = { accountId, menu, menuType, trigger, onOutsidePointerDown, onDocumentKeyDown, onScroll, onTriggerKeyDown };
+    root._bankingAccountMenuClose = () => closeBankAccountMenu();
+    menuItems()[0]?.focus();
+  }
+
   root._bankingClickHandler = async e => {
+    const accountMenuTrigger = e.target.closest('[data-banking-account-menu]');
+    if (accountMenuTrigger) {
+      e.preventDefault();
+      e.stopPropagation();
+      openBankAccountMenu(accountMenuTrigger, accountMenuTrigger.dataset.bankingAccountMenu);
+      return;
+    }
+    if (e.target.closest('#bnkAccountQuickCategorize')) {
+      const accountId = root.dataset.bankingTransactionAccount;
+      root.dataset.bankingUncategorizedAccount = accountId || '';
+      switchTab('uncategorized-transactions');
+      renderSplitMatchView();
+      return;
+    }
+    if (e.target.closest('#bnkAccountAddTransaction')) {
+      openBankAccountMenu(e.target.closest('#bnkAccountAddTransaction'), root.dataset.bankingTransactionAccount, 'add');
+      return;
+    }
+    if (e.target.closest('#bnkAccountSettings')) {
+      openBankAccountMenu(e.target.closest('#bnkAccountSettings'), root.dataset.bankingTransactionAccount, 'settings');
+      return;
+    }
+    if (e.target.closest('#bnkAccountImportStatement')) {
+      await runBankAccountMenuAction('import', root.dataset.bankingTransactionAccount);
+      return;
+    }
+    if (e.target.closest('#bnkAccountRecordDeposit')) {
+      const accountId = root.dataset.bankingTransactionAccount;
+      if (typeof window.recordDepositModal === 'function') {
+        try {
+          await window.recordDepositModal(accountId);
+        } catch (error) {
+          toast(error.message || 'Could not open the deposit form.', 'err');
+        }
+      } else {
+        toast('The deposit form is unavailable.', 'err');
+      }
+      return;
+    }
+    if (e.target.closest('#bnkAccountClose')) {
+      delete root.dataset.bankingTransactionAccount;
+      delete root.dataset.bankingTransactionStatus;
+      delete root.dataset.bankingUncategorizedAccount;
+      delete root.dataset.bankingImportAccount;
+      await renderBankingModule(root, 'dashboard');
+      return;
+    }
     const moreBtn = e.target.closest('#bnkMoreMenuBtn');
     if (moreBtn) {
       const menu = root.querySelector('#bnkMoreMenu');
@@ -9986,7 +10380,13 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
         const accountFilter = root.querySelector('#bnkTxFilterAccount');
         if (accountFilter) {
           root.dataset.bankingTransactionAccount = accountCard.dataset.bankingAccountCard;
+          root.dataset.bankingTransactionStatus = 'all';
           accountFilter.value = root.dataset.bankingTransactionAccount;
+          const selectedAccount = bankAccounts.find(account => String(account.id) === String(root.dataset.bankingTransactionAccount));
+          const panel = root.querySelector('#bnk-panel-all-transactions');
+          const context = panel?.querySelector('#bnkSelectedAccountContext');
+          if (context) context.remove();
+          if (panel && selectedAccount) panel.insertAdjacentHTML('afterbegin', selectedAccountHeaderMarkup(selectedAccount));
           transactionPage = 1;
           renderAllTransactions();
         }
@@ -10097,6 +10497,11 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
       dismissFeed(btn.dataset.id);
       return;
     }
+    if (btn.dataset.act === 'clear-account-feed-filter') {
+      delete root.dataset.bankingUncategorizedAccount;
+      renderSplitMatchView();
+      return;
+    }
     if (btn.dataset.act === 'unlink-match') {
       api(`banking/unmatch/${btn.dataset.id}/`, { method: 'POST' }).then(() => {
         toast('Match unlinked', 'ok');
@@ -10154,6 +10559,19 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
     }
   };
   root.addEventListener('click', root._bankingClickHandler);
+  root._bankingKeyHandler = event => {
+    const trigger = event.target.closest('[data-banking-account-menu], #bnkAccountAddTransaction, #bnkAccountSettings');
+    if (!trigger || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    event.preventDefault();
+    const menuType = trigger.id === 'bnkAccountSettings'
+      ? 'settings'
+      : trigger.id === 'bnkAccountAddTransaction'
+        ? 'add'
+        : 'account';
+    const accountId = trigger.dataset.bankingAccountMenu || root.dataset.bankingTransactionAccount;
+    openBankAccountMenu(trigger, accountId, menuType);
+  };
+  root.addEventListener('keydown', root._bankingKeyHandler);
 
   const addAccountForm = root.querySelector('#bnkAddAccountForm');
   if (addAccountForm) {
@@ -10354,6 +10772,18 @@ async function renderBankingModule(root, initialTabId = 'dashboard') {
   root._bankingChangeHandler = e => {
     if (e.target && e.target.id === 'bnkTxFilterAccount') {
       root.dataset.bankingTransactionAccount = e.target.value;
+      if (e.target.value === 'ALL') root.dataset.bankingTransactionStatus = 'all';
+      const panel = root.querySelector('#bnk-panel-all-transactions');
+      const context = panel?.querySelector('#bnkSelectedAccountContext');
+      if (context) context.remove();
+      const selectedAccount = bankAccounts.find(account => String(account.id) === String(e.target.value));
+      if (panel && selectedAccount) panel.insertAdjacentHTML('afterbegin', selectedAccountHeaderMarkup(selectedAccount));
+      transactionPage = 1;
+      renderAllTransactions();
+      return;
+    }
+    if (e.target && e.target.id === 'bnkAccountTransactionStatus') {
+      root.dataset.bankingTransactionStatus = e.target.value || 'all';
       transactionPage = 1;
       renderAllTransactions();
       return;

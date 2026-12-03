@@ -4034,6 +4034,82 @@ select option {
 .banking-overview-chart { height:190px;margin-top:8px; }
 .banking-reference-account-table { border-radius:10px; overflow:hidden; }
 .banking-account-status-row { padding:10px 14px; border-bottom:1px solid var(--bd-glass); }
+.banking-account-action-menu {
+  position:fixed;
+  z-index:2200;
+  min-width:180px;
+  max-height:calc(100vh - 16px);
+  overflow-y:auto;
+  padding:6px;
+  border:1px solid var(--bd-glass);
+  border-radius:10px;
+  background:var(--surface-glass-solid,rgba(255,255,255,.94));
+  box-shadow:0 12px 30px rgba(15,23,42,.18);
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+}
+.banking-account-action-menu [role="menuitem"] {
+  display:block;
+  width:100%;
+  padding:10px 12px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--tx);
+  text-align:left;
+  font:inherit;
+  cursor:pointer;
+  white-space:nowrap;
+}
+.banking-account-action-menu [role="menuitem"]:hover,
+.banking-account-action-menu [role="menuitem"]:focus-visible {
+  outline:none;
+  background:var(--accent);
+  color:#fff;
+}
+.banking-selected-account-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  flex-wrap:wrap;
+  padding:16px;
+  margin-bottom:14px;
+}
+.banking-selected-account-header h2 {
+  margin:0;
+  color:var(--tx);
+  font-size:18px;
+  font-weight:700;
+}
+.banking-selected-account-meta,
+.banking-selected-account-balance {
+  margin-top:4px;
+  color:var(--tx-muted);
+  font-size:12px;
+}
+.banking-selected-account-balance strong {
+  margin-left:6px;
+  color:var(--tx);
+  font-family:monospace;
+  font-size:14px;
+}
+.banking-selected-account-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.banking-account-feed-filter {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:14px;
+  padding:10px 14px;
+  color:var(--tx-muted);
+  font-size:12px;
+}
 .banking-status-dropdown {
   border:0;background:transparent;color:var(--tx);font-weight:700;font-size:14px;cursor:pointer;
   min-width:150px;
@@ -4052,6 +4128,8 @@ select option {
   .banking-reference-actions .btn { flex:1; }
   .banking-auto-upload-banner { align-items:flex-start; }
   .banking-summary-toolbar { align-items:flex-start; gap:8px; }
+  .banking-selected-account-actions { width:100%; }
+  .banking-selected-account-actions .btn { flex:1; }
 }
 
 .banking-subnav-ribbon {

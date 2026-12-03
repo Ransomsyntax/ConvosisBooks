@@ -6990,9 +6990,22 @@ class BankAccountResource(Resource):
         c.done()
         return out
 
+    def ensure_unique_account_number(self, account_number, organization, exclude_pk=None):
+        if not organization:
+            return
+        accounts = BankAccount.objects.filter(
+            organization=organization,
+            account_number=account_number,
+        )
+        if exclude_pk:
+            accounts = accounts.exclude(pk=exclude_pk)
+        if accounts.exists():
+            raise ApiError(400, 'This bank account number is already registered in your organization.')
+
     def create(self, data, user):
         c = self.clean(data)
         user_org = get_user_org(user)
+        self.ensure_unique_account_number(c['account_number'], user_org)
         if c['is_primary'] and user_org:
             BankAccount.objects.filter(organization=user_org).update(is_primary=False)
         if c['current_balance'] == 0 and c['opening_balance'] != 0:
@@ -7005,13 +7018,43 @@ class BankAccountResource(Resource):
 
     def update(self, obj, data, user):
         cleaned = self.clean(data)
+        self.ensure_unique_account_number(cleaned['account_number'], obj.organization, obj.pk)
+        # Account edits must not reset ledger-managed fields that are not on the form.
+        cleaned.pop('current_balance', None)
+        for field in ('last_feed_date', 'account_holder_name', 'gateway', 'credit_limit', 'is_primary'):
+            if field not in data:
+                cleaned.pop(field, None)
+        if obj.transactions.exists():
+            if 'opening_balance' in data and cleaned['opening_balance'] != obj.opening_balance:
+                raise ApiError(400, 'Opening balance cannot be changed after transactions are recorded.')
+            if 'opening_balance_date' in data and cleaned['opening_balance_date'] != obj.opening_balance_date:
+                raise ApiError(400, 'Opening balance date cannot be changed after transactions are recorded.')
         user_org = get_user_org(user)
-        if cleaned['is_primary'] and user_org:
+        if cleaned.get('is_primary') and user_org:
             BankAccount.objects.filter(organization=user_org).exclude(pk=obj.pk).update(is_primary=False)
         for k, v in cleaned.items():
             setattr(obj, k, v)
         obj.save()
         services.log_audit(user, 'update', 'BankAccount', obj.pk, f"Updated bank account {obj.name}")
+
+    def destroy(self, obj):
+        has_financial_history = any((
+            obj.transactions.exists(),
+            obj.statement_batches.exists(),
+            obj.reconciliations.exists(),
+            obj.deposits.exists(),
+            obj.outgoing_transfers.exists(),
+            obj.incoming_transfers.exists(),
+            BankFeedConnection.objects.filter(bank_account=obj).exists(),
+            PaymentReceived.objects.filter(bank_account=obj).exists(),
+            PaymentMade.objects.filter(bank_account=obj).exists(),
+            obj.gl_account_id and JournalItem.objects.filter(account_id=obj.gl_account_id).exists(),
+            obj.current_balance != 0,
+            obj.opening_balance != 0,
+        ))
+        if has_financial_history:
+            raise ApiError(400, 'This bank account has financial activity or balances. Mark it inactive instead of deleting it.')
+        super().destroy(obj)
 
 class BankTransactionResource(Resource):
     name = 'bank-transactions'
@@ -7087,9 +7130,17 @@ class BankTransactionResource(Resource):
     def create(self, data, user):
         c = Cleaner(data)
         ba_id = c.integer('bank_account', required=True, lo=1)
-        ba = BankAccount.objects.filter(pk=ba_id).first()
+        user_org = get_user_org(user)
+        account_qs = BankAccount.objects.filter(pk=ba_id)
+        if user_org:
+            account_qs = account_qs.filter(organization=user_org)
+        elif getattr(user, 'is_authenticated', False) and not user.is_superuser:
+            account_qs = account_qs.none()
+        ba = account_qs.first()
         if not ba:
             raise ApiError(404, 'Bank account not found.')
+        if not ba.active or ba.is_archived:
+            raise ApiError(400, 'New transactions cannot be recorded against an inactive bank account.')
         dt = c.date('date', required=True)
         desc = c.text('description', required=True, max_len=500)
         ref = c.text('reference', max_len=100)
@@ -15779,6 +15830,8 @@ def banking_import_view(request):
     ba = BankAccount.objects.filter(pk=ba_id, organization=user_org).first()
     if not ba:
         raise ApiError(404, 'Bank account not found in your organization.')
+    if not ba.active or ba.is_archived:
+        raise ApiError(400, 'Reactivate this bank account before importing a statement.')
 
     today = timezone.localdate()
     if not rows:

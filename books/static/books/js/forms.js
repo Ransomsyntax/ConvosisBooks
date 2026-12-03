@@ -10272,7 +10272,7 @@ async function bankAccountForm(id, onDone, onCancel) {
       ${fld({ name: 'currency', label: 'Account Currency', type: 'select', opts: [['INR', 'INR - Indian Rupee'], ['USD', 'USD - US Dollar'], ['EUR', 'EUR - Euro'], ['GBP', 'GBP - British Pound']], value: o.currency || 'INR' })}
       ${fld({ name: 'branch_name', label: 'Branch / Location', value: o.branch_name || 'HO Kottayam', ph: 'e.g. HO Kottayam' })}
       ${fld({ name: 'opening_balance', label: 'Opening Balance (₹)', type: 'number', value: o.opening_balance || '0.00' })}
-      ${fld({ name: 'opening_balance_date', label: 'Opening Balance Date', type: 'date', value: o.opening_balance_date || APP.today })}
+      ${fld({ name: 'opening_balance_date', label: 'Opening Balance Date', type: 'date', value: o.opening_balance_date || (id ? '' : APP.today) })}
       ${fld({ name: 'bank_balance', label: 'Bank Statement Balance (₹)', type: 'number', value: o.bank_balance || o.current_balance || '0.00' })}
       ${fld({ name: 'gl_account', label: 'Linked GL Account', type: 'select', opts: glOpts, value: o.gl_account_id || '' })}
       ${fld({ name: 'description', label: 'Description & Notes', type: 'textarea', value: o.description || '' })}
@@ -20842,6 +20842,8 @@ window.partyForm = partyForm;
   window.categoryModal = categoryModal;
   window.priceListModal = priceListModal;
   window.transferForm = transferForm;
+  window.recordDepositModal = recordDepositModal;
+  window.addBankTransactionModal = addBankTransactionModal;
   window.bankAccountForm = bankAccountForm;
   window.paymentForm = paymentForm;
   window.paymentReceivedForm = paymentReceivedForm;

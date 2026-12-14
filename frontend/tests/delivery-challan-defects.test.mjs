@@ -33,6 +33,7 @@ for (const asset of assets) {
     assert.match(forms, /id="dc-customer-addresses"/);
     assert.match(forms, /initTransactionAddressManager\(\{/);
     assert.match(forms, /GSTIN: \$\{cGstin \|\| 'Not Available'\}/);
+    assert.match(forms, /id="dc-customer-meta"/);
     assert.doesNotMatch(forms, /<label class="dc-card-label">Customer Summary<\/label>/);
     assert.match(pages, /aria-haspopup="menu"/);
     assert.match(pages, /openToolbarMenu\(pop,\s*moreBtn\)|openToolbarMenu\(popMenu,\s*popBtn\)/);

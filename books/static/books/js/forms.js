@@ -14386,6 +14386,8 @@ async function challanModal(id) {
           </button>
         </div>
         <div id="dc-customer-gstin" style="margin-top:6px;font-size:12px;color:#64748b;font-weight:500;"></div>
+        <div id="dc-customer-meta" style="margin-top:4px;font-size:12px;color:#64748b;font-weight:500;"></div>
+        <input type="hidden" name="currency_display" id="dc-currency" value="${esc(o.currency || APP.org?.base_currency || 'INR')}">
       </div>
       <div class="transaction-party-addresses" id="dc-customer-addresses" aria-live="polite"></div>
     </div>
@@ -14568,6 +14570,8 @@ async function challanModal(id) {
 
         const gstinEl = $('#dc-customer-gstin', form);
         if (gstinEl) gstinEl.textContent = customer ? `GSTIN: ${cGstin || 'Not Available'}` : '';
+        const metaEl = $('#dc-customer-meta', form);
+        if (metaEl) metaEl.textContent = customer ? `Customer Type: ${cType} · Currency: ${cCurrency}` : '';
         updateNumberPreview();
       };
       let previewRequest = 0;

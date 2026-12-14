@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('books', '0117_partial_sales_order_invoicing'),
+        ('books', '0120_creditnote_communication'),
     ]
 
     operations = [

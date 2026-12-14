@@ -1411,6 +1411,8 @@ class DeliveryChallan(models.Model):
     adjustment = models.DecimalField(default=Decimal('0.00'), **MONEY)
     total = models.DecimalField(default=Decimal('0.00'), **MONEY)
     custom_fields_data = models.JSONField(default=dict, blank=True)
+    billing_address_data = models.JSONField(default=dict, blank=True)
+    shipping_address_data = models.JSONField(default=dict, blank=True)
     vehicle_number = models.CharField(max_length=50, blank=True)
     notes = models.TextField(blank=True)
     terms = models.TextField(blank=True, default='')

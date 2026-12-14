@@ -30,6 +30,10 @@ for (const asset of assets) {
     assert.match(forms, /action === 'submit' && !d\.challan_type/);
     assert.match(forms, /api\('\/settings\/taxes\/'\)/);
     assert.match(forms, /\.dc-tax/);
+    assert.match(forms, /id="dc-customer-addresses"/);
+    assert.match(forms, /initTransactionAddressManager\(\{/);
+    assert.match(forms, /GSTIN: \$\{cGstin \|\| 'Not Available'\}/);
+    assert.doesNotMatch(forms, /<label class="dc-card-label">Customer Summary<\/label>/);
     assert.match(pages, /aria-haspopup="menu"/);
     assert.match(pages, /openToolbarMenu\(pop,\s*moreBtn\)|openToolbarMenu\(popMenu,\s*popBtn\)/);
     assert.match(pages, /event\.key === 'Escape'/);

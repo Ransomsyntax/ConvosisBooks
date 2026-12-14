@@ -14419,6 +14419,8 @@ class DeliveryChallanResource(Resource):
             'customer_type': o.customer_type, 'gstin': o.gstin, 'currency': o.currency,
             'subtotal': o.subtotal, 'adjustment': o.adjustment, 'total': o.total,
             'custom_fields_data': o.custom_fields_data or {},
+            'billing_address_data': o.billing_address_data or {},
+            'shipping_address_data': o.shipping_address_data or {},
             'vehicle_number': o.vehicle_number, 'notes': o.notes,
             'terms': o.terms,
             'invoiced_quantity': sum(invoiced_by_line.values(), Decimal('0.000')),
@@ -14641,6 +14643,12 @@ class DeliveryChallanResource(Resource):
         notes = c.text('notes', max_len=2000)
         terms = c.text('terms', max_len=2000)
         vnum = c.text('vehicle_number', max_len=50)
+        billing_addr = _clean_transaction_address(
+            c, 'billing_address_data', _party_address_snapshot(cust, 'billing')
+        )
+        shipping_addr = _clean_transaction_address(
+            c, 'shipping_address_data', _party_address_snapshot(cust, 'shipping')
+        )
         custom_fields = _clean_module_custom_fields(c, user_org, user, 'delivery_challans')
         c.done()
         if not user_org:
@@ -14703,6 +14711,7 @@ class DeliveryChallanResource(Resource):
             currency=currency, subtotal=subtotal,
             adjustment=adjustment, total=total, vehicle_number=vnum, notes=notes,
             terms=terms, status=dc_status, custom_fields_data=custom_fields,
+            billing_address_data=billing_addr, shipping_address_data=shipping_addr,
         )
         DeliveryChallanLine.objects.bulk_create([
             DeliveryChallanLine(
@@ -14779,6 +14788,12 @@ class DeliveryChallanResource(Resource):
             obj.notes = c.text('notes', max_len=2000)
         if 'terms' in data:
             obj.terms = c.text('terms', max_len=2000)
+        if 'billing_address_data' in data or hasattr(obj, 'billing_address_data'):
+            billing_fallback = obj.billing_address_data or _party_address_snapshot(obj.customer, 'billing')
+            obj.billing_address_data = _clean_transaction_address(c, 'billing_address_data', billing_fallback)
+        if 'shipping_address_data' in data or hasattr(obj, 'shipping_address_data'):
+            shipping_fallback = obj.shipping_address_data or _party_address_snapshot(obj.customer, 'shipping')
+            obj.shipping_address_data = _clean_transaction_address(c, 'shipping_address_data', shipping_fallback)
         previous_custom_fields = obj.custom_fields_data or {}
         data.setdefault('custom_fields_data', previous_custom_fields)
         obj.custom_fields_data = _clean_module_custom_fields(

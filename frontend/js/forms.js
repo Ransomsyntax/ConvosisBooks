@@ -12040,6 +12040,7 @@ async function challanModal(id) {
   };
   const money = value => Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   let pendingFiles = [];
+  let addressManager;
   let modal;
   const warehouseOptions = [['', 'Select warehouse…'], ...warehouses.map(warehouse => [warehouse.id, `${warehouse.name} (${warehouse.code})`])];
   const itemOptions = [['', 'Select an item…'], ...items.map(item => [item.id, `${item.name}${item.sku ? ` · ${item.sku}` : ''}`])];
@@ -12156,6 +12157,7 @@ async function challanModal(id) {
     </style>
 
     <!-- Customer Name Field (Placed outside and above Three-Card Information Layout) -->
+    <div class="transaction-party-row">
     <div class="customer-select-outer">
       <label class="customer-select-outer-label" for="dc-customer">Customer Name*</label>
       <div style="display:flex;align-items:center;gap:10px;">
@@ -12168,6 +12170,10 @@ async function challanModal(id) {
           <i class="fa-solid fa-magnifying-glass" style="font-size:14px;"></i>
         </button>
       </div>
+      <div id="dc-customer-gstin" style="margin-top:6px;font-size:12px;color:#64748b;font-weight:500;"></div>
+    </div>
+
+    <div class="transaction-party-addresses" id="dc-customer-addresses" aria-live="polite"></div>
     </div>
 
     <div class="dc-three-cards-grid">
@@ -12180,17 +12186,6 @@ async function challanModal(id) {
           <input class="in" id="dc-reference" name="reference_number" value="${esc(o.reference_number || '')}" placeholder="e.g. REF-DC-001" style="width:100%;box-sizing:border-box;padding:0 12px;">
         </div>
 
-        <div class="dc-card-field">
-          <label class="dc-card-label">Customer Summary</label>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-height:38px;">
-            <span class="badge" id="dc-cust-type-badge" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">${o.customer_type || 'B2B'}</span>
-            <span class="badge" id="dc-currency-badge" style="background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;">${esc(o.currency || APP.org?.base_currency || 'INR')}</span>
-            <span id="dc-gstin-text" style="font-size:12px;color:#64748b;font-weight:500;">GSTIN: ${esc(o.gstin || 'None')}</span>
-          </div>
-          <input type="hidden" name="customer_type" id="dc-customer-type" value="${esc(o.customer_type || '')}">
-          <input type="hidden" name="gstin" id="dc-gstin" value="${esc(o.gstin || '')}">
-          <input type="hidden" name="currency_display" id="dc-currency" value="${esc(o.currency || APP.org?.base_currency || 'INR')}">
-        </div>
       </div>
 
       <!-- Card 2: 2. Account & Movement Details -->
@@ -12346,20 +12341,25 @@ async function challanModal(id) {
       const customerType = form.elements.customer_type;
       const gstin = form.elements.gstin;
       const currency = form.elements.currency_display;
+      addressManager = initTransactionAddressManager({
+        form,
+        addressesContainerId: '#dc-customer-addresses',
+        partySelectId: '#dc-customer',
+        partyType: 'customer',
+        parties: custs,
+        rec: o
+      });
       const updateCustomer = () => {
         const customer = custs.find(value => String(value.id) === customerSelect.value);
         const cType = customer ? (customer.gstin || customer.customer_type === 'business' ? 'B2B' : 'B2C') : 'B2B';
-        const selectedLocation = locations.find(value => String(value.id) === form.elements.branch_id.value);
-        const cGstin = selectedLocation && selectedLocation.gstin ? selectedLocation.gstin : customer ? customer.gstin || '' : '';
+        const cGstin = customer ? customer.gstin || '' : '';
         const cCurrency = customer ? customer.currency || APP.org?.base_currency || 'INR' : APP.org?.base_currency || 'INR';
 
         if (customerType) customerType.value = cType;
         if (gstin) gstin.value = cGstin;
         if (currency) currency.value = cCurrency;
-
-        if ($('#dc-cust-type-badge', form)) $('#dc-cust-type-badge', form).textContent = cType;
-        if ($('#dc-currency-badge', form)) $('#dc-currency-badge', form).textContent = cCurrency;
-        if ($('#dc-gstin-text', form)) $('#dc-gstin-text', form).textContent = 'GSTIN: ' + (cGstin || 'None');
+        const gstinEl = $('#dc-customer-gstin', form);
+        if (gstinEl) gstinEl.textContent = customer ? `GSTIN: ${cGstin || 'Not Available'}` : '';
         updateNumberPreview();
       };
       let previewRequest = 0;
@@ -12616,6 +12616,7 @@ async function challanModal(id) {
         action: isSubmit ? 'submit' : 'draft',
         lines
       };
+      Object.assign(payload, addressManager.getAddressPayload());
       if (payload.challan_type === 'relocating_goods' && (!payload.source_warehouse_id || !payload.destination_warehouse_id)) {
         throw new ApiErr(400, {
           source_warehouse_id: 'Select the source warehouse.',
